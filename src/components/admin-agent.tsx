@@ -191,8 +191,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-6">
         {!configured && (
           <p className="rounded-lg border border-yrc-accent bg-yrc-accent/10 px-4 py-3 text-body-small">
-            Set <code>VERCEL_AI_GATEWAY</code> (a Vercel AI Gateway key) in this environment (Dokploy / Vercel /
-            .env.local) to use the Agent.
+            Set <code>VERCEL_AI_GATEWAY</code> (a Vercel AI Gateway key) in this environment (Vercel / .env.local) to use the Agent.
           </p>
         )}
 

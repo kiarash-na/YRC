@@ -61,4 +61,4 @@ behaviour, add a rule in `respond()` in `src/lib/agent/e2e-fixtures.ts`.
 Test mode is off unless `YRC_E2E=1` **and** a ≥ 24-character
 `YRC_E2E_SECRET` are set on the server. It is also always off on the
 production site (Vercel production or yasrise.run), whatever is set. Never set
-these variables on Vercel or Dokploy.
+these variables on Vercel.

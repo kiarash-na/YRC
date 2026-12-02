@@ -29,8 +29,7 @@ export default async function AdminNewsletterPage() {
             <CardTitle className="text-body font-semibold">Resend isn&apos;t connected</CardTitle>
           </CardHeader>
           <CardContent className="text-body-small text-muted-foreground">
-            Set <code>RESEND_API_KEY</code> in this environment (Dokploy / Vercel /
-            .env.local) to manage subscribers, broadcasts and emails here.
+            Set <code>RESEND_API_KEY</code> in this environment (Vercel / .env.local) to manage subscribers, broadcasts and emails here.
           </CardContent>
         </Card>
       </div>

@@ -16,7 +16,6 @@ const PROD_ORIGIN = "https://yasrise.run";
 const ALLOWED_FALLBACK_HOSTS = new Set([
   "yasrise.run",
   "www.yasrise.run",
-  "yrc-dev.kiarash.online",
   "localhost:3000",
   "localhost:3001",
   "127.0.0.1:3000",

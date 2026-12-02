@@ -1,7 +1,7 @@
 import { buildSrc } from "@/components/imagekit";
 
 /**
- * Shared ImageKit endpoint — configured per environment (Dokploy/Vercel),
+ * Shared ImageKit endpoint — configured per environment (Vercel / .env.local),
  * never committed. Empty string means "not configured" and callers should
  * degrade gracefully (no LQIP background).
  */

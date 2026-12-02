@@ -18,7 +18,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactCompiler: true,
-  output: "standalone",
   experimental: {
     serverActions: {
       // Admin event form uploads GPX routes (≤ 4 MB, the event-routes bucket

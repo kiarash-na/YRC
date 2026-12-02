@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 Local dev runs on **HTTPS at https://localhost:3001** (`pnpm dev:https`, self-signed cert in `certificates/`, gitignored — regenerate with openssl if missing). `NEXT_PUBLIC_SITE_URL` in `.env.local` must match that origin so magic-link redirects land correctly. Production is **https://yasrise.run**, deployed on **Vercel via GitHub** (`main` branch). `https://localhost:3001/auth/confirm` must be allow-listed in Supabase Auth redirect URLs for local email login to work.
 
-Push to `Devp` branch → Dokploy auto-builds the Dockerfile (app `yrc-preview`) → live preview at https://yrc-dev.kiarash.online in ~1 min. `main` → Vercel production. ImageKit env var (`NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT`) is configured in Dokploy, never commit it. Plain `Dockerfile` is ignored by Vercel; never create `Dockerfile.vercel`.
+Hosting is **Vercel only** (the Dokploy preview at yrc-dev.kiarash.online was retired in Dec 2026 — no Dockerfile, no `output: "standalone"`). Work on the `Devp` branch; `main` → Vercel production (live ~1 min after a push). Env vars (ImageKit endpoint/keys, Supabase, Strava, Resend, AI Gateway) live in Vercel and `.env.local`, never in the repo.
 
 ## Class merging (`cn`)
 
@@ -46,7 +46,6 @@ YRC is the Yas Rise running/community website.
 Current environment:
 - Local workspace: /home/parisadaliliyan/projects/yrc/
 - Local dev: https://localhost:3001 (HTTPS, self-signed)
-- Dev website: https://yrc-dev.kiarash.online/
 - Production website: https://yasrise.run/
 - Framework: Next.js
 - UI: shadcn/ui + Tailwind
@@ -67,5 +66,5 @@ Current environment:
 - **Tests** (see `e2e/README.md`): `pnpm test` (Vitest, agent loop on a mock model) and `pnpm test:e2e` (Playwright, admin Agent + uploads in token-free test mode: scripted model, in-memory tools, intercepted ImageKit). Test mode (`YRC_E2E` + `YRC_E2E_SECRET`, `src/lib/e2e.ts`) is always off on production; never set it on a deployment.
 - **Newsletter** (`/admin/newsletter`): Resend-backed — subscribers (`newsletter_subscribers` table + a Resend segment), broadcast drafts/scheduling/sending with stats, one-off/test emails, recent emails, suppressions, domain status. Ops in `src/lib/newsletter.ts`, actions in `src/lib/actions/newsletter-admin.ts`, shared plain-text → branded HTML renderer in `src/lib/newsletter-template.ts`. Needs `RESEND_API_KEY`.
 - **Supabase clients**: `src/lib/supabase/{client,server,admin,public}.ts` — `admin.ts` is the service role (server-only, bypasses RLS); never import it from client components.
-- **SEO**: `src/app/sitemap.ts` (static pages + every event/journal slug from the DB) and `src/app/robots.ts`. Canonical origin and "is this production" live in `src/lib/site.ts` — only Vercel production / yasrise.run is indexable; the Dokploy preview and local dev send `noindex` + `Disallow: /`. Default share card (OG image) in the root layout; event and journal pages use their cover.
+- **SEO**: `src/app/sitemap.ts` (static pages + every event/journal slug from the DB) and `src/app/robots.ts`. Canonical origin and "is this production" live in `src/lib/site.ts` — only Vercel production / yasrise.run is indexable; Vercel preview deployments and local dev send `noindex` + `Disallow: /`. Default share card (OG image) in the root layout; event and journal pages use their cover.
 - **Secrets**: never commit real env values or personal emails — this repo is public. `.env.example` lists every variable.

@@ -54,7 +54,6 @@ After that they manage the seats themselves at `/admin/admins` (max 3, enforced 
 
 Set the env vars (see `.env.example`) in:
 
-- **Dokploy** (app `yrc-preview`) — dev values, `NEXT_PUBLIC_SITE_URL=https://yrc-dev.kiarash.online`
 - **Vercel** (production) — prod values, `NEXT_PUBLIC_SITE_URL=https://yasrise.run`
 - **Local** `.env.local` — dev values, `NEXT_PUBLIC_SITE_URL=https://localhost:3001` (matches `pnpm dev:https`)
 
@@ -112,7 +111,7 @@ bounces at Resend and burns sender reputation).
 Emails link to `/auth/confirm?token_hash=…&type=…` — the same route that
 handles Strava handoff, so allow-list `<origin>/auth/confirm` in
 Authentication → URL Configuration for every environment
-(`https://localhost:3001`, `https://yrc-dev.kiarash.online`, `https://yasrise.run`).
+(`https://localhost:3001`, `https://yasrise.run`).
 
 ## Event lifecycle cron
 
