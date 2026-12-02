@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useRef, useState, type SyntheticEvent } from "react";
 import { Pause, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { Image, Video } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
-import { lqip, ORIGINAL_VIDEO } from "@/lib/imagekit";
+import { HERO_VIDEO, lqip, ORIGINAL_VIDEO } from "@/lib/imagekit";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
 import { useHeroReel, type ReelClip } from "@/lib/use-hero-reel";
 
@@ -115,6 +115,8 @@ const Hero = (props: Props) => {
   const sectionRef = useRef<HTMLElement>(null);
   // Plays while on screen; never autoplays for reduced motion / Save-Data.
   const reel = useHeroReel(sectionRef, clips);
+  // Clips whose H.264 transform failed and now play the uploaded original.
+  const [original, setOriginal] = useState<Set<number>>(new Set());
   const [fallbackLoaded, setFallbackLoaded] = useState(false);
 
   return (
@@ -155,14 +157,15 @@ const Hero = (props: Props) => {
           clips.map((clip, i) =>
             reel.failed.has(i) ? null : (
               <Video
-                key={clip.src}
+                key={`${clip.src}-${original.has(i) ? "orig" : "h264"}`}
                 ref={(el: HTMLVideoElement | null) => {
                   reel.videos.current[i] = el;
                 }}
                 src={clip.src}
-                queryParameters={
-                  clip.updatedAt ? { ...ORIGINAL_VIDEO, updatedAt: clip.updatedAt } : ORIGINAL_VIDEO
-                }
+                queryParameters={{
+                  ...(original.has(i) ? ORIGINAL_VIDEO : HERO_VIDEO),
+                  ...(clip.updatedAt ? { updatedAt: clip.updatedAt } : {}),
+                }}
                 muted
                 playsInline
                 preload={reel.preloadFor(i)}
@@ -171,7 +174,19 @@ const Hero = (props: Props) => {
                 onPlaying={reel.onPlaying}
                 onTimeUpdate={() => reel.onTimeUpdate(i)}
                 onEnded={() => reel.onTimeUpdate(i)}
-                onError={() => reel.onError(i)}
+                onLoadedData={(event: SyntheticEvent<HTMLVideoElement>) => {
+                  // A clip swapped to its original mid-reel resumes on its own.
+                  const el = event.currentTarget;
+                  if (original.has(i) && i === reel.index && reel.playing && el.paused) {
+                    el.muted = true;
+                    el.play().catch(() => {});
+                  }
+                }}
+                onError={() =>
+                  original.has(i)
+                    ? reel.onError(i)
+                    : setOriginal((current) => new Set(current).add(i))
+                }
                 className={cn(
                   "absolute inset-0 size-full object-cover object-center transition-opacity duration-1000",
                   reel.started && i === reel.index ? "opacity-100" : "opacity-0",

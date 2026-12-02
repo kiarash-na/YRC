@@ -57,3 +57,13 @@ export const videoPoster = (src: string, startOffsetSeconds?: number) =>
  * bypasses it and serves the uploaded original.
  */
 export const ORIGINAL_VIDEO = { tr: "orig-true" } as const;
+
+/**
+ * Query parameters for the home hero reel: re-encoded to H.264 (the camera
+ * originals are HEVC, which Firefox and many Chrome/Windows setups can't
+ * play) with the audio track removed, so the background reel is silent at
+ * the file level too, not just via `muted`. This is a video transformation:
+ * the hero falls back to ORIGINAL_VIDEO for a clip whose transform fails
+ * (e.g. the monthly quota runs out).
+ */
+export const HERO_VIDEO = { tr: "vc-h264,ac-none" } as const;

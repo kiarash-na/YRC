@@ -65,9 +65,9 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     max: 8,
     defaults: [
       { type: "video", src: "/YRC/Home/hf_20261122_111745_bc09fc36-b5d4-4bb9-bd12-f5d1a2d06393.mp4", alt: "The crew talking at golden hour, mountains behind", start: 0, end: 4 },
-      { type: "video", src: "/YRC/Home/hf_20261123_144438_3e8a9609-c839-4c0d-89d4-e7155ea83a60.mp4", alt: "The crew on a ridge road above the hills", start: 0, end: 4, updatedAt: "1795446288277" },
-      { type: "video", src: "/YRC/Home/hf_20261123_145015_802d71d1-d4c4-4bf0-b3f3-097f5698618c.mp4", alt: "Warm-up drills on the road, backlit", start: 0, end: 4, updatedAt: "1795446280237" },
-      { type: "video", src: "/YRC/Home/hf_20261123_144337_e8cf8a88-27aa-444d-b98c-45133304256f.mp4", alt: "The group under a blue sky", start: 0, end: 4, updatedAt: "1795446279260" },
+      { type: "video", src: "/YRC/Home/hf_20261202_120232_ebcb7ba6-a9fb-4cc2-9002-2346531445b2.mp4", alt: "The crew on a mountain road under a pine at golden hour", start: 0, end: 4 },
+      { type: "video", src: "/YRC/Home/hf_20261202_120209_f0e7dc69-b871-4d07-ae8a-8bc9e2dbff54.mp4", alt: "The crew laughing together under a blue sky, snowy peaks behind", start: 0, end: 4 },
+      { type: "video", src: "/YRC/Home/hf_20261202_120300_e1b48d30-49ac-4ef7-949d-b91344afd6d1.mp4", alt: "The group gathered on the road in warm backlight", start: 0, end: 4 },
     ],
   },
   fixed({
