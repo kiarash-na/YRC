@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { runAgentTurn } from "@/lib/agent/loop";
 import { fixtureAgentTools, scriptedAgentModel } from "@/lib/agent/e2e-fixtures";
-import { AGENT_MODELS, DEFAULT_AGENT_MODEL, isAgentModel } from "@/lib/agent/models";
+import { AGENT_MODELS, DEFAULT_AGENT_MODEL, agentModelGateway, isAgentModel } from "@/lib/agent/models";
 
 describe("agent model allowlist", () => {
   it("offers Claude Haiku, Gemini Flash and DeepSeek through the gateway", () => {
@@ -12,6 +12,14 @@ describe("agent model allowlist", () => {
     expect(ids.filter((id) => id.startsWith("deepseek/")).length).toBeGreaterThanOrEqual(1);
     for (const id of ids) expect(id).toMatch(/^[a-z]+\/[a-z0-9.-]+$/);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("runs DeepSeek models only at providers headquartered outside China", () => {
+    for (const { id } of AGENT_MODELS) {
+      if (id.startsWith("deepseek/")) expect(agentModelGateway(id), id).toEqual({ headquarters: ["!CN"] });
+      else expect(agentModelGateway(id), id).toBeUndefined();
+    }
+    expect(agentModelGateway("deepseek/unknown")).toBeUndefined();
   });
 
   it("only accepts listed ids", () => {

@@ -288,3 +288,28 @@ describe("runAgentTurn", () => {
     expect(result).toMatchObject({ ok: false, error: "Nothing to resume." });
   });
 });
+
+describe("gateway routing options", () => {
+  it("sends the model's gateway options with every step", async () => {
+    const { tools } = makeTools();
+    const model = playback(step(call("c1", "list_events")), step(say("One event.")));
+    await runAgentTurn({
+      model,
+      instructions: "test",
+      tools,
+      history: [user("what's on?")],
+      gateway: { headquarters: ["!CN"] },
+    });
+    expect(model.doGenerateCalls).toHaveLength(2);
+    for (const options of model.doGenerateCalls) {
+      expect(options.providerOptions?.gateway).toEqual({ headquarters: ["!CN"] });
+    }
+  });
+
+  it("sends no gateway options for models without any", async () => {
+    const { tools } = makeTools();
+    const model = playback(step(say("Hi!")));
+    await runAgentTurn({ model, instructions: "test", tools, history: [user("hello")] });
+    expect(model.doGenerateCalls[0].providerOptions?.gateway).toBeUndefined();
+  });
+});

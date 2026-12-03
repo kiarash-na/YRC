@@ -1,6 +1,7 @@
 "use client";
 
 import { Download } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Map,
@@ -23,13 +24,47 @@ interface EventRouteMapProps {
 /** Start and end closer than this (degrees ≈ 50 m) → one "Start / Finish" pin. */
 const LOOP_TOLERANCE = 0.0005;
 
+/** Optional CARTO API key (set in Vercel / .env.local; see .env.example). */
+const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_BASEMAPS_KEY;
+
+/** A CARTO basemap style, with our API key when one is configured. */
+function cartoStyle(name: "positron"): string {
+  const url = `https://basemaps.cartocdn.com/gl/${name}-gl-style/style.json`;
+  return CARTO_KEY ? `${url}?key=${encodeURIComponent(CARTO_KEY)}` : url;
+}
+
 /**
- * Event route map (mapcn / MapLibre GL, free CARTO tiles, no API key).
- * Fits the whole route on load; page scroll is never hijacked
- * (cooperativeGestures: ctrl/⌘ + scroll or two fingers to zoom). The light
- * basemap is pinned so OS dark mode can't put dark tiles on the light page.
+ * Event route map (mapcn / MapLibre GL on CARTO basemaps). The map software
+ * and its worker come from our own origin; only the basemap loads from
+ * CARTO, which processes those requests on our behalf under its Basemap
+ * Terms (no server-side proxying or caching of tiles; attribution kept).
+ * Works without a key; NEXT_PUBLIC_CARTO_BASEMAPS_KEY adds ours. The map
+ * mounts when the box comes within ~400 px of the viewport, so CARTO is only
+ * contacted by visitors who scroll toward it (/terms#cookies); until then the
+ * empty box holds the space (no layout shift). Fits the whole route on load;
+ * page scroll is never hijacked (cooperativeGestures: ctrl/⌘ + scroll or two
+ * fingers to zoom). The light basemap is pinned so OS dark mode can't put
+ * dark tiles on the light page.
  */
 export function EventRouteMap({ line, gpxUrl, eventSlug }: EventRouteMapProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || near) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        setNear(true);
+      },
+      { rootMargin: "400px 0px" },
+    );
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [near]);
+
   let minLng = Infinity;
   let minLat = Infinity;
   let maxLng = -Infinity;
@@ -65,42 +100,48 @@ export function EventRouteMap({ line, gpxUrl, eventSlug }: EventRouteMapProps) {
         )}
       </div>
 
-      <div className="relative h-[360px] w-full overflow-hidden rounded-xl border border-border bg-muted md:h-[460px]">
-        <Map
-          theme="light"
-          bounds={[
-            [minLng, minLat],
-            [maxLng, maxLat],
-          ]}
-          fitBoundsOptions={{ padding: 48 }}
-          cooperativeGestures
-        >
-          <MapRoute
-            coordinates={line}
-            color="#171717"
-            width={4}
-            opacity={0.9}
-            interactive={false}
-          />
+      <div
+        ref={boxRef}
+        className="relative h-[360px] w-full overflow-hidden rounded-xl border border-border bg-muted md:h-[460px]"
+      >
+        {near && (
+          <Map
+            theme="light"
+            styles={{ light: cartoStyle("positron") }}
+            bounds={[
+              [minLng, minLat],
+              [maxLng, maxLat],
+            ]}
+            fitBoundsOptions={{ padding: 48 }}
+            cooperativeGestures
+          >
+            <MapRoute
+              coordinates={line}
+              color="#171717"
+              width={4}
+              opacity={0.9}
+              interactive={false}
+            />
 
-          <MapMarker longitude={start[0]} latitude={start[1]}>
-            <MarkerContent>
-              <span className="block size-4 rounded-full border-2 border-white bg-yrc-accent shadow-sm" />
-            </MarkerContent>
-            <MarkerTooltip>{isLoop ? "Start / Finish" : "Start"}</MarkerTooltip>
-          </MapMarker>
-
-          {!isLoop && (
-            <MapMarker longitude={end[0]} latitude={end[1]}>
+            <MapMarker longitude={start[0]} latitude={start[1]}>
               <MarkerContent>
-                <span className="block size-4 rounded-full border-2 border-white bg-foreground shadow-sm" />
+                <span className="block size-4 rounded-full border-2 border-white bg-yrc-accent shadow-sm" />
               </MarkerContent>
-              <MarkerTooltip>Finish</MarkerTooltip>
+              <MarkerTooltip>{isLoop ? "Start / Finish" : "Start"}</MarkerTooltip>
             </MapMarker>
-          )}
 
-          <MapControls showFullscreen />
-        </Map>
+            {!isLoop && (
+              <MapMarker longitude={end[0]} latitude={end[1]}>
+                <MarkerContent>
+                  <span className="block size-4 rounded-full border-2 border-white bg-foreground shadow-sm" />
+                </MarkerContent>
+                <MarkerTooltip>Finish</MarkerTooltip>
+              </MapMarker>
+            )}
+
+            <MapControls showFullscreen />
+          </Map>
+        )}
       </div>
     </section>
   );

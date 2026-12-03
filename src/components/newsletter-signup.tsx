@@ -1,9 +1,11 @@
 "use client";
 
 import { ArrowRight, LoaderIcon } from "lucide-react";
+import Link from "next/link";
 import { useId, useState, useTransition } from "react";
 import { cn } from "@/lib/utils";
 
+import { legalHref } from "@/components/legal-sections";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -164,6 +166,16 @@ const NewsletterSignup = ({
                       {error}
                     </p>
                   )}
+                  {/* Art. 13 GDPR at the point of collection (no open/click tracking). */}
+                  <p className="text-caption text-foreground">
+                    Only YRC news, unsubscribe anytime.{" "}
+                    <Link
+                      href={legalHref("privacy")}
+                      className="underline underline-offset-4 transition-opacity hover:opacity-75"
+                    >
+                      Privacy policy
+                    </Link>
+                  </p>
                 </form>
               )}
             </div>

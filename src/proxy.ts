@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { E2E_COOKIE, e2eCookieValid } from "@/lib/e2e";
+import { capAuthCookie } from "@/lib/supabase/cookie-policy";
 
 /** Routes that require a logged-in member. */
 const PROTECTED_PREFIXES = ["/admin", "/profile", "/checkin"];
@@ -43,7 +44,7 @@ export async function proxy(request: NextRequest) {
           );
           response = NextResponse.next({ request });
           cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options),
+            response.cookies.set(name, value, capAuthCookie(name, options)),
           );
         },
       },
@@ -76,7 +77,9 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Skip static assets and image optimization; run on everything else.
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // Skip static assets, image optimization, the self-hosted map worker
+    // (/vendor/) and member photos (/avatar: no session work or Set-Cookie,
+    // so the CDN can cache them); run on everything else.
+    "/((?!_next/static|_next/image|vendor/|avatar$|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

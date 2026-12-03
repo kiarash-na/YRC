@@ -8,7 +8,23 @@ export interface AgentModel {
   label: string;
   /** One short line for the picker. */
   note: string;
+  /** AI Gateway routing for this model (sent as providerOptions.gateway). */
+  gateway?: AgentGatewayOptions;
 }
+
+/**
+ * The part of @ai-sdk/gateway's GatewayProviderOptions we use (`ai` doesn't
+ * re-export that type). A type alias, so it fits the SDK's JSON-object
+ * providerOptions. `headquarters`: route only to providers headquartered in
+ * these ISO 3166-1 countries, or, with "!" before every code, to providers
+ * outside them.
+ */
+export type AgentGatewayOptions = {
+  headquarters?: string[];
+};
+
+/** DeepSeek models only run at providers outside China (never DeepSeek's own servers in China). */
+const OUTSIDE_CHINA: AgentGatewayOptions = { headquarters: ["!CN"] };
 
 export const AGENT_MODELS: readonly AgentModel[] = [
   {
@@ -25,11 +41,13 @@ export const AGENT_MODELS: readonly AgentModel[] = [
     id: "deepseek/deepseek-v4.1-flash",
     label: "DeepSeek V4.1 Flash",
     note: "DeepSeek · cheapest",
+    gateway: OUTSIDE_CHINA,
   },
   {
     id: "deepseek/deepseek-v4-pro",
     label: "DeepSeek V4 Pro",
     note: "DeepSeek · stronger reasoning",
+    gateway: OUTSIDE_CHINA,
   },
 ];
 
@@ -41,4 +59,9 @@ export function isAgentModel(id: unknown): id is string {
 
 export function agentModelLabel(id: string): string {
   return AGENT_MODELS.find((m) => m.id === id)?.label ?? id;
+}
+
+/** Gateway routing options for an allowed model id, if it has any. */
+export function agentModelGateway(id: string): AgentGatewayOptions | undefined {
+  return AGENT_MODELS.find((m) => m.id === id)?.gateway;
 }

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Avatar as AvatarPrimitive } from "@base-ui/react/avatar"
+import { avatarSrc } from "@/lib/avatar"
 import { cn } from "@/lib/utils"
 
 function Avatar({
@@ -24,17 +25,20 @@ function Avatar({
   )
 }
 
-function AvatarImage({ className, ...props }: AvatarPrimitive.Image.Props) {
+function AvatarImage({ className, src, ...props }: AvatarPrimitive.Image.Props) {
   return (
     <AvatarPrimitive.Image
       data-slot="avatar-image"
-      // Member photos are hot-linked from Google/Strava, which refuse
-      // requests that carry a third-party Referer.
+      // Member photos are never hot-linked: avatarSrc() routes Strava/Google
+      // photos through our own /avatar (src/lib/avatar.ts) and drops any
+      // other host, so the initials show instead. no-referrer stays as a
+      // harmless belt-and-braces.
       referrerPolicy="no-referrer"
       className={cn(
         "aspect-square size-full rounded-full object-cover",
         className
       )}
+      src={typeof src === "string" ? avatarSrc(src) : undefined}
       {...props}
     />
   )

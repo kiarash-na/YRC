@@ -38,9 +38,8 @@ function loadMapLibre() {
   maplibrePromise ??= import("maplibre-gl")
     .then((lib) => {
       if (!lib.getWorkerUrl()) {
-        lib.setWorkerUrl(
-          `https://unpkg.com/maplibre-gl@${lib.getVersion()}/dist/maplibre-gl-worker.mjs`,
-        );
+        // YRC deviation from mapcn: self-hosted worker (scripts/vendor-maplibre-worker.mjs), no unpkg request.
+        lib.setWorkerUrl(`/vendor/maplibre-gl-worker-${lib.getVersion()}.js`);
       }
       return lib;
     })
