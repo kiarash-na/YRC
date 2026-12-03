@@ -375,7 +375,10 @@ function ParticipantRow({
                 <EllipsisVertical aria-hidden="true" />
               )}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuContent
+              align="end"
+              className="w-60 **:data-[slot=dropdown-menu-item]:min-h-11 sm:**:data-[slot=dropdown-menu-item]:min-h-8"
+            >
               {actions.checkIn && (
                 <DropdownMenuItem onClick={checkIn}>
                   <UserCheck aria-hidden="true" />
