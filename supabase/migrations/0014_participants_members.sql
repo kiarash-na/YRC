@@ -92,7 +92,7 @@ on conflict (key) do nothing;
 drop index if exists public.score_entries_onetime_uidx;
 create unique index score_entries_onetime_uidx
   on public.score_entries (profile_id, action_key)
-  where event_id is null and action_key <> 'admin_adjustment';
+  where event_id is null and action_key not in ('admin_adjustment', 'event_attendance');
 
 -- ---------------------------------------------------------------------------
 -- 3. Email log
@@ -214,6 +214,7 @@ declare
   v_event public.events%rowtype;
   v_reg public.event_registrations%rowtype;
   v_confirmed integer;
+  v_promoted integer := 0;
 begin
   if v_user is null then
     return json_build_object('status', 'not_authenticated');
@@ -234,6 +235,9 @@ begin
   where event_id = p_event_id and profile_id = v_user;
 
   if v_reg.id is null then
+    -- Free spots go to people already waiting before any newcomer.
+    v_promoted := public.promote_waitlist(p_event_id);
+
     select count(*) into v_confirmed
     from public.event_registrations
     where event_id = p_event_id and status = 'confirmed';
@@ -250,7 +254,8 @@ begin
 
   return json_build_object(
     'status', case when v_reg.status = 'confirmed' then 'registered' else 'waitlisted' end,
-    'position', public.waitlist_position(v_reg)
+    'position', public.waitlist_position(v_reg),
+    'promoted', v_promoted
   );
 end;
 $$;
@@ -356,6 +361,7 @@ declare
   v_event public.events%rowtype;
   v_reg public.event_registrations%rowtype;
   v_confirmed integer;
+  v_promoted integer := 0;
 begin
   select * into v_event from public.events where id = p_event_id for update;
   if v_event.id is null then
@@ -375,6 +381,10 @@ begin
     return json_build_object('status', 'already_registered', 'registration_status', v_reg.status);
   end if;
 
+  if not p_confirm then
+    v_promoted := public.promote_waitlist(p_event_id);
+  end if;
+
   select count(*) into v_confirmed
   from public.event_registrations
   where event_id = p_event_id and status = 'confirmed';
@@ -392,7 +402,8 @@ begin
   return json_build_object(
     'status', 'registered',
     'registration_status', v_reg.status,
-    'position', public.waitlist_position(v_reg)
+    'position', public.waitlist_position(v_reg),
+    'promoted', v_promoted
   );
 end;
 $$;
@@ -447,6 +458,9 @@ begin
   if p_status not in ('confirmed', 'waitlisted') then
     return json_build_object('status', 'invalid');
   end if;
+
+  -- Same lock order as every other writer: event row, then registrations.
+  perform 1 from public.events where id = p_event_id for update;
 
   update public.event_registrations
   set status = p_status,

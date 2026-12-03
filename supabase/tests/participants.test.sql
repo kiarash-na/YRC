@@ -17,6 +17,7 @@ declare
   ev uuid;
   ev_today uuid;
   ev_past uuid;
+  v_ev2 uuid;
   r json;
   n integer;
   t text;
@@ -313,6 +314,38 @@ begin
   v_fail := v_fail + (not v_ok)::int;
 
   reset role;
+
+  -- Free spots always go to the waitlist before a newcomer.
+  insert into public.events (slug, title, excerpt, cover, event_date, location, city, category, capacity)
+  values ('zz-db-test-fifo', 'DB test fifo', 'x', '/x.jpg',
+          (now() at time zone 'Europe/Berlin')::date + 10, 'L', 'C', 'training', 1)
+  returning id into v_ev2;
+  perform public.admin_register_member(v_ev2, a, v_admin, false);
+  perform public.admin_register_member(v_ev2, b, v_admin, false);
+  update public.events set capacity = 2 where id = v_ev2; -- plain update, no promote
+  perform set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  r := public.register_for_event(v_ev2);
+  reset role;
+  v_ok := r->>'status' = 'waitlisted' and (r->>'promoted')::int = 1
+    and exists (select 1 from public.event_registrations where event_id = v_ev2 and profile_id = b and status = 'confirmed' and promoted_at is not null);
+  v_log := v_log || format(E'\n%s a freed spot goes to the waitlist before a newcomer -> %s', case when v_ok then 'ok  ' else 'FAIL' end, r);
+  v_fail := v_fail + (not v_ok)::int;
+
+  -- Deleting events keeps working when their attendance points become orphans.
+  insert into public.events (slug, title, excerpt, cover, event_date, location, city, category, is_past)
+  values ('zz-db-test-del1', 'DB test del', 'x', '/x.jpg', (now() at time zone 'Europe/Berlin')::date - 5, 'L', 'C', 'training', true),
+         ('zz-db-test-del2', 'DB test del', 'x', '/x.jpg', (now() at time zone 'Europe/Berlin')::date - 6, 'L', 'C', 'training', true);
+  perform public.admin_check_in(e.id, c, v_admin) from public.events e where e.slug in ('zz-db-test-del1', 'zz-db-test-del2');
+  begin
+    delete from public.events where slug = 'zz-db-test-del1';
+    delete from public.events where slug = 'zz-db-test-del2';
+    v_ok := true;
+  exception when unique_violation then
+    v_ok := false;
+  end;
+  v_log := v_log || format(E'\n%s two events a member attended can both be deleted', case when v_ok then 'ok  ' else 'FAIL' end);
+  v_fail := v_fail + (not v_ok)::int;
 
   -- Weekly copies carry the capacity.
   update public.events
