@@ -168,7 +168,7 @@ export async function EventDetailsBody({ source }: { source: string }) {
   const { content } = await compileMDX({
     source,
     components: detailComponents,
-    options: { mdxOptions: { ...markdownOnly, remarkPlugins: [remarkEventBody] } },
+    options: { mdxOptions: { ...markdownOnly, remarkPlugins: [...markdownOnly.remarkPlugins, remarkEventBody] } },
   });
   return <div className="flex flex-col">{content}</div>;
 }

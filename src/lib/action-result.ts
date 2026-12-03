@@ -65,3 +65,11 @@ export function dbErrorMessage(
   const kind = error?.code ? KIND_BY_CODE[error.code] : undefined;
   return kind ? (overrides[kind] ?? DEFAULT_MESSAGES[kind]) : GENERIC_ERROR;
 }
+
+/**
+ * Hidden field <ActionForm> adds to every JavaScript submit. A native no-JS
+ * post never carries it, so the server can redirect those itself
+ * (finishFormAction in src/lib/actions/form-redirect.ts) — with JS the client
+ * follows `redirectTo` and toasts instead.
+ */
+export const JS_SUBMIT_FIELD = "__yrc_js";

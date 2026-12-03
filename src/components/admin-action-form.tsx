@@ -7,7 +7,7 @@ import { requestFormReset, useFormStatus } from "react-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import type { ActionResult } from "@/lib/action-result";
+import { JS_SUBMIT_FIELD, type ActionResult } from "@/lib/action-result";
 import { safeNext } from "@/lib/safe-next";
 
 /*
@@ -87,7 +87,8 @@ type ActionFormProps = Omit<ComponentProps<"form">, "action" | "onSubmit"> & {
  * <form action={…}> would be reset by React, even when the save failed).
  * After success, file inputs are cleared (a file is sent once) and the rest
  * stays as saved unless `resetOnSuccess`. Without JS the form still posts to
- * the server action (no toast), except `confirm` forms, which need JS.
+ * the server action (no toast; actions that move on use finishFormAction()
+ * to redirect), except `confirm` forms, which need JS.
  */
 export function ActionForm({ action, confirm, resetOnSuccess = false, onSuccess, children, ...props }: ActionFormProps) {
   const run = useRunAction();
@@ -98,6 +99,8 @@ export function ActionForm({ action, confirm, resetOnSuccess = false, onSuccess,
     if (isPending || (confirm && !window.confirm(confirm))) return;
     const form = event.currentTarget;
     const formData = new FormData(form, (event.nativeEvent as SubmitEvent).submitter);
+    // Tells the action this is a JS submit: no-JS posts get a server redirect.
+    formData.set(JS_SUBMIT_FIELD, "1");
     // Starting a transition inside the submit event also marks this form as
     // pending for React, so useFormStatus() (SubmitButton) sees it.
     startPending(async () => {

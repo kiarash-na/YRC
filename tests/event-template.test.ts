@@ -134,6 +134,33 @@ describe("event bodies are plain Markdown (no raw HTML / JSX)", () => {
   }
 });
 
+describe("Markdown parity with the old MDX parsing", () => {
+  for (const [name, renderBody] of [
+    ["details", (source: string) => EventDetailsBody({ source })],
+    ["overview", (source: string) => EventOverviewText({ source })],
+  ] as const) {
+    it(`keeps 4-space-indented lines as paragraphs in the ${name}`, async () => {
+      const html = renderToStaticMarkup(await renderBody("Intro line.\n\n    Indented paragraph text."));
+      expect(html).toContain("Indented paragraph text.");
+      expect(html).not.toMatch(/<pre|<code/);
+    });
+
+    it(`still renders fenced code in the ${name}`, async () => {
+      const html = renderToStaticMarkup(await renderBody("```\nconst a = 1;\n```"));
+      expect(html).toMatch(/<code/);
+      expect(html).toContain("const a = 1;");
+    });
+
+    it(`hides {/* comments */} like MDX did in the ${name}`, async () => {
+      const html = renderToStaticMarkup(await renderBody("Visible.\n\n{/* hidden note */}\n\nAlso {/* inline */}visible."));
+      expect(html).toContain("Visible.");
+      expect(html).toContain("Also visible.");
+      expect(html).not.toContain("hidden note");
+      expect(html).not.toContain("inline");
+    });
+  }
+});
+
 describe("normalizeEventGallery", () => {
   it("infers types, encodes spaces and keeps poster/alt", () => {
     expect(

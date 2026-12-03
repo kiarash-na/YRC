@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { type ActionResult, dbErrorMessage } from "@/lib/action-result";
+import { finishFormAction } from "@/lib/actions/form-redirect";
 import { requireAdmin } from "@/lib/admin";
 import { normalizeEventGallery } from "@/lib/content-shared";
 import { notifyPromotions } from "@/lib/event-emails";
@@ -187,11 +188,17 @@ export async function createEvent(formData: FormData): Promise<ActionResult> {
 
   revalidateEventPaths(payload.slug);
   const redirectTo = "/admin/events";
-  if (route.error) return { ok: false, error: `Event created without its route. ${route.error}`, redirectTo };
-  if (tokenError) {
-    return { ok: false, error: "Event created without a QR code. Add one with New QR on the event.", redirectTo };
+  if (route.error) {
+    return finishFormAction(formData, { ok: false, error: `Event created without its route. ${route.error}`, redirectTo });
   }
-  return { ok: true, message: "Event created", redirectTo };
+  if (tokenError) {
+    return finishFormAction(formData, {
+      ok: false,
+      error: "Event created without a QR code. Add one with New QR on the event.",
+      redirectTo,
+    });
+  }
+  return finishFormAction(formData, { ok: true, message: "Event created", redirectTo });
 }
 
 export async function updateEvent(eventId: string, formData: FormData): Promise<ActionResult> {
@@ -247,7 +254,7 @@ export async function deleteEvent(eventId: string): Promise<ActionResult> {
  * check-in token, matching createEvent behaviour. Dates are copied as-is —
  * the admin edits them afterwards.
  */
-export async function duplicateEvent(eventId: string): Promise<ActionResult> {
+export async function duplicateEvent(eventId: string, formData?: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const { data: source, error: readError } = await admin
     .from("events")
@@ -287,9 +294,9 @@ export async function duplicateEvent(eventId: string): Promise<ActionResult> {
   revalidateEventPaths(created.slug);
   const redirectTo = `/admin/events/${created.id}`;
   if (tokenError) {
-    return { ok: false, error: "Copy created without a QR code. Add one with New QR.", redirectTo };
+    return finishFormAction(formData, { ok: false, error: "Copy created without a QR code. Add one with New QR.", redirectTo });
   }
-  return { ok: true, message: "Copy created — update its title, slug and dates", redirectTo };
+  return finishFormAction(formData, { ok: true, message: "Copy created — update its title, slug and dates", redirectTo });
 }
 
 // --------------------------------------------------------------------------

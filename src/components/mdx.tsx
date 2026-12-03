@@ -1,4 +1,5 @@
 import type { MDXComponents } from "mdx/types";
+import type { compileMDX } from "next-mdx-remote/rsc";
 
 import { Image } from "@/components/imagekit";
 
@@ -10,7 +11,47 @@ import { Image } from "@/components/imagekit";
  * Agent a stored-XSS sink on the public site. In "md" mode raw HTML is
  * dropped; `javascript:` links are already neutralized by React.
  */
-export const markdownOnly = { format: "md" } as const;
+type MdxOptions = NonNullable<NonNullable<Parameters<typeof compileMDX>[0]["options"]>["mdxOptions"]>;
+type PluggableList = NonNullable<MdxOptions["remarkPlugins"]>;
+
+export const markdownOnly: { format: "md"; remarkPlugins: PluggableList } = {
+  format: "md",
+  remarkPlugins: [remarkNoIndentedCode, remarkDropMdxComments],
+};
+
+/*
+ * Parity with the MDX parsing bodies had before the Markdown-only switch:
+ * MDX doesn't treat 4-space-indented lines as code (they stay paragraphs),
+ * and silently removed `{/* comments *\/}`. Raw JSX/HTML and `{expressions}`
+ * stay off (that was the stored-XSS sink); `<!-- comments -->` also hide text.
+ */
+type MdNode = { type: string; value?: string; children?: MdNode[] };
+
+function remarkNoIndentedCode(this: { data(): unknown }) {
+  const data = this.data() as { micromarkExtensions?: unknown[] };
+  (data.micromarkExtensions ??= []).push({ disable: { null: ["codeIndented"] } });
+}
+
+const MDX_COMMENT = /\{\/\*[\s\S]*?\*\/\}/g;
+
+function remarkDropMdxComments() {
+  const clean = (node: MdNode): boolean => {
+    if (node.type === "text" && typeof node.value === "string" && node.value.includes("{/*")) {
+      node.value = node.value.replace(MDX_COMMENT, "");
+    }
+    if (node.children) {
+      node.children = node.children.filter(clean);
+      // A paragraph that only held a comment disappears entirely.
+      if (node.type === "paragraph" && node.children.every((c) => c.type === "text" && !c.value?.trim())) {
+        return false;
+      }
+    }
+    return true;
+  };
+  return (tree: MdNode) => {
+    clean(tree);
+  };
+}
 
 /**
  * Component map for Markdown bodies rendered via next-mdx-remote/rsc

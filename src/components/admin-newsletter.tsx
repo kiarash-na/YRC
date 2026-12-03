@@ -482,8 +482,16 @@ function SubscribersCard({ loaded, run, pending }: { loaded: Loaded<Subscribers>
           variant="outline"
           disabled={pending || !data || data.notSynced === 0}
           onClick={() =>
-            run(() => syncSubscribersAction(), (r) =>
-              `Added ${r.added} to Resend.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed[0]}` : ""}`)
+            run(() => syncSubscribersAction(), null, (r) => {
+              const text = `Added ${r.added} to Resend.`;
+              if (r.failed.length === 0) return void toast.success(text);
+              // Failures stay on screen until dismissed, with every reason.
+              toast.warning(`${text} ${r.failed.length} failed.`, {
+                description: r.failed.join("\n"),
+                duration: Infinity,
+                closeButton: true,
+              });
+            })
           }
         >
           <RefreshCw /> Sync {data?.notSynced ? `${data.notSynced} new` : ""}
