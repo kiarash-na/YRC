@@ -1,0 +1,133 @@
+# CI — see e2e/README.md ("CI") for what runs where and which secrets to add.
+#
+#   check  lint, typecheck, unit tests      every push / PR, no secrets
+#   build  `next build` with no env at all  every push / PR, no secrets
+#   e2e    Playwright (smoke, Agent, uploads) in token-free test mode;
+#          runs only when the Supabase secrets are set (skips otherwise)
+#   db     supabase/tests/*.sql against the linked project (always rolled
+#          back); manual only (Actions → CI → Run workflow), needs
+#          SUPABASE_ACCESS_TOKEN
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # package.json says node >=22; Vercel builds it on the newest LTS (24.x).
+  NODE_VERSION: "24"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: Lint, typecheck, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # pnpm version comes from package.json "packageManager".
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - name: Typecheck (next typegen + tsc --noEmit)
+        run: pnpm typecheck
+      - run: pnpm test
+
+  build:
+    name: Production build (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Without Supabase env the data loaders return nothing, so this checks
+      # that the app compiles (server-only boundaries included), not content.
+      - run: pnpm build
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Secrets can't be tested in `if:` directly: expose only whether they're
+    # set (true/false), never their values. Fork PRs get no secrets → skip.
+    env:
+      HAS_E2E_SECRETS: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL != '' && secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY != '' && secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
+    steps:
+      - name: Skip without secrets
+        if: env.HAS_E2E_SECRETS != 'true'
+        run: echo "::notice title=e2e skipped::Add NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and SUPABASE_SERVICE_ROLE_KEY as repository secrets to run the end-to-end tests (see e2e/README.md)."
+      - uses: actions/checkout@v7
+        if: env.HAS_E2E_SECRETS == 'true'
+      - uses: pnpm/action-setup@v6
+        if: env.HAS_E2E_SECRETS == 'true'
+      - uses: actions/setup-node@v7
+        if: env.HAS_E2E_SECRETS == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - if: env.HAS_E2E_SECRETS == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: env.HAS_E2E_SECRETS == 'true'
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright (builds, then starts the app in test mode)
+        if: env.HAS_E2E_SECRETS == 'true'
+        run: pnpm test:e2e
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT: ${{ secrets.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT }}
+          # Test mode refuses the production origin (src/lib/e2e.ts); this is
+          # inlined at build time, so it must be the local server's.
+          NEXT_PUBLIC_SITE_URL: http://localhost:3100
+      - name: Upload the Playwright report
+        if: failure() && env.HAS_E2E_SECRETS == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  db:
+    name: Database tests (rolled back)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_DB_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
+    steps:
+      - name: Skip without a token
+        if: env.HAS_DB_TOKEN != 'true'
+        run: echo "::notice title=db skipped::Add SUPABASE_ACCESS_TOKEN as a repository secret to run the database tests."
+      - uses: actions/checkout@v7
+        if: env.HAS_DB_TOKEN == 'true'
+      - uses: actions/setup-node@v7
+        if: env.HAS_DB_TOKEN == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # No dependencies needed: the runner is plain Node (fetch + fs).
+      - if: env.HAS_DB_TOKEN == 'true'
+        run: node scripts/test-db.mjs
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}

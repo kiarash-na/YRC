@@ -9,5 +9,13 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    // `pnpm test:coverage` — a report, not a gate (no thresholds yet).
+    // Written under test-results/, which git and ESLint already ignore.
+    coverage: {
+      provider: "v8",
+      include: ["src/lib/**/*.{ts,tsx}"],
+      reporter: ["text-summary", "text", "html", "json-summary"],
+      reportsDirectory: "test-results/coverage",
+    },
   },
 });
