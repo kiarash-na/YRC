@@ -10,14 +10,19 @@ import { requireAdmin } from "@/lib/admin";
 export default async function AdminEventsPage() {
   const { admin } = await requireAdmin();
 
-  const [{ data: events }, { data: attendance }] = await Promise.all([
+  const [{ data: events }, { data: attendance }, { data: registrations }] = await Promise.all([
     admin.from("events").select("id, slug, title, event_date, city, category, is_past, recurrence").order("event_date", { ascending: false }),
     admin.from("event_attendance_counts").select("event_id, attendee_count"),
+    admin.from("event_registrations").select("event_id"),
   ]);
 
   const attendanceCounts = new Map<string, number>();
   for (const row of attendance ?? []) {
     attendanceCounts.set(row.event_id, row.attendee_count);
+  }
+  const registrationCounts = new Map<string, number>();
+  for (const row of registrations ?? []) {
+    registrationCounts.set(row.event_id, (registrationCounts.get(row.event_id) ?? 0) + 1);
   }
 
   return (
@@ -57,6 +62,7 @@ export default async function AdminEventsPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <span className="text-caption text-muted-foreground">
+                        {registrationCounts.get(event.id) ?? 0} registered ·{" "}
                         {attendanceCounts.get(event.id) ?? 0} checked in
                       </span>
                       {event.recurrence === "weekly" && (

@@ -3,14 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { AdminEventForm } from "@/components/admin-event-form";
+import { AdminEventParticipants } from "@/components/admin-event-participants";
 import { CheckinQr } from "@/components/checkin-qr";
 import { DeleteEventButton } from "@/components/delete-event-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createCheckinToken, duplicateEvent, setCheckinTokenActive, updateEvent } from "@/lib/actions/admin";
-import { formatDate } from "@/lib/content-shared";
 import { requireAdmin } from "@/lib/admin";
+import { getAuthEmails } from "@/lib/admin-users";
+import { buildParticipants, type AttendanceInput, type RegistrationInput } from "@/lib/participants";
 
 export default async function AdminEventDetailPage({
   params,
@@ -20,7 +22,7 @@ export default async function AdminEventDetailPage({
   const { id } = await params;
   const { admin } = await requireAdmin();
 
-  const [{ data: event }, { data: tokens }, { data: attendance }] = await Promise.all([
+  const [{ data: event }, { data: tokens }, { data: registrations }, { data: attendance }] = await Promise.all([
     admin.from("events").select("*").eq("id", id).maybeSingle(),
     admin
       .from("event_checkin_tokens")
@@ -28,13 +30,26 @@ export default async function AdminEventDetailPage({
       .eq("event_id", id)
       .order("created_at", { ascending: false }),
     admin
-      .from("event_attendance")
-      .select("checked_in_at, profiles(first_name, last_name)")
+      .from("event_registrations")
+      .select("profile_id, created_at, profiles(id, first_name, last_name, avatar_url)")
       .eq("event_id", id)
-      .order("checked_in_at", { ascending: false }),
+      .order("created_at", { ascending: true }),
+    admin
+      .from("event_attendance")
+      .select("profile_id, checked_in_at, profiles(id, first_name, last_name, avatar_url)")
+      .eq("event_id", id)
+      .order("checked_in_at", { ascending: true }),
   ]);
 
   if (!event) notFound();
+
+  const registrationRows = (registrations ?? []) as RegistrationInput[];
+  const attendanceRows = (attendance ?? []) as AttendanceInput[];
+  const emails = await getAuthEmails(
+    admin,
+    [...new Set([...registrationRows, ...attendanceRows].map((r) => r.profile_id))],
+  );
+  const participants = buildParticipants(registrationRows, attendanceRows, emails);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -55,6 +70,8 @@ export default async function AdminEventDetailPage({
           <DeleteEventButton eventId={event.id} title={event.title} />
         </div>
       </div>
+
+      <AdminEventParticipants participants={participants} isPast={event.is_past} />
 
       <Card>
         <CardHeader className="flex-row items-center justify-between">
@@ -104,34 +121,6 @@ export default async function AdminEventDetailPage({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-body font-semibold">
-            Check-ins ({attendance?.length ?? 0})
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {!attendance || attendance.length === 0 ? (
-            <p className="text-caption text-muted-foreground">No check-ins yet.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">
-              {attendance.map((row) => {
-                const member = row.profiles as unknown as { first_name: string; last_name: string } | null;
-                return (
-                  <li key={row.checked_in_at} className="flex items-center justify-between gap-3 py-3">
-                    <p className="text-body-small font-medium">
-                      {member ? `${member.first_name} ${member.last_name}`.trim() : "Member"}
-                    </p>
-                    <p className="text-caption text-muted-foreground">
-                      {formatDate(row.checked_in_at.slice(0, 10))}
-                    </p>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }

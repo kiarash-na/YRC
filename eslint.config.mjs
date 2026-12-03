@@ -42,6 +42,8 @@ const eslintConfig = defineConfig([
     // Test output
     "test-results/**",
     "playwright-report/**",
+    // Agent worktrees (Claude Code) are full checkouts of this repo.
+    ".claude/**",
   ]),
 ]);
 
