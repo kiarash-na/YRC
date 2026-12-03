@@ -24,6 +24,9 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** Escape text for an email's HTML (e.g. data in a transactional footer). */
+export const escapeEmailText = escapeHtml;
+
 const linkStyle = `color:${INK};text-decoration:underline`;
 
 /** Inline formatting on already-escaped text. */
@@ -86,15 +89,21 @@ export function withoutUnsubscribePlaceholder(html: string): string {
   return html.replaceAll("{{{RESEND_UNSUBSCRIBE_URL}}}", "https://yasrise.run");
 }
 
-export function renderNewsletterHtml(body: string, previewText = ""): string {
-  const content = body.trim().startsWith("<") ? body : bodyToHtml(body);
+const NEWSLETTER_FOOTER = `You're receiving this because you joined the Yas Rise Community newsletter.
+<a href="{{{RESEND_UNSUBSCRIBE_URL}}}" style="color:${MUTED}">Unsubscribe</a>`;
+
+/** The branded frame shared by the newsletter and transactional emails. */
+function emailShell(
+  content: string,
+  { previewText, footerHtml, comment }: { previewText: string; footerHtml: string; comment: string },
+): string {
   const preheader = previewText
     ? `<div style="display:none;max-height:0;overflow:hidden">${escapeHtml(previewText)}</div>`
     : "";
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#f5f5f5;font-family:Poppins,Helvetica,Arial,sans-serif;color:${INK}">
-<!--yrc-source:${encodeSource(body)}-->
+${comment}
 ${preheader}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f5;padding:24px 12px">
 <tr><td align="center">
@@ -107,10 +116,32 @@ ${content}
 </td></tr>
 <tr><td style="padding:0 32px 28px;font-size:12px;line-height:1.5;color:${MUTED}">
 Run together. Grow together. · <a href="https://yasrise.run" style="color:${MUTED}">yasrise.run</a><br>
-You're receiving this because you joined the Yas Rise Community newsletter.
-<a href="{{{RESEND_UNSUBSCRIBE_URL}}}" style="color:${MUTED}">Unsubscribe</a>
+${footerHtml}
 </td></tr>
 </table>
 </td></tr></table>
 </body></html>`;
+}
+
+export function renderNewsletterHtml(body: string, previewText = ""): string {
+  const content = body.trim().startsWith("<") ? body : bodyToHtml(body);
+  return emailShell(content, {
+    previewText,
+    footerHtml: NEWSLETTER_FOOTER,
+    comment: `<!--yrc-source:${encodeSource(body)}-->`,
+  });
+}
+
+/**
+ * Transactional emails (event reminders, messages to an event's
+ * participants): the newsletter's branded frame, but the body is ALWAYS the
+ * plain-text format above (a leading "<" is text, not HTML) and there is no
+ * unsubscribe link. `footerHtml` replaces the newsletter line; it is
+ * trusted HTML, so escape any data in it with escapeEmailText().
+ */
+export function renderTransactionalHtml(
+  body: string,
+  { previewText = "", footerHtml }: { previewText?: string; footerHtml: string },
+): string {
+  return emailShell(bodyToHtml(body), { previewText, footerHtml, comment: "" });
 }
