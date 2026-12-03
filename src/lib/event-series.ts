@@ -37,6 +37,7 @@ const SHARED_COLUMNS = [
   "overview",
   "gallery",
   "body",
+  "capacity",
 ] as const;
 
 /**

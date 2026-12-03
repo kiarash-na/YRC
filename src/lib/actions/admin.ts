@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { type ActionResult, dbErrorMessage } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { normalizeEventGallery } from "@/lib/content-shared";
+import { notifyPromotions } from "@/lib/event-emails";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
 import { lineLengthKm, parseGpx, simplifyLine } from "@/lib/gpx";
 
@@ -62,6 +63,8 @@ function eventPayload(formData: FormData) {
     meeting_point: str(formData, "meeting_point", 200) || null,
     finish_point: str(formData, "finish_point", 200) || null,
     distance_km: Number.isNaN(distanceKm) ? null : distanceKm,
+    // Only forms that show the Capacity field send it; others keep the value.
+    ...(formData.has("capacity") ? { capacity: capacityField(formData) } : {}),
     elevation_gain_m: Number.isNaN(elevationGain) ? null : elevationGain,
     route_notes: str(formData, "route_notes", 500) || null,
     what_to_bring: str(formData, "what_to_bring", 500) || null,
@@ -79,6 +82,26 @@ const EVENT_DB_ERRORS = {
   events_distance_km_check: "Distance must be more than 0 km.",
   events_elevation_gain_m_check: "Elevation gain can't be negative.",
 };
+
+/** Spots for the event; empty = unlimited (null). */
+function capacityField(formData: FormData): number | null {
+  const value = Number.parseInt(str(formData, "capacity", 6), 10);
+  return Number.isInteger(value) && value >= 1 ? Math.min(value, 10_000) : null;
+}
+
+/**
+ * After capacity may have grown: move waitlisted members into free spots on
+ * these events and email the ones who got in.
+ */
+async function promoteWaitlists(admin: AdminClient, eventIds: string[]): Promise<void> {
+  let promoted = 0;
+  for (const id of eventIds) {
+    const { data, error } = await admin.rpc("promote_waitlist", { p_event_id: id });
+    if (error) console.error("promote_waitlist failed:", error.code, error.message);
+    else promoted += Number(data ?? 0);
+  }
+  if (promoted > 0) await notifyPromotions();
+}
 
 /** The gallery editor posts its list as JSON in one hidden field. */
 function galleryField(formData: FormData) {
@@ -185,6 +208,12 @@ export async function updateEvent(eventId: string, formData: FormData): Promise<
   const following =
     formData.get("apply_to_following") === "on" ? await applyToFollowingWeeks(eventId) : [];
   if (payload.recurrence === "weekly") await openWeeklyDates();
+  if ("capacity" in payload) {
+    const { data: weeks } = following.length
+      ? await admin.from("events").select("id").in("slug", following)
+      : { data: [] as { id: string }[] };
+    await promoteWaitlists(admin, [eventId, ...(weeks ?? []).map((w) => w.id)]);
+  }
   revalidateEventPaths(payload.slug);
   if (route.error) return { ok: false, error: `Event saved, but not its new route. ${route.error}` };
   return {
