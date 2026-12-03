@@ -106,6 +106,7 @@ begin
   select status into t from public.event_registrations where event_id = ev and profile_id = b;
   select public.waitlist_position(x) into n from public.event_registrations x where event_id = ev and profile_id = c;
   v_ok := r->>'status' = 'unregistered' and t = 'confirmed' and n = 1
+    and coalesce((r->>'promoted')::int, 1) = 1 -- reported since 0017
     and exists (select 1 from public.event_registrations where event_id = ev and profile_id = b and promoted_at is not null and promotion_notified_at is null);
   v_log := v_log || format(E'\n%s A cancels -> B promoted (%s), C now #%s', case when v_ok then 'ok  ' else 'FAIL' end, t, n);
   v_fail := v_fail + (not v_ok)::int;
