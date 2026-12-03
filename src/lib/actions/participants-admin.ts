@@ -89,6 +89,10 @@ export async function adminRegisterMember(
       return { ok: false, error: NOT_FOUND };
   }
 
+  // Free spots go to the waitlist first (register_for_event / admin RPCs
+  // promote before counting) — tell the people who just moved up.
+  if ((result.promoted ?? 0) > 0) await notifyPromotions(eventId);
+
   let message =
     result.registration_status === "waitlisted"
       ? `${name} is on the waitlist (#${result.position ?? "?"}) — the event is full`

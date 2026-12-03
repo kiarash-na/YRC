@@ -611,9 +611,7 @@ const tools: AgentTool[] = [
       const result = await adminRegisterMember(eventId, memberId, {
         confirm: input.confirm_over_capacity === true,
       });
-      // Registering first moves free spots to people already waiting; tell
-      // them (only emails promotions that weren't announced yet).
-      if (result.ok) await notifyPromotions(eventId);
+      // adminRegisterMember already emails anyone it moved up from the waitlist.
       return actionOutcome(result);
     },
   },

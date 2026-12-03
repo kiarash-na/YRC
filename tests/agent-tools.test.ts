@@ -425,13 +425,14 @@ describe("participant tools", () => {
     expect(actions.adminRegisterMember).not.toHaveBeenCalled();
   });
 
-  it("registers through the admin action (waitlist unless confirmed over capacity) and announces promotions", async () => {
+  it("registers through the admin action (waitlist unless confirmed over capacity); the action announces promotions", async () => {
     actions.adminRegisterMember.mockResolvedValue({ ok: true, message: "Sara Kim is on the waitlist (#1) — the event is full" });
     expect(await run("register_member", { slug: "loop-of-love", member_id: MEMBER_ID })).toEqual({
       done: "Sara Kim is on the waitlist (#1) — the event is full",
     });
     expect(actions.adminRegisterMember).toHaveBeenLastCalledWith(EVENT_ID, MEMBER_ID, { confirm: false });
-    expect(notifyPromotions).toHaveBeenCalledWith(EVENT_ID);
+    // adminRegisterMember emails promotions itself; the tool must not double up.
+    expect(notifyPromotions).not.toHaveBeenCalled();
 
     actions.adminRegisterMember.mockResolvedValue({ ok: true, message: "Sara Kim registered" });
     await run("register_member", { slug: "loop-of-love", member_id: MEMBER_ID, confirm_over_capacity: true });
