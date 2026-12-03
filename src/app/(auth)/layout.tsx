@@ -19,7 +19,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-svh flex-1 flex-col bg-muted">
+    <div className="yrc-member flex min-h-svh flex-1 flex-col bg-muted">
       <main className="flex flex-1 flex-col items-center justify-center p-6">
         {children}
       </main>

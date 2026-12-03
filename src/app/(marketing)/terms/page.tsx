@@ -469,8 +469,8 @@ function Privacy() {
         (currently Anthropic or Google models, or DeepSeek models run by
         providers based outside China; requests never go to DeepSeek itself or
         to other providers in China). To carry out a task, the assistant may
-        process member names, cities, points, registration details and
-        newsletter addresses. It never acts on its own: every change needs an
+        process member names, cities, email addresses, points, registration
+        details and newsletter addresses. It never acts on its own: every change needs an
         organiser&apos;s confirmation, and members never interact with it.
       </LegalP>
       <LegalBasis>

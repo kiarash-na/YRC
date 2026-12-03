@@ -168,4 +168,25 @@ adminTest.describe("admin pages (test-mode admin)", () => {
       expect(new URL(page.url()).pathname).toBe(path);
     });
   }
+
+  adminTest("admin pages work on a 360 px phone: no sideways scroll, every section in the menu", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    for (const [path] of adminPages) {
+      await page.goto(path);
+      await expect(page.locator("h1")).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `${path} overflows by ${overflow}px`).toBeLessThanOrEqual(0);
+    }
+    // The mobile bar's menu lists every section (nothing hidden off-screen).
+    const menu = page.getByRole("button", { name: "Menu" });
+    await menu.click();
+    await expect(page.getByRole("button", { name: "Close" })).toHaveAttribute("aria-expanded", "true");
+    for (const name of ["Overview", "Agent", "Events", "Media", "Scoring", "Members", "Newsletter", "Admins", "Back to site", "Log out"]) {
+      await expect(page.getByRole("banner").getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
 });

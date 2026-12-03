@@ -677,15 +677,16 @@
   overflow: hidden;
 }
 
-/* Admin on touch screens (phones, tablets): every control is at least a
-   44 px target (WCAG 2.5.5, Apple HIG), whatever compact size the desktop
-   layout uses. min-height/min-width only grow a control, so desktop sizing
-   (h-7, size-8 …) stays as it is for mouse users. See AGENTS.md "Mobile". */
+/* Admin and member pages on touch screens (phones, tablets): every control
+   is at least a 44 px target (WCAG 2.5.5, Apple HIG), whatever compact size
+   the desktop layout uses. min-height/min-width only grow a control, so
+   desktop sizing (h-7, size-8 …) stays as it is for mouse users. The public
+   site sizes its controls for touch itself. See AGENTS.md "Mobile". */
 @media (pointer: coarse) {
-  .yrc-admin :is([data-slot="button"], [data-slot="input"], [data-slot="dropdown-menu-item"], select) {
+  :is(.yrc-admin, .yrc-member) :is([data-slot="button"], [data-slot="input"], [data-slot="dropdown-menu-item"], select) {
     min-height: 2.75rem;
   }
-  .yrc-admin [data-slot="button"][data-size^="icon"] {
+  :is(.yrc-admin, .yrc-member) [data-slot="button"][data-size^="icon"] {
     min-width: 2.75rem;
   }
 }
