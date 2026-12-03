@@ -608,10 +608,13 @@ as $$
     case when u.email ilike '%@strava.yasrise.run' then null else u.email::text end,
     u.last_sign_in_at,
     u.banned_until,
+    -- Same seat rule as requireAdmin()/is_admin() (0015): linked athlete, or
+    -- the seat email on a confirmed address.
     exists (
       select 1 from public.admins s
       where (s.strava_athlete_id is not null and s.strava_athlete_id = p.strava_athlete_id)
-         or (u.email is not null and lower(s.email) = lower(u.email))
+         or (u.email is not null and u.email_confirmed_at is not null
+             and lower(s.email) = lower(u.email))
     ),
     coalesce((select sum(se.points) from public.score_entries se where se.profile_id = p.id), 0)::integer,
     (select count(*) from public.event_registrations r where r.profile_id = p.id)::integer,
