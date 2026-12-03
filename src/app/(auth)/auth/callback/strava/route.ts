@@ -7,6 +7,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/safe-next";
 
+/** Query marker the send-auth-email hook looks for (keep both in sync). */
+const STRAVA_LOGIN_MARKER = "via=strava-login";
+
 interface StravaAthlete {
   id: number;
   firstname?: string | null;
@@ -207,6 +210,10 @@ export async function GET(request: Request) {
   const { data: link, error: linkError } = await admin.auth.admin.generateLink({
     type: "magiclink",
     email,
+    // Marks this as a Strava login (the link is verified right below and never
+    // mailed): the send-auth-email hook skips it, so members who added a real
+    // email don't get a sign-in email every time they log in with Strava.
+    options: { redirectTo: new URL(`/auth/confirm?${STRAVA_LOGIN_MARKER}`, url.origin).toString() },
   });
   if (linkError || !link?.properties?.hashed_token) {
     redirect("/login?error=session");

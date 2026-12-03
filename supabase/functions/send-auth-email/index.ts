@@ -124,6 +124,14 @@ Deno.serve(async (req) => {
     return json({ ok: true, skipped: "nothing to deliver" });
   }
 
+  // The Strava login route mints a magic link only to verify it server-side
+  // at once (src/app/(auth)/auth/callback/strava/route.ts marks it with
+  // `via=strava-login` in redirect_to). Never mail it — members who added a
+  // real email would otherwise get a sign-in email on every Strava login.
+  if (type === "magiclink" && /[?&]via=strava-login(?:&|$)/.test(email_data.redirect_to ?? "")) {
+    return json({ ok: true, skipped: "strava login" });
+  }
+
   const origin = linkOrigin(email_data.redirect_to);
   const next = nextPath(email_data.redirect_to);
   const copy = copyForType(type);
