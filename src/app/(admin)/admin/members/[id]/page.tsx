@@ -3,23 +3,33 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
+import { AdminMemberAccess } from "@/components/admin-member-access";
+import { AdminMemberBookings, type RegisterableEvent } from "@/components/admin-member-bookings";
 import { AdminMemberDangerZone } from "@/components/admin-member-danger-zone";
+import { AdminMemberPoints, LEDGER_LIMIT } from "@/components/admin-member-points";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { requireAdmin } from "@/lib/admin";
 import { setMemberLeaderboardHidden, updateMember } from "@/lib/actions/members-admin";
-import { formatDate } from "@/lib/content-shared";
+import {
+  berlinToday,
+  buildMemberBookings,
+  formatBerlinDate,
+  isBlocked,
+  isEventOver,
+  memberLocation,
+  UUID_RE,
+  waitlistPositions,
+  type BookingAttendanceInput,
+  type BookingRegistrationInput,
+  type WaitlistRow,
+} from "@/lib/members";
+import { displayName, initialsOf, realEmail } from "@/lib/participants";
+import { ledgerEntryView, type LedgerEntryInput } from "@/lib/points-ledger";
 
-type EventRef = { title: string; slug: string; event_date?: string } | null;
-
-/** Supabase returns a to-one join as an object (typed loosely as an array). */
-function one<T>(value: unknown): T | null {
-  return (Array.isArray(value) ? value[0] : value) as T | null;
-}
-
-const SYNTHETIC_EMAIL = /@strava\.yasrise\.run$/;
+const EVENT_FIELDS = "id, title, slug, event_date, end_date, is_past";
 
 export default async function AdminMemberDetailPage({
   params,
@@ -28,9 +38,10 @@ export default async function AdminMemberDetailPage({
 }) {
   const { id } = await params;
   // Profile ids are auth uuids; anything else is simply not a member.
-  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  if (!UUID_RE.test(id)) notFound();
 
   const { admin, user } = await requireAdmin();
+  const today = berlinToday();
 
   const [
     { data: profile },
@@ -40,42 +51,102 @@ export default async function AdminMemberDetailPage({
     { data: registrations },
     { data: attendance },
     { data: seats },
+    { data: openEvents },
   ] = await Promise.all([
     admin.from("profiles").select("*").eq("id", id).maybeSingle(),
     admin.auth.admin.getUserById(id),
     admin.from("profile_scores").select("total_points").eq("profile_id", id).maybeSingle(),
     admin
       .from("score_entries")
-      .select("id, action_key, points, created_at, events(title, slug)")
+      .select("id, action_key, points, note, created_by, created_at, events(title, slug)")
       .eq("profile_id", id)
       .order("created_at", { ascending: false })
-      .limit(50),
+      .limit(LEDGER_LIMIT),
     admin
       .from("event_registrations")
-      .select("id, created_at, events(title, slug, event_date)")
-      .eq("profile_id", id)
-      .order("created_at", { ascending: false }),
+      .select(`event_id, status, created_at, added_by, events(${EVENT_FIELDS})`)
+      .eq("profile_id", id),
     admin
       .from("event_attendance")
-      .select("id, checked_in_at, events(title, slug)")
-      .eq("profile_id", id)
-      .order("checked_in_at", { ascending: false }),
+      .select(`event_id, checked_in_at, checked_in_by, events(${EVENT_FIELDS})`)
+      .eq("profile_id", id),
     admin.from("admins").select("email, strava_athlete_id"),
+    admin
+      .from("events")
+      .select("id, title, event_date, end_date, is_past, capacity")
+      .eq("is_past", false)
+      .order("event_date", { ascending: true })
+      .limit(200),
   ]);
 
   if (!profile) notFound();
 
+  const registrationRows = (registrations ?? []) as BookingRegistrationInput[];
+  const attendanceRows = (attendance ?? []) as BookingAttendanceInput[];
+  const booked = new Set(registrationRows.map((r) => r.event_id));
+  const upcomingEvents = (openEvents ?? []).filter((event) => !isEventOver(event, today));
+  const bookable = upcomingEvents.filter((event) => !booked.has(event.id));
+  const waitlistedEventIds = registrationRows.filter((r) => r.status === "waitlisted").map((r) => r.event_id);
+
+  // Second round: waitlist positions, free spots, and the names of admins
+  // who adjusted points / booked / checked the member in.
+  const adminIds = [
+    ...new Set(
+      [
+        ...(ledger ?? []).map((e) => e.created_by as string | null),
+        ...registrationRows.map((r) => r.added_by ?? null),
+        ...attendanceRows.map((a) => a.checked_in_by ?? null),
+      ].filter((v): v is string => Boolean(v)),
+    ),
+  ];
+  const [{ data: waitlist }, { data: counts }, { data: adminProfiles }] = await Promise.all([
+    waitlistedEventIds.length
+      ? admin
+          .from("event_registrations")
+          .select("id, event_id, profile_id, created_at")
+          .in("event_id", waitlistedEventIds)
+          .eq("status", "waitlisted")
+      : Promise.resolve({ data: [] as WaitlistRow[] }),
+    bookable.some((event) => event.capacity != null)
+      ? admin
+          .from("event_participant_counts")
+          .select("event_id, capacity, registered")
+          .in(
+            "event_id",
+            bookable.filter((event) => event.capacity != null).map((event) => event.id),
+          )
+      : Promise.resolve({ data: [] as { event_id: string; capacity: number | null; registered: number }[] }),
+    adminIds.length
+      ? admin.from("profiles").select("id, first_name, last_name").in("id", adminIds)
+      : Promise.resolve({ data: [] as { id: string; first_name: string; last_name: string }[] }),
+  ]);
+
+  const { upcoming, past } = buildMemberBookings(
+    registrationRows,
+    attendanceRows,
+    waitlistPositions((waitlist ?? []) as WaitlistRow[], id),
+    today,
+  );
+  const fullEvents = new Set(
+    (counts ?? [])
+      .filter((c) => c.capacity != null && c.registered >= c.capacity)
+      .map((c) => c.event_id),
+  );
+  const registerable: RegisterableEvent[] = bookable.map((event) => ({
+    id: event.id,
+    title: event.title,
+    event_date: event.event_date,
+    full: fullEvents.has(event.id),
+  }));
+  const adminNames = new Map((adminProfiles ?? []).map((p) => [p.id, displayName(p)]));
+  const ledgerEntries = ((ledger ?? []) as LedgerEntryInput[]).map((entry) => ledgerEntryView(entry, adminNames));
+
   const authUser = authData?.user ?? null;
   const email = authUser?.email ?? null;
-  const realEmail = email && !SYNTHETIC_EMAIL.test(email) ? email : null;
+  const shownEmail = realEmail(email);
   const name = `${profile.first_name} ${profile.last_name}`.trim();
-  const displayName = name || "Unnamed member";
-  const initials =
-    [profile.first_name, profile.last_name]
-      .filter(Boolean)
-      .map((s: string) => s[0])
-      .join("")
-      .toUpperCase() || "YRC";
+  const memberName = displayName(profile);
+  const blocked = isBlocked(authUser?.banned_until);
 
   const isAdmin = (seats ?? []).some(
     (s) =>
@@ -83,9 +154,14 @@ export default async function AdminMemberDetailPage({
       (email != null && s.email.toLowerCase() === email.toLowerCase()),
   );
   const isSelf = user.id === id;
+  const cantBlockReason = isSelf
+    ? "This is your own account, so it can't be blocked."
+    : isAdmin
+      ? "Admin seat holders can't be blocked. Remove the seat under Admins first."
+      : undefined;
 
   const facts: [string, React.ReactNode][] = [
-    ["Email", realEmail ?? <span className="text-muted-foreground">None (Strava sign-in)</span>],
+    ["Email", shownEmail ?? <span className="text-muted-foreground">None (Strava sign-in)</span>],
     [
       "Strava",
       profile.strava_athlete_id ? (
@@ -102,11 +178,8 @@ export default async function AdminMemberDetailPage({
         <span className="text-muted-foreground">Not linked</span>
       ),
     ],
-    ["Joined", formatDate(profile.created_at.slice(0, 10))],
-    [
-      "Last sign-in",
-      authUser?.last_sign_in_at ? formatDate(authUser.last_sign_in_at.slice(0, 10)) : "—",
-    ],
+    ["Joined", formatBerlinDate(profile.created_at)],
+    ["Last sign-in", authUser?.last_sign_in_at ? formatBerlinDate(authUser.last_sign_in_at) : "—"],
     ["Member ID", <code key="id" className="text-caption break-all">{profile.id}</code>],
   ];
 
@@ -124,16 +197,15 @@ export default async function AdminMemberDetailPage({
       <div className="flex flex-wrap items-center gap-4">
         <Avatar className="size-16">
           {profile.avatar_url && <AvatarImage src={profile.avatar_url} alt="" />}
-          <AvatarFallback>{initials}</AvatarFallback>
+          <AvatarFallback>{initialsOf(profile)}</AvatarFallback>
         </Avatar>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h1 className="text-h2 break-words">{displayName}</h1>
-          <p className="text-caption text-muted-foreground">
-            {[profile.city, profile.country].filter(Boolean).join(", ") || "No location"}
-          </p>
+          <h1 className="text-h2 break-words">{memberName}</h1>
+          <p className="text-caption text-muted-foreground">{memberLocation(profile) || "No location"}</p>
           <div className="flex flex-wrap gap-2 pt-1">
             {isAdmin && <Badge>Admin</Badge>}
             {isSelf && <Badge variant="secondary">You</Badge>}
+            {blocked && <Badge variant="destructive">Blocked</Badge>}
             {profile.leaderboard_opt_out && <Badge variant="outline">Hidden from leaderboard</Badge>}
           </div>
         </div>
@@ -159,6 +231,16 @@ export default async function AdminMemberDetailPage({
           </dl>
         </CardContent>
       </Card>
+
+      <AdminMemberBookings
+        profileId={profile.id}
+        memberName={memberName}
+        upcoming={upcoming}
+        past={past}
+        events={registerable}
+      />
+
+      <AdminMemberPoints profileId={profile.id} total={score?.total_points ?? 0} entries={ledgerEntries} />
 
       {/* Edit profile */}
       <Card>
@@ -205,79 +287,12 @@ export default async function AdminMemberDetailPage({
         </CardContent>
       </Card>
 
-      {/* Events */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-body font-semibold">
-            Registrations ({registrations?.length ?? 0}) · Check-ins ({attendance?.length ?? 0})
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-6 sm:grid-cols-2">
-          <ActivityList
-            title="Registered for"
-            empty="No registrations."
-            rows={(registrations ?? []).map((r) => {
-              const event = one<EventRef>(r.events);
-              return {
-                key: r.id,
-                label: event?.title ?? "Deleted event",
-                href: event ? `/events/${event.slug}` : undefined,
-                meta: event?.event_date ? formatDate(event.event_date) : "",
-              };
-            })}
-          />
-          <ActivityList
-            title="Checked in at"
-            empty="No check-ins."
-            rows={(attendance ?? []).map((a) => {
-              const event = one<EventRef>(a.events);
-              return {
-                key: a.id,
-                label: event?.title ?? "Deleted event",
-                href: event ? `/events/${event.slug}` : undefined,
-                meta: formatDate(a.checked_in_at.slice(0, 10)),
-              };
-            })}
-          />
-        </CardContent>
-      </Card>
-
-      {/* Points ledger */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-body font-semibold">Points history</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {!ledger || ledger.length === 0 ? (
-            <p className="text-caption text-muted-foreground">No points yet.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">
-              {ledger.map((entry) => {
-                const event = one<EventRef>(entry.events);
-                return (
-                  <li key={entry.id} className="flex items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-body-small font-medium">
-                        {entry.action_key.replaceAll("_", " ")}
-                      </p>
-                      <p className="truncate text-caption text-muted-foreground">
-                        {formatDate(entry.created_at.slice(0, 10))}
-                        {event ? ` · ${event.title}` : ""}
-                      </p>
-                    </div>
-                    <p className="shrink-0 text-body-small font-semibold text-yrc-accent">
-                      +{entry.points}
-                    </p>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {ledger && ledger.length === 50 && (
-            <p className="pt-3 text-caption text-muted-foreground">Showing the latest 50 entries.</p>
-          )}
-        </CardContent>
-      </Card>
+      <AdminMemberAccess
+        profileId={profile.id}
+        memberName={memberName}
+        blocked={blocked}
+        blockedReason={cantBlockReason}
+      />
 
       <AdminMemberDangerZone
         profileId={profile.id}
@@ -290,42 +305,6 @@ export default async function AdminMemberDetailPage({
               : undefined
         }
       />
-    </div>
-  );
-}
-
-function ActivityList({
-  title,
-  empty,
-  rows,
-}: {
-  title: string;
-  empty: string;
-  rows: { key: string; label: string; href?: string; meta: string }[];
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="text-caption font-semibold tracking-wider text-muted-foreground uppercase">
-        {title}
-      </p>
-      {rows.length === 0 ? (
-        <p className="text-caption text-muted-foreground">{empty}</p>
-      ) : (
-        <ul className="flex flex-col divide-y divide-border">
-          {rows.map((row) => (
-            <li key={row.key} className="flex items-baseline justify-between gap-3 py-2">
-              {row.href ? (
-                <Link href={row.href} className="truncate text-body-small font-medium hover:underline">
-                  {row.label}
-                </Link>
-              ) : (
-                <span className="truncate text-body-small text-muted-foreground">{row.label}</span>
-              )}
-              <span className="shrink-0 text-caption text-muted-foreground">{row.meta}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }
