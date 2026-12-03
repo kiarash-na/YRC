@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  addDays,
   audienceCounts,
-  berlinToday,
   berlinTomorrow,
   buildMessageEmail,
   buildPromotionEmail,
@@ -11,7 +9,6 @@ import {
   chunk,
   formatEventWhen,
   greetingName,
-  isEventOver,
   placeLinks,
   renderEventEmailHtml,
   selectAudience,
@@ -19,6 +16,7 @@ import {
   validateEventMessage,
   type EmailEvent,
 } from "@/lib/event-email-content";
+import { addDays, berlinToday, isEventOver } from "@/lib/participants";
 
 const event = (overrides: Partial<EmailEvent> = {}): EmailEvent => ({
   id: "11111111-1111-4111-8111-111111111111",
@@ -78,11 +76,11 @@ describe("Berlin dates", () => {
   });
 
   it("knows when an event is over (Berlin day, last day included)", () => {
-    const now = new Date("2026-12-05T22:30:00Z"); // 23:30 in Berlin on the 5th
-    expect(isEventOver(event(), now)).toBe(false);
-    expect(isEventOver(event(), new Date("2026-12-05T23:30:00Z"))).toBe(true);
-    expect(isEventOver(event({ end_date: "2026-12-06" }), new Date("2026-12-05T23:30:00Z"))).toBe(false);
-    expect(isEventOver(event({ is_past: true }), new Date("2026-01-01T00:00:00Z"))).toBe(true);
+    const over = (e: EmailEvent, now: string) => isEventOver(e, berlinToday(new Date(now)));
+    expect(over(event(), "2026-12-05T22:30:00Z")).toBe(false); // 23:30 in Berlin on the 5th
+    expect(over(event(), "2026-12-05T23:30:00Z")).toBe(true);
+    expect(over(event({ end_date: "2026-12-06" }), "2026-12-05T23:30:00Z")).toBe(false);
+    expect(over(event({ is_past: true }), "2026-01-01T00:00:00Z")).toBe(true);
   });
 });
 

@@ -1,5 +1,11 @@
 import { escapeEmailText, renderTransactionalHtml } from "@/lib/newsletter-template";
-import { realEmail, type Participant, type RegistrationStatus } from "@/lib/participants";
+import {
+  addDays,
+  berlinToday,
+  realEmail,
+  type Participant,
+  type RegistrationStatus,
+} from "@/lib/participants";
 
 /*
  * Event emails: the pure half. Berlin date math, who gets an email, input
@@ -65,37 +71,12 @@ export interface EventEmailSettings {
 // Berlin calendar dates
 // ---------------------------------------------------------------------------
 
-const berlinDateParts = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Europe/Berlin",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-/** Today's date in Berlin ("YYYY-MM-DD"), whatever the server's time zone. */
-export function berlinToday(now: Date = new Date()): string {
-  const parts: Record<string, string> = {};
-  for (const part of berlinDateParts.formatToParts(now)) parts[part.type] = part.value;
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
-/** Calendar arithmetic on "YYYY-MM-DD" (no time zone involved). */
-export function addDays(iso: string, days: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
+// berlinToday / addDays / isEventOver live in src/lib/participants.ts (the
+// same Berlin-day rules as the database); this adds the reminder job's day.
 
 /** Tomorrow in Berlin — the day the daily reminder job writes about. */
 export function berlinTomorrow(now: Date = new Date()): string {
   return addDays(berlinToday(now), 1);
-}
-
-/** Is the event over (Berlin day)? Mirrors event_is_over() in 0014. */
-export function isEventOver(
-  event: { is_past: boolean; event_date: string; end_date: string | null },
-  now: Date = new Date(),
-): boolean {
-  return event.is_past || berlinToday(now) > (event.end_date ?? event.event_date);
 }
 
 // ---------------------------------------------------------------------------

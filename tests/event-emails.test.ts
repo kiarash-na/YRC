@@ -145,7 +145,8 @@ const {
   sendEventReminderNow,
   sendEventReminders,
 } = await import("@/lib/event-emails");
-const { berlinToday, berlinTomorrow } = await import("@/lib/event-email-content");
+const { berlinTomorrow } = await import("@/lib/event-email-content");
+const { berlinToday } = await import("@/lib/participants");
 
 type BatchEmail = { from: string; to: string[]; subject: string; html: string; replyTo?: string };
 type BatchOptions = { idempotencyKey: string; batchValidation: string };

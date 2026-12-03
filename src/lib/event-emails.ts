@@ -9,13 +9,11 @@ import { routeGpxUrl } from "@/lib/content-shared";
 import {
   AUDIENCE_LABELS,
   EMAIL_EVENT_COLUMNS,
-  berlinToday,
   berlinTomorrow,
   buildMessageEmail,
   buildPromotionEmail,
   buildReminderEmail,
   chunk,
-  isEventOver,
   renderEventEmailHtml,
   selectAudience,
   splitByEmail,
@@ -26,7 +24,7 @@ import {
   type EventMessageKind,
   type EventMessageLogEntry,
 } from "@/lib/event-email-content";
-import { displayName, type RegistrationStatus } from "@/lib/participants";
+import { berlinToday, displayName, isEventOver, type RegistrationStatus } from "@/lib/participants";
 import { SITE_URL } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -241,7 +239,7 @@ export async function notifyPromotions(eventId?: string): Promise<number> {
       console.error("notifyPromotions: loading events failed:", eventsError.code, eventsError.message);
       return 0;
     }
-    const events = ((eventRows ?? []) as EmailEvent[]).filter((e) => !isEventOver(e, now));
+    const events = ((eventRows ?? []) as EmailEvent[]).filter((e) => !isEventOver(e, berlinToday(now)));
     if (events.length === 0) return 0;
 
     const { data: regRows, error: regsError } = await admin
@@ -452,7 +450,7 @@ export async function sendEventReminderNow(eventId: string, sentBy: string | nul
       return { ok: false, error: GENERIC };
     }
     if (!event) return { ok: false, error: EVENT_GONE };
-    if (isEventOver(event as EmailEvent, now)) return { ok: false, error: "This event is over, so there's nothing to remind anyone of." };
+    if (isEventOver(event as EmailEvent, berlinToday(now))) return { ok: false, error: "This event is over, so there's nothing to remind anyone of." };
 
     const outcome = await remindEvent(admin, resend, event as EmailEvent, sentBy, now);
     if (outcome.sent === 0 && outcome.failed > 0) return { ok: false, error: SEND_FAILED };
@@ -673,7 +671,7 @@ export async function runEventEmailCron(now: Date = new Date()): Promise<EventEm
       errors.push("Couldn't load the events with a capacity.");
     }
     const events = ((data ?? []) as { id: string; event_date: string; end_date: string | null; is_past: boolean }[])
-      .filter((e) => !isEventOver(e, now));
+      .filter((e) => !isEventOver(e, berlinToday(now)));
     for (const event of events) {
       const { data: moved, error: rpcError } = await admin.rpc("promote_waitlist", { p_event_id: event.id });
       if (rpcError) {
