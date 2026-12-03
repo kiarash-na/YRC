@@ -33,9 +33,9 @@ const ERROR_MESSAGES: Record<string, string> = {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; deleted?: string }>;
 }) {
-  const { next, error } = await searchParams;
+  const { next, error, deleted } = await searchParams;
   const safeTarget = safeNext(next);
 
   // already signed in? go straight to the destination
@@ -65,6 +65,11 @@ export default async function LoginPage({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          {deleted === "1" && (
+            <p role="status" className="rounded-md border border-border bg-muted px-3 py-2 text-center text-caption">
+              Your account has been deleted. Thanks for running with us.
+            </p>
+          )}
           {errorMessage && (
             <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-center text-caption text-destructive">
               {errorMessage}
