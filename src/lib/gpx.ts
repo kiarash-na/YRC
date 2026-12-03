@@ -10,16 +10,21 @@ export type LngLat = [number, number];
 /** Upper bound on stored points — plenty for a smooth line, light to ship. */
 const MAX_POINTS = 1500;
 
-const POINT_RE = /<(trkpt|rtept)\b([^>]*)>/gi;
+// `[^<>]` (not `[^>]`): a raw "<" can't occur inside a tag, and stopping
+// there keeps the scan linear — with `[^>]*` every unclosed "<trkpt" re-read
+// the rest of the file (quadratic: minutes of CPU on a broken 4 MB upload).
+const POINT_RE = /<(trkpt|rtept)\b([^<>]*)>/gi;
 const attr = (attrs: string, name: string) =>
   attrs.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, "i"))?.[1];
+/** Attribute → number; blank is NaN (Number(" ") would be 0 — Null Island). */
+const coord = (value: string | undefined) => (value?.trim() ? Number(value) : NaN);
 
 export function parseGpx(xml: string): LngLat[] {
   const track: LngLat[] = [];
   const route: LngLat[] = [];
   for (const match of xml.matchAll(POINT_RE)) {
-    const lat = Number(attr(match[2], "lat"));
-    const lon = Number(attr(match[2], "lon"));
+    const lat = coord(attr(match[2], "lat"));
+    const lon = coord(attr(match[2], "lon"));
     if (
       !Number.isFinite(lat) ||
       !Number.isFinite(lon) ||
