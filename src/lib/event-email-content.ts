@@ -377,18 +377,37 @@ export function buildPromotionEmail(
   };
 }
 
-/** The day-before reminder for a confirmed member. */
+const shortDate = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+/**
+ * The reminder for a confirmed member. Worded for the day it goes out
+ * (`today` = Berlin date of sending): the daily job sends it the day
+ * before ("Tomorrow: …"); an admin's "Send reminder now" may go out
+ * earlier ("Reminder: … on Sat, 5 Dec") or on the day ("Today: …").
+ */
 export function buildReminderEmail(
   event: EmailEvent,
   firstName: string | null,
   links: EmailLinks,
+  today: string = berlinToday(),
 ): EmailContent {
   const { page, calendar } = eventPage(event, links.siteUrl);
   const title = inlineText(event.title);
-  const time = event.start_time ? event.start_time.slice(0, 5) : null;
+  const time = event.start_time ? ` at ${event.start_time.slice(0, 5)}` : "";
+  const when =
+    event.event_date <= today ? "today" : event.event_date === addDays(today, 1) ? "tomorrow" : null;
+  const [y, m, d] = event.event_date.split("-").map(Number);
+  const subject = when
+    ? `${when === "today" ? "Today" : "Tomorrow"}: ${event.title}${time}`
+    : `Reminder: ${event.title} on ${shortDate.format(new Date(Date.UTC(y, m - 1, d)))}${time}`;
   const blocks = [
     `Hi ${greetingName(firstName)},`,
-    `A quick reminder: **${title}** is tomorrow and your spot is confirmed. We're looking forward to running with you!`,
+    `A quick reminder: **${title}** is ${when ?? `coming up on ${formatEmailDate(event.event_date)}`} and your spot is confirmed. We're looking forward to running with you!`,
     detailsBlock(event),
   ];
   if (event.what_to_bring?.trim()) blocks.push("# What to bring", whatToBring(event.what_to_bring));
@@ -398,11 +417,11 @@ export function buildReminderEmail(
   blocks.push(
     `[View the event](${page}) · [Add it to your calendar](${calendar})`,
     "Plans changed? Please unregister on the event page so someone on the waitlist can take your spot.",
-    "See you tomorrow,\nYas Rise Community",
+    `See you ${when === "tomorrow" ? "tomorrow" : "there"},\nYas Rise Community`,
   );
   return {
-    subject: clip(`Tomorrow: ${event.title}${time ? ` at ${time}` : ""}`, 200),
-    previewText: `${formatEventWhen(event)}. Everything you need for tomorrow.`,
+    subject: clip(subject, 200),
+    previewText: `${formatEventWhen(event)}. Everything you need to know before you come.`,
     text: blocks.join("\n\n"),
   };
 }

@@ -203,19 +203,36 @@ describe("email content", () => {
       event({ what_to_bring: "- Trail shoes\n- Water", meeting_point: "Marienplatz" }),
       "Ana",
       { ...links, routeUrl: "https://x.supabase.co/storage/v1/object/public/event-routes/r.gpx" },
+      "2026-12-04",
     );
     expect(email.subject).toBe("Tomorrow: Trails. Skills. Coffee. at 08:00");
+    expect(email.text).toContain("**Trails. Skills. Coffee.** is tomorrow and your spot is confirmed.");
     expect(email.text).toContain("# What to bring\n\n- Trail shoes\n- Water");
     expect(email.text).toContain("**Meeting point:** [Marienplatz · Farchant]");
     expect(email.text).toContain("[Download the GPX file](https://x.supabase.co/storage/v1/object/public/event-routes/r.gpx)");
     expect(email.text).toContain("**Duration:** about 2 h 30 min");
     expect(email.text).toContain("calendar.ics");
     expect(email.text).toContain("unregister");
+    expect(email.text).toContain("See you tomorrow,");
 
-    const bare = buildReminderEmail(event({ start_time: null }), null, links);
+    const bare = buildReminderEmail(event({ start_time: null }), null, links, "2026-12-04");
     expect(bare.subject).toBe("Tomorrow: Trails. Skills. Coffee.");
     expect(bare.text).not.toContain("What to bring");
     expect(bare.text).not.toContain("GPX");
+  });
+
+  it("words an early or same-day reminder for the day it goes out", () => {
+    const early = buildReminderEmail(event(), "Ana", links, "2026-12-01");
+    // ICU versions differ on the comma after the weekday.
+    expect(early.subject).toMatch(/^Reminder: Trails\. Skills\. Coffee\. on Sat,? 5 Dec at 08:00$/);
+    expect(early.text).toContain("is coming up on Saturday, 5 December 2026 and your spot is confirmed");
+    expect(early.text).toContain("See you there,");
+
+    const sameDay = buildReminderEmail(event(), "Ana", links, "2026-12-05");
+    expect(sameDay.subject).toBe("Today: Trails. Skills. Coffee. at 08:00");
+    expect(sameDay.text).toContain("is today and your spot is confirmed");
+    // A multi-day event that's already under way still reads "today".
+    expect(buildReminderEmail(event({ end_date: "2026-12-07" }), null, links, "2026-12-06").subject).toMatch(/^Today: /);
   });
 
   it("signs an admin message off with the event", () => {

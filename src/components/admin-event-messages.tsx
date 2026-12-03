@@ -88,16 +88,16 @@ export function AdminEventMessages({ eventId, counts, isPast, messages, settings
 
   return (
     <Card id="emails">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1">
+      <CardHeader className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-1">
           <CardTitle className="text-body font-semibold">Emails</CardTitle>
           <CardDescription className="text-caption">
             {isPast
               ? "Write to the people who registered or took part."
-              : "Confirmed members get a reminder by email the day before (around 17:00 Berlin time)."}
+              : "Confirmed members get a reminder email the evening before (Berlin time)."}
           </CardDescription>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+        <div className="flex flex-col gap-2 sm:shrink-0 sm:flex-row sm:justify-end">
           {!isPast && (
             <ActionForm
               action={sendEventReminderNowAction.bind(null, eventId)}
@@ -116,7 +116,7 @@ export function AdminEventMessages({ eventId, counts, isPast, messages, settings
           <Button
             onClick={() => setOpen(true)}
             disabled={!settings.configured}
-            className="h-11 sm:h-8"
+            className="h-11 w-full sm:h-8 sm:w-auto"
           >
             <Mail aria-hidden="true" />
             Email participants

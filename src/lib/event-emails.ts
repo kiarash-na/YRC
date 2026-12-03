@@ -351,10 +351,11 @@ async function remindEvent(
   const [emails, names] = await Promise.all([getAuthEmails(admin, profileIds), firstNames(admin, profileIds)]);
   const { reachable, unreachable } = splitByEmail(rows, emails);
   const links = { siteUrl: SITE_URL, routeUrl: routeUrl(event) };
+  const today = berlinToday(now);
   const { replyTo } = eventEmailSettings();
 
   const outgoing = reachable.map((row) => {
-    const content = buildReminderEmail(event, names.get(row.profile_id) ?? null, links);
+    const content = buildReminderEmail(event, names.get(row.profile_id) ?? null, links, today);
     return {
       ref: row.id,
       to: row.email,
@@ -371,7 +372,7 @@ async function remindEvent(
   await markSent(admin, "reminder_sent_at", [...accepted, ...unreachable.map((r) => r.id)], now.toISOString());
 
   if (accepted.length > 0) {
-    const generic = buildReminderEmail(event, null, links);
+    const generic = buildReminderEmail(event, null, links, today);
     await logMessage(admin, {
       event_id: event.id,
       kind: "reminder",
