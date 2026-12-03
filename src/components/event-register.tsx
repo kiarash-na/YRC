@@ -1,8 +1,8 @@
 "use client";
 
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Hourglass } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -17,81 +17,165 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { registerForEvent, unregisterFromEvent } from "@/lib/actions/registration";
+import { realEmail } from "@/lib/participants";
+import {
+  availabilityNote,
+  isFewSpots,
+  mineAfterRegister,
+  registerCta,
+  registerState,
+  registrationErrorMessage,
+  toAvailabilityMap,
+  toMyRegistrationMap,
+  waitlistMessage,
+  waitlistPlace,
+  type Availability,
+  type MyRegistration,
+} from "@/lib/registration-state";
 import { createClient } from "@/lib/supabase/client";
-
-interface EventRegisterProps {
-  eventId: string;
-  eventSlug: string;
-  /** Named in the unregister confirmation. */
-  eventTitle?: string;
-  /** Told whenever the viewer's registration for this event is known/changes. */
-  onRegisteredChange?: (registered: boolean) => void;
-}
-
-type Status = "unknown" | "guest" | "member" | "registered";
+import { cn } from "@/lib/utils";
 
 /** Query flag the login round-trip carries back: "register me on arrival". */
 const REGISTER_PARAM = "register";
 
+/** Guests go to login and come back to this date's page, registering on arrival. */
+export function registerLoginHref(slug: string): string {
+  return `/login?next=${encodeURIComponent(`/events/${slug}?${REGISTER_PARAM}=1`)}`;
+}
+
+export interface RegisterTarget {
+  id: string;
+  slug: string;
+}
+
+type Viewer = "unknown" | "guest" | "member";
+
+interface Notice {
+  eventId: string;
+  tone: "error" | "success";
+  text: string;
+}
+
+export interface EventRegistrations {
+  /** Resolved client-side: the event pages are ISR-cached. */
+  viewer: Viewer;
+  /** The account has a real email (Strava sign-ins only have a placeholder). */
+  canEmail: boolean;
+  /** The member's registrations among the events, by event id. */
+  mine: Record<string, MyRegistration>;
+  /** Capacity + counts by event id (server-rendered, refreshed on mount and after every change). */
+  availability: Record<string, Availability>;
+  /** The member just joined this event's waitlist from this page. */
+  justWaitlisted: string | null;
+  notice: Notice | null;
+  isPending: (eventId: string, action: "register" | "unregister") => boolean;
+  register: (target: RegisterTarget) => void;
+  unregister: (target: RegisterTarget, onSettled?: () => void) => void;
+}
+
 /**
- * The event page's primary CTA.
- *
- *  guest      → Register links to /login?next=/events/<slug>?register=1;
- *               after login the member lands back here and is registered
- *               automatically (the flag is then stripped from the URL).
- *  member     → Register registers in place (server action, own session).
- *  registered → green-tick confirmation plus an Unregister button, which
- *               asks for confirmation in a dialog before cancelling.
- *
- * Register buttons elsewhere (cards, home) link here with the same flag,
- * so a guest goes straight on to login and a member is registered.
- *
- * The page is ISR-cached, so who-is-viewing is resolved client-side. The
- * link works without JS (login then bounces straight back with the flag).
+ * Registration state for one event or a weekly series' open dates, loaded
+ * in one batch: fresh availability for everyone (get_event_availability is
+ * public) and, for members, their own registrations + waitlist places
+ * (get_my_registrations). Also runs the login round-trip: a guest arriving
+ * with ?register=1 continues to login; a member arriving with it is
+ * registered for `autoTarget` (the page's own date). The flag is then
+ * stripped from the URL so a refresh or share doesn't carry it along.
  */
-export function EventRegister({ eventId, eventSlug, eventTitle, onRegisteredChange }: EventRegisterProps) {
-  const [status, setStatus] = useState<Status>("unknown");
-  useEffect(() => {
-    if (status === "registered" || status === "member") onRegisteredChange?.(status === "registered");
-  }, [status, onRegisteredChange]);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
-  const [confirmOpen, setConfirmOpen] = useState(false);
+export function useEventRegistrations(
+  targets: RegisterTarget[],
+  initialAvailability: Record<string, Availability>,
+  autoTarget: RegisterTarget | null,
+): EventRegistrations {
   const router = useRouter();
+  const [viewer, setViewer] = useState<Viewer>("unknown");
+  const [canEmail, setCanEmail] = useState(true);
+  const [mine, setMine] = useState<Record<string, MyRegistration>>({});
+  const [availability, setAvailability] = useState(initialAvailability);
+  const [justWaitlisted, setJustWaitlisted] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState<{ eventId: string; action: "register" | "unregister" } | null>(null);
+  const [pending, startTransition] = useTransition();
 
-  const returnTo = `/events/${eventSlug}?${REGISTER_PARAM}=1`;
-  const loginHref = `/login?next=${encodeURIComponent(returnTo)}`;
+  const setCounts = (eventId: string, counts: Availability | null) => {
+    if (counts) setAvailability((current) => ({ ...current, [eventId]: counts }));
+  };
 
-  const register = () => {
-    setError(null);
+  const register = (target: RegisterTarget) => {
+    setNotice(null);
+    setBusy({ eventId: target.id, action: "register" });
     startTransition(async () => {
-      const result = await registerForEvent(eventId);
-      if (result.status === "registered") setStatus("registered");
-      else if (result.status === "not_authenticated") router.push(loginHref);
-      else if (result.status === "closed")
-        setError("Registration for this event has closed.");
-      else setError("Couldn't register you. Try again in a minute.");
+      const result = await registerForEvent(target.id);
+      if (result.status === "not_authenticated") {
+        router.push(registerLoginHref(target.slug));
+        return;
+      }
+      const next = mineAfterRegister(result);
+      if (!next || (result.status !== "registered" && result.status !== "waitlisted")) {
+        setNotice({
+          eventId: target.id,
+          tone: "error",
+          text: registrationErrorMessage(result.status, "register") ?? "Couldn't register you.",
+        });
+        return;
+      }
+      setMine((current) => ({ ...current, [target.id]: next }));
+      setCounts(target.id, result.availability);
+      if (result.status === "waitlisted") {
+        setJustWaitlisted(target.id);
+        const place = waitlistPlace(result.position);
+        setNotice({
+          eventId: target.id,
+          tone: "success",
+          text: `The event is full, so you're ${place ? `${place} ` : ""}on the waitlist.`,
+        });
+      } else {
+        setNotice({ eventId: target.id, tone: "success", text: "You're registered. See you at the start line." });
+      }
     });
   };
 
-  const unregister = () => {
-    setError(null);
+  const unregister = (target: RegisterTarget, onSettled?: () => void) => {
+    const wasWaitlisted = mine[target.id]?.status === "waitlisted";
+    setNotice(null);
+    setBusy({ eventId: target.id, action: "unregister" });
     startTransition(async () => {
-      const result = await unregisterFromEvent(eventId);
-      setConfirmOpen(false);
-      if (result.status === "unregistered") setStatus("member");
-      else if (result.status === "not_authenticated") router.push(loginHref);
-      else if (result.status === "closed")
-        setError("This event has already happened, so the registration can't be changed.");
-      else setError("Couldn't unregister you. Try again in a minute.");
+      const result = await unregisterFromEvent(target.id);
+      onSettled?.();
+      if (result.status === "not_authenticated") {
+        router.push(registerLoginHref(target.slug));
+        return;
+      }
+      if (result.status !== "unregistered") {
+        setNotice({
+          eventId: target.id,
+          tone: "error",
+          text: registrationErrorMessage(result.status, "unregister") ?? "Couldn't unregister you.",
+        });
+        return;
+      }
+      setMine((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      setCounts(target.id, result.availability);
+      setJustWaitlisted((current) => (current === target.id ? null : current));
+      setNotice({
+        eventId: target.id,
+        tone: "success",
+        text: wasWaitlisted ? "You've left the waitlist." : "Your registration is cancelled.",
+      });
     });
   };
 
+  const idsKey = targets.map((t) => t.id).join(",");
   useEffect(() => {
     let cancelled = false;
+    const ids = idsKey.split(",").filter(Boolean);
     const url = new URL(window.location.href);
     const wantsRegister = url.searchParams.get(REGISTER_PARAM) === "1";
-    if (wantsRegister) {
+    if (url.searchParams.has(REGISTER_PARAM)) {
       // One-shot flag: drop it so a refresh/share doesn't carry it along.
       url.searchParams.delete(REGISTER_PARAM);
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
@@ -99,85 +183,172 @@ export function EventRegister({ eventId, eventSlug, eventTitle, onRegisteredChan
 
     const supabase = createClient();
     (async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      const [{ data: sessionData }, fresh] = await Promise.all([
+        supabase.auth.getSession(),
+        // The page may be up to one ISR window old: refresh the counts.
+        supabase.rpc("get_event_availability", { p_event_ids: ids }),
+      ]);
       if (cancelled) return;
+      if (!fresh.error) {
+        const counts = toAvailabilityMap(fresh.data);
+        setAvailability((current) => ({ ...current, ...counts }));
+      }
+
+      const session = sessionData.session;
       if (!session) {
-        setStatus("guest");
+        setViewer("guest");
         // Came from a "Register" button elsewhere: continue to login (and
         // back here, registered) instead of making them click twice.
-        if (wantsRegister) router.push(loginHref);
+        if (wantsRegister && autoTarget) router.push(registerLoginHref(autoTarget.slug));
         return;
       }
-      const { data } = await supabase
-        .from("event_registrations")
-        .select("id")
-        .eq("event_id", eventId)
-        .eq("profile_id", session.user.id)
-        .maybeSingle();
+
+      const { data, error } = await supabase.rpc("get_my_registrations", { p_event_ids: ids });
       if (cancelled) return;
-      if (data) {
-        setStatus("registered");
-      } else {
-        setStatus("member");
-        if (wantsRegister) register();
-      }
+      if (error) console.error("get_my_registrations failed:", error.code, error.message);
+      const own = error ? {} : toMyRegistrationMap(data);
+      setCanEmail(realEmail(session.user.email) !== null);
+      setMine(own);
+      setViewer("member");
+      if (wantsRegister && autoTarget && !own[autoTarget.id]) register(autoTarget);
     })();
 
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
-  }, [eventId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per set of events
+  }, [idsKey]);
 
-  if (status === "registered") {
-    return (
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2 sm:flex-row">
+  return {
+    viewer,
+    canEmail,
+    mine,
+    availability,
+    justWaitlisted,
+    notice,
+    isPending: (eventId, action) => pending && busy?.eventId === eventId && busy.action === action,
+    register,
+    unregister,
+  };
+}
+
+/** A title like "Trails. Skills. Coffee." already ends the sentence. */
+const fullStop = (text: string) => (/[.!?…]$/.test(text.trim()) ? "" : ".");
+
+interface RegisterPanelProps {
+  event: RegisterTarget;
+  /** Named in the cancel confirmation. */
+  title?: string;
+  registrations: EventRegistrations;
+}
+
+/**
+ * The Register box for one event (the event page's primary CTA):
+ *
+ *  open        Register (+ "8 of 20 spots left" / "Only 2 spots left" when
+ *              the event has a capacity). Guests follow the login link and
+ *              come back registered; members register in place.
+ *  full        Join the waitlist + "Event is full — 3 on the waitlist".
+ *  registered  green-tick confirmation + Unregister (confirm dialog).
+ *  waitlisted  "Waitlist #3" + Leave waitlist (confirm dialog), with
+ *              "You're #3 on the waitlist — we'll email you if a spot opens".
+ *
+ * The link works without JS (login then bounces straight back with the flag).
+ */
+export function RegisterPanel({ event, title, registrations }: RegisterPanelProps) {
+  const { viewer, canEmail, mine, availability, justWaitlisted, notice, isPending, register, unregister } =
+    registrations;
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const state = registerState(mine[event.id], availability[event.id]);
+  const ownNotice = notice?.eventId === event.id ? notice : null;
+  const error = ownNotice?.tone === "error" ? ownNotice.text : null;
+  const loginHref = registerLoginHref(event.slug);
+  const registering = isPending(event.id, "register");
+  const cancelling = isPending(event.id, "unregister");
+
+  let content: ReactNode;
+  if (state.kind === "registered" || state.kind === "waitlisted") {
+    const waitlisted = state.kind === "waitlisted";
+    const place = waitlisted ? waitlistPlace(state.position) : "";
+    content = (
+      <>
+        <div className="flex flex-col gap-2 sm:flex-row lg:flex-col xl:flex-row">
           <div
             role="status"
-            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-lg border border-green-600/30 bg-green-600/5 px-4 text-body-small font-semibold tracking-wider text-green-700 uppercase dark:text-green-500"
+            className={cn(
+              "flex h-12 flex-1 items-center justify-center gap-2 rounded-lg border px-4 text-body-small font-semibold tracking-wider uppercase",
+              waitlisted
+                ? "border-yrc-accent bg-yrc-accent/15 text-foreground"
+                : "border-green-600/30 bg-green-600/5 text-green-700 dark:text-green-500",
+            )}
           >
-            <CheckCircle2 className="yrc-tick size-5 shrink-0" aria-hidden="true" />
-            You&apos;re registered
+            {waitlisted ? (
+              <Hourglass className="size-5 shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="yrc-tick size-5 shrink-0" aria-hidden="true" />
+            )}
+            {waitlisted ? (place ? `Waitlist ${place}` : "On the waitlist") : <>You&apos;re registered</>}
           </div>
-          <AlertDialog open={confirmOpen} onOpenChange={(open) => !isPending && setConfirmOpen(open)}>
+          <AlertDialog open={confirmOpen} onOpenChange={(open) => !cancelling && setConfirmOpen(open)}>
             <AlertDialogTrigger
               render={
                 <Button
                   variant="outline"
                   size="lg"
                   className="h-12 px-6 tracking-wider uppercase"
-                  disabled={isPending}
+                  disabled={cancelling}
                 />
               }
             >
-              {isPending ? "Unregistering…" : "Unregister"}
+              {cancelling ? (waitlisted ? "Leaving…" : "Unregistering…") : waitlisted ? "Leave waitlist" : "Unregister"}
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle className="text-h4">Unregister from this event?</AlertDialogTitle>
+                <AlertDialogTitle className="text-h4">
+                  {waitlisted ? "Leave the waitlist?" : "Unregister from this event?"}
+                </AlertDialogTitle>
                 <AlertDialogDescription className="text-body-small">
-                  {eventTitle ? (
+                  {waitlisted ? (
                     <>
-                      You&apos;ll give up your spot at <strong>{eventTitle}</strong>.
+                      You&apos;ll lose your place{place ? ` (${place})` : ""} on the waitlist
+                      {title ? (
+                        <>
+                          {" "}
+                          for <strong>{title}</strong>
+                          {fullStop(title)}
+                        </>
+                      ) : (
+                        "."
+                      )}{" "}
+                      If you join again, you&apos;ll start at the back.
                     </>
                   ) : (
-                    "You'll give up your spot at this event."
-                  )}{" "}
-                  You can register again any time before it starts.
+                    <>
+                      {title ? (
+                        <>
+                          You&apos;ll give up your spot at <strong>{title}</strong>
+                          {fullStop(title)}
+                        </>
+                      ) : (
+                        "You'll give up your spot at this event."
+                      )}{" "}
+                      You can register again any time before it starts, if there&apos;s still space.
+                    </>
+                  )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel disabled={isPending}>Keep my spot</AlertDialogCancel>
+                <AlertDialogCancel disabled={cancelling}>
+                  {waitlisted ? "Stay on the waitlist" : "Keep my spot"}
+                </AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   className="bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
-                  disabled={isPending}
-                  onClick={unregister}
+                  disabled={cancelling}
+                  onClick={() => unregister(event, () => setConfirmOpen(false))}
                 >
-                  {isPending ? "Unregistering…" : "Yes, unregister"}
+                  {cancelling ? (waitlisted ? "Leaving…" : "Unregistering…") : waitlisted ? "Yes, leave" : "Yes, unregister"}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -187,41 +358,110 @@ export function EventRegister({ eventId, eventSlug, eventTitle, onRegisteredChan
           <p className="text-caption text-destructive" role="alert">
             {error}
           </p>
+        ) : waitlisted ? (
+          <p className="text-body-small text-muted-foreground">
+            {justWaitlisted === event.id && (
+              <strong className="font-semibold text-foreground">The event is full. </strong>
+            )}
+            {waitlistMessage(state.position, canEmail)}
+          </p>
         ) : (
           <p className="text-body-small text-muted-foreground">See you at the start line.</p>
         )}
-      </div>
+      </>
+    );
+  } else {
+    const note = availabilityNote(state);
+    const cta = registerCta(state);
+    content = (
+      <>
+        <Button
+          size="lg"
+          className="h-12 w-full text-body font-semibold tracking-wider uppercase"
+          disabled={registering}
+          render={
+            <a
+              href={loginHref}
+              onClick={(e) => {
+                // Members register in place; guests (and "unknown" before the
+                // session check resolves) follow the login link.
+                if (viewer === "member") {
+                  e.preventDefault();
+                  register(event);
+                }
+              }}
+            />
+          }
+          nativeButton={false}
+        >
+          {registering ? (state.kind === "full" ? "Joining…" : "Registering…") : cta}
+        </Button>
+        {note && (
+          <p
+            className={cn(
+              "text-caption",
+              isFewSpots(state) ? "font-semibold text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {note}
+          </p>
+        )}
+        {error && (
+          <p className="text-caption text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+      </>
     );
   }
 
   return (
     <div className="flex flex-col gap-2">
-      <Button
-        size="lg"
-        className="h-12 w-full text-body font-semibold tracking-wider uppercase"
-        disabled={isPending}
-        render={
-          <a
-            href={loginHref}
-            onClick={(e) => {
-              // Members register in place; guests (and "unknown" before the
-              // session check resolves) follow the login link.
-              if (status === "member") {
-                e.preventDefault();
-                register();
-              }
-            }}
-          />
-        }
-        nativeButton={false}
-      >
-        {isPending ? "Registering…" : "Register"}
-      </Button>
-      {error && (
-        <p className="text-caption text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      {/* Persistent live region: outcomes are announced even though the box below swaps. */}
+      <p className="sr-only" aria-live="polite">
+        {ownNotice?.tone === "success" ? ownNotice.text : ""}
+      </p>
+      {content}
     </div>
   );
+}
+
+interface EventRegisterProps {
+  eventId: string;
+  eventSlug: string;
+  /** Named in the cancel confirmation. */
+  eventTitle?: string;
+  /** Server-rendered capacity + counts (no layout shift); refreshed on mount. */
+  availability?: Availability | null;
+  /**
+   * Told whenever the signed-in member's confirmed spot is known/changes
+   * (true = registered; a waitlist place is not a spot). Not called for guests.
+   */
+  onRegisteredChange?: (registered: boolean) => void;
+}
+
+/**
+ * The event page's primary CTA for a one-off event. Register buttons
+ * elsewhere (cards, home) can link to the page with ?register=1, so a guest
+ * goes straight on to login and a member is registered.
+ */
+export function EventRegister({
+  eventId,
+  eventSlug,
+  eventTitle,
+  availability,
+  onRegisteredChange,
+}: EventRegisterProps) {
+  const target = { id: eventId, slug: eventSlug };
+  const registrations = useEventRegistrations(
+    [target],
+    availability ? { [eventId]: availability } : {},
+    target,
+  );
+  const registered =
+    registrations.viewer === "member" ? registrations.mine[eventId]?.status === "confirmed" : null;
+  useEffect(() => {
+    if (registered !== null) onRegisteredChange?.(registered);
+  }, [registered, onRegisteredChange]);
+  return <RegisterPanel event={target} title={eventTitle} registrations={registrations} />;
 }

@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { WeeklyBadge } from "@/components/weekly-badges";
 import { WeeklyRegister } from "@/components/weekly-register";
 import { EVENT_CATEGORY_LABELS, formatDate, formatShortDate, weekLabel } from "@/lib/content-shared";
+import { getEventAvailability } from "@/lib/event-availability";
 import { getAllEvents, getEventBySlug, getSeriesDates } from "@/lib/events-db";
 
 const EYEBROW = "mb-6 text-caption font-bold tracking-[0.3em] text-yrc-accent uppercase";
@@ -86,6 +87,12 @@ export default async function EventPage({
     getEventSlides(event),
     event.seriesSlug ? getSeriesDates(event.seriesSlug) : Promise.resolve([]),
   ]);
+  // Spots left / waitlist for the Register box (and every week of a weekly
+  // run), rendered with the page so the CTA doesn't shift. Registration
+  // changes revalidate the page; the widget also refreshes them on mount.
+  const availability = event.isPast
+    ? {}
+    : await getEventAvailability([event.id, ...seriesDates.map((date) => date.id)]);
 
   const dateLabel = event.endDate
     ? `${formatDate(event.date)} – ${formatDate(event.endDate)}`
@@ -141,11 +148,21 @@ export default async function EventPage({
                 {/* The one primary action on every upcoming event. */}
                 {!event.isPast && seriesDates.length > 1 ? (
                   <div className="pt-8">
-                    <WeeklyRegister dates={seriesDates} currentId={event.id} title={event.title} />
+                    <WeeklyRegister
+                      dates={seriesDates}
+                      currentId={event.id}
+                      title={event.title}
+                      availability={availability}
+                    />
                   </div>
                 ) : !event.isPast ? (
                   <div className="pt-8">
-                    <EventRegister eventId={event.id} eventSlug={event.slug} eventTitle={event.title} />
+                    <EventRegister
+                      eventId={event.id}
+                      eventSlug={event.slug}
+                      eventTitle={event.title}
+                      availability={availability[event.id]}
+                    />
                   </div>
                 ) : seriesDates[0] ? (
                   // A past week of a weekly run: send people on to the next one.
