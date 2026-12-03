@@ -1,126 +1,196 @@
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { AdminEventForm } from "@/components/admin-event-form";
 import { AdminEventParticipants } from "@/components/admin-event-participants";
+import { AdminUrlTabs } from "@/components/admin-event-tabs";
 import { CheckinQr } from "@/components/checkin-qr";
 import { DeleteEventButton } from "@/components/delete-event-button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { createCheckinToken, duplicateEvent, setCheckinTokenActive, updateEvent } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
-import { getAuthEmails } from "@/lib/admin-users";
-import { buildParticipants, type AttendanceInput, type RegistrationInput } from "@/lib/participants";
+import { EVENT_CATEGORY_LABELS, formatDate, type EventCategory } from "@/lib/content-shared";
+import { berlinToday, canCheckInOn, isEventOver } from "@/lib/participants";
+
+import { loadEventParticipants } from "./participants-data";
 
 export default async function AdminEventDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string | string[] }>;
 }) {
-  const { id } = await params;
+  const [{ id }, { tab }] = await Promise.all([params, searchParams]);
   const { admin } = await requireAdmin();
 
-  const [{ data: event }, { data: tokens }, { data: registrations }, { data: attendance }] = await Promise.all([
+  const [{ data: event }, { data: tokens }, { participants, failed }] = await Promise.all([
     admin.from("events").select("*").eq("id", id).maybeSingle(),
     admin
       .from("event_checkin_tokens")
       .select("id, token, is_active, created_at")
       .eq("event_id", id)
       .order("created_at", { ascending: false }),
-    admin
-      .from("event_registrations")
-      .select("profile_id, created_at, profiles(id, first_name, last_name, avatar_url)")
-      .eq("event_id", id)
-      .order("created_at", { ascending: true }),
-    admin
-      .from("event_attendance")
-      .select("profile_id, checked_in_at, profiles(id, first_name, last_name, avatar_url)")
-      .eq("event_id", id)
-      .order("checked_in_at", { ascending: true }),
+    loadEventParticipants(admin, id),
   ]);
 
   if (!event) notFound();
 
-  const registrationRows = (registrations ?? []) as RegistrationInput[];
-  const attendanceRows = (attendance ?? []) as AttendanceInput[];
-  const emails = await getAuthEmails(
-    admin,
-    [...new Set([...registrationRows, ...attendanceRows].map((r) => r.profile_id))],
-  );
-  const participants = buildParticipants(registrationRows, attendanceRows, emails);
+  const today = berlinToday();
+  const isOver = isEventOver(event, today);
+  const isToday = !isOver && canCheckInOn(event, today);
+  const dateLabel = event.end_date && event.end_date !== event.event_date
+    ? `${formatDate(event.event_date)} – ${formatDate(event.end_date)}`
+    : formatDate(event.event_date);
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
-        <Link
-          href="/admin/events"
-          className="flex w-fit items-center gap-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronLeft className="size-4" />
-          Back to events
-        </Link>
-        <div className="flex items-center gap-2">
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <Link
+        href="/admin/events"
+        className="flex w-fit items-center gap-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ChevronLeft className="size-4" aria-hidden="true" />
+        Back to events
+      </Link>
+
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h1 className="text-h2 text-balance">{event.title}</h1>
+          <p className="text-body-small text-muted-foreground">
+            {dateLabel}
+            {event.city ? ` · ${event.city}` : ""}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isOver ? (
+              <Badge variant="secondary">Past</Badge>
+            ) : isToday ? (
+              <Badge className="gap-1.5">
+                <span className="yrc-live-dot" aria-hidden="true" />
+                Happening today
+              </Badge>
+            ) : (
+              <Badge variant="outline">Upcoming</Badge>
+            )}
+            {event.recurrence === "weekly" && <Badge variant="outline">Weekly</Badge>}
+            <Badge variant="secondary" className="uppercase">
+              {EVENT_CATEGORY_LABELS[event.category as EventCategory] ?? event.category}
+            </Badge>
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            className="h-11 gap-1.5 sm:h-8"
+            nativeButton={false}
+            render={<Link href={`/events/${event.slug}`} target="_blank" rel="noopener" />}
+          >
+            <ExternalLink aria-hidden="true" />
+            View public page
+          </Button>
           <ActionForm action={duplicateEvent.bind(null, event.id)}>
-            <SubmitButton variant="outline" size="sm">
+            <SubmitButton variant="outline" className="h-11 sm:h-8">
               Duplicate
             </SubmitButton>
           </ActionForm>
-          <DeleteEventButton eventId={event.id} title={event.title} />
         </div>
-      </div>
+      </header>
 
-      <AdminEventParticipants participants={participants} isPast={event.is_past} />
-
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <CardTitle className="text-body font-semibold">QR check-in codes</CardTitle>
-          <ActionForm action={createCheckinToken.bind(null, event.id)}>
-            <SubmitButton variant="outline" size="sm">
-              New QR
-            </SubmitButton>
-          </ActionForm>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-6">
-          {!tokens || tokens.length === 0 ? (
-            <p className="text-caption text-muted-foreground">No QR codes yet — create one.</p>
-          ) : (
-            tokens.map((token) => (
-              <div
-                key={token.id}
-                className="flex flex-col items-center gap-3 rounded-xl border border-border p-4"
-              >
-                {token.is_active ? (
-                  <CheckinQr token={token.token} slug={event.slug} />
-                ) : (
-                  <p className="py-6 text-caption text-muted-foreground">This QR code is disabled.</p>
-                )}
-                <div className="flex items-center gap-2">
-                  <Badge variant={token.is_active ? "default" : "secondary"}>
-                    {token.is_active ? "Active" : "Disabled"}
-                  </Badge>
-                  <ActionForm action={setCheckinTokenActive.bind(null, token.id, !token.is_active)}>
+      <AdminUrlTabs
+        label="Event sections"
+        initial={Array.isArray(tab) ? tab[0] : tab}
+        tabs={[
+          {
+            value: "participants",
+            label: `Participants (${participants.length})`,
+            content: (
+              <AdminEventParticipants
+                eventId={event.id}
+                participants={participants}
+                capacity={event.capacity ?? null}
+                isOver={isOver}
+                canCheckIn={canCheckInOn(event, today)}
+                loadFailed={failed}
+              />
+            ),
+          },
+          {
+            value: "details",
+            label: "Details",
+            content: (
+              <div className="flex flex-col gap-6">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-body font-semibold">Event details</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <AdminEventForm action={updateEvent.bind(null, event.id)} event={event} />
+                  </CardContent>
+                </Card>
+                <Card className="border-destructive/30">
+                  <CardHeader>
+                    <CardTitle className="text-body font-semibold">Danger zone</CardTitle>
+                    <CardDescription>
+                      Deleting the event also removes its QR codes, registrations and check-ins. This
+                      can&apos;t be undone.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <DeleteEventButton eventId={event.id} title={event.title} />
+                  </CardContent>
+                </Card>
+              </div>
+            ),
+          },
+          {
+            value: "qr",
+            label: "Check-in QR",
+            content: (
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between">
+                  <CardTitle className="text-body font-semibold">QR check-in codes</CardTitle>
+                  <ActionForm action={createCheckinToken.bind(null, event.id)}>
                     <SubmitButton variant="outline" size="sm">
-                      {token.is_active ? "Disable" : "Enable"}
+                      New QR
                     </SubmitButton>
                   </ActionForm>
-                </div>
-              </div>
-            ))
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-h3">{event.title}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <AdminEventForm action={updateEvent.bind(null, event.id)} event={event} />
-        </CardContent>
-      </Card>
-
+                </CardHeader>
+                <CardContent className="flex flex-col gap-6">
+                  {!tokens || tokens.length === 0 ? (
+                    <p className="text-caption text-muted-foreground">No QR codes yet — create one.</p>
+                  ) : (
+                    tokens.map((token) => (
+                      <div
+                        key={token.id}
+                        className="flex flex-col items-center gap-3 rounded-xl border border-border p-4"
+                      >
+                        {token.is_active ? (
+                          <CheckinQr token={token.token} slug={event.slug} />
+                        ) : (
+                          <p className="py-6 text-caption text-muted-foreground">This QR code is disabled.</p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <Badge variant={token.is_active ? "default" : "secondary"}>
+                            {token.is_active ? "Active" : "Disabled"}
+                          </Badge>
+                          <ActionForm action={setCheckinTokenActive.bind(null, token.id, !token.is_active)}>
+                            <SubmitButton variant="outline" size="sm">
+                              {token.is_active ? "Disable" : "Enable"}
+                            </SubmitButton>
+                          </ActionForm>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

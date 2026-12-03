@@ -32,6 +32,8 @@ interface EventFormProps {
     route_gpx_path?: string | null;
     overview?: string | null;
     gallery?: unknown;
+    /** Confirmed spots; null = unlimited (0014). */
+    capacity?: number | null;
     body: string;
   };
 }
@@ -174,8 +176,27 @@ export function AdminEventForm({ action, event }: EventFormProps) {
             <option value="weekly">Weekly — keeps the next 6 weeks open for registration</option>
           </select>
         </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="capacity" className={labelClass}>Capacity (optional)</label>
+          <Input
+            id="capacity"
+            name="capacity"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={10_000}
+            step={1}
+            placeholder="Unlimited"
+            defaultValue={event?.capacity ?? ""}
+            aria-describedby="capacity-help"
+          />
+          <p id="capacity-help" className="text-caption text-muted-foreground">
+            Leave blank for unlimited. When full, new sign-ups join the waitlist. Raising it moves
+            people up from the waitlist automatically.
+          </p>
+        </div>
         {event?.recurrence === "weekly" && (
-          <label className="flex items-start gap-2.5 self-end rounded-lg border border-border p-3 text-body-small">
+          <label className="flex items-start gap-2.5 rounded-lg border border-border p-3 text-body-small sm:col-span-2">
             <input type="checkbox" name="apply_to_following" defaultChecked className="mt-1 size-4 accent-foreground" />
             <span>
               Apply these changes to the following weeks too
