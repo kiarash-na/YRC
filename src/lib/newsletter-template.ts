@@ -26,17 +26,22 @@ function escapeHtml(text: string): string {
 
 const linkStyle = `color:${INK};text-decoration:underline`;
 
-/** Inline formatting on already-escaped text. */
+/**
+ * Inline formatting on already-escaped text. Both link forms are one pass,
+ * so a link's own markup is never scanned again (a bare URL inside an href
+ * used to be linked a second time, closing the attribute early and turning
+ * the rest of the URL into attributes). URLs stop at "<": after escaping,
+ * the only raw "<" left is a <strong> tag from the bold pass.
+ */
 function inline(text: string): string {
   return text
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      `<a href="$2" style="${linkStyle}">$1</a>`,
-    )
-    .replace(
-      /(^|[\s(])(https?:\/\/[^\s<)]+)/g,
-      `$1<a href="$2" style="${linkStyle}">$2</a>`,
+      /\[([^\]]+)\]\((https?:\/\/[^\s<)]+)\)|(^|[\s(])(https?:\/\/[^\s<)]+)/g,
+      (_, label: string | undefined, href: string, lead: string, bare: string) =>
+        label === undefined
+          ? `${lead}<a href="${bare}" style="${linkStyle}">${bare}</a>`
+          : `<a href="${href}" style="${linkStyle}">${label}</a>`,
     );
 }
 
