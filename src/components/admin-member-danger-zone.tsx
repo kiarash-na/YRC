@@ -50,8 +50,10 @@ export function AdminMemberDangerZone({
         </h2>
         <p className="text-body-small text-muted-foreground">
           Deleting a member permanently removes their account, points, event
-          registrations and check-ins. It can&apos;t be undone. Their newsletter
-          subscription, if any, is managed under Newsletter.
+          registrations and check-ins. It can&apos;t be undone. Their spots on
+          upcoming events go to the waitlist. To keep their data, block their
+          sign-in instead. Their newsletter subscription, if any, is managed
+          under Newsletter.
         </p>
       </div>
 

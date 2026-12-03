@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { createScoreAction, updateScoreAction } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
+import { actionLabel, isLedgerOnlyAction } from "@/lib/points-ledger";
 
 export default async function AdminScoringPage() {
   const { admin } = await requireAdmin();
@@ -13,6 +14,11 @@ export default async function AdminScoringPage() {
     .from("score_actions")
     .select("*")
     .order("key", { ascending: true });
+
+  // Ledger-only keys (admin_adjustment) aren't earned: their points are set
+  // per entry on a member's page, so they're listed read-only.
+  const priced = (actions ?? []).filter((action) => !isLedgerOnlyAction(action.key));
+  const ledgerOnly = (actions ?? []).filter((action) => isLedgerOnlyAction(action.key));
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -27,7 +33,7 @@ export default async function AdminScoringPage() {
           <CardTitle className="text-body font-semibold">Actions</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col divide-y divide-border">
-          {(actions ?? []).map((action) => (
+          {priced.map((action) => (
             <ActionForm
               key={action.key}
               action={updateScoreAction.bind(null, action.key)}
@@ -54,6 +60,18 @@ export default async function AdminScoringPage() {
                 </SubmitButton>
               </div>
             </ActionForm>
+          ))}
+          {ledgerOnly.map((action) => (
+            <div key={action.key} className="flex items-center justify-between gap-4 py-4">
+              <div className="min-w-0">
+                <p className="text-body-small font-medium">{action.key}</p>
+                <p className="text-caption text-muted-foreground">
+                  {actionLabel(action.key)} by an admin on a member&apos;s page, with a reason the
+                  member sees. Not a way to earn points.
+                </p>
+              </div>
+              <p className="shrink-0 text-caption text-muted-foreground">Set per entry</p>
+            </div>
           ))}
         </CardContent>
       </Card>
