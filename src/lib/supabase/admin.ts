@@ -1,3 +1,7 @@
+// Build-time guard: any client-component import chain that reaches this file
+// fails the build instead of shipping the service-role client to browsers.
+import "server-only";
+
 import { createClient } from "@supabase/supabase-js";
 
 /**

@@ -554,7 +554,11 @@ const tools: AgentTool[] = [
     run: async (input, ctx) => {
       const email = str(input, "email", 200, true)!.toLowerCase();
       const admin = createAdminClient();
-      const { data: seat } = await admin.from("admins").select("id").ilike("email", email).maybeSingle();
+      // At most 3 seats: match the address exactly here. An ILIKE pattern
+      // would let "%" / "_" in the model's input select another seat.
+      const { data: seats, error: seatsError } = await admin.from("admins").select("id, email");
+      if (seatsError) throw new Error(seatsError.message);
+      const seat = (seats ?? []).find((s) => s.email.toLowerCase() === email);
       if (!seat) throw new ToolInputError(`No admin seat for ${email}.`);
       if (seat.id === ctx.seatId) throw new ToolInputError("You can't remove your own seat.");
       const { error } = await admin.from("admins").delete().eq("id", seat.id);

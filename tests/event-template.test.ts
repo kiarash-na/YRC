@@ -101,6 +101,39 @@ describe("event details body", () => {
   });
 });
 
+describe("event bodies are plain Markdown (no raw HTML / JSX)", () => {
+  // Admins and the Agent write these; compiled as MDX they would put
+  // <script>, <iframe srcDoc> or a refresh <meta> straight into the page.
+  const HOSTILE = [
+    "Intro **bold**.",
+    "",
+    "<script>alert(document.cookie)</script>",
+    "",
+    '<iframe srcDoc="<script>alert(1)</script>"></iframe>',
+    "",
+    '<meta httpEquiv="refresh" content="0;url=https://evil.example" />',
+    "",
+    '<img src="x" onError="alert(2)" />',
+    "",
+    "[click](javascript:alert(3)) and {process.env.SUPABASE_SERVICE_ROLE_KEY}",
+  ].join("\n");
+
+  for (const [name, renderBody] of [
+    ["details", (source: string) => EventDetailsBody({ source })],
+    ["overview", (source: string) => EventOverviewText({ source })],
+  ] as const) {
+    it(`drops raw HTML in the ${name}`, async () => {
+      const html = renderToStaticMarkup(await renderBody(HOSTILE));
+      expect(html).toContain("<strong");
+      expect(html).not.toMatch(/<(script|iframe|meta|img)\b/i);
+      expect(html).not.toContain("alert(document.cookie)");
+      expect(html).not.toContain('href="javascript:alert');
+      // Braces are just text in Markdown — no expression is evaluated.
+      expect(html).toContain("{process.env.SUPABASE_SERVICE_ROLE_KEY}");
+    });
+  }
+});
+
 describe("normalizeEventGallery", () => {
   it("infers types, encodes spaces and keeps poster/alt", () => {
     expect(

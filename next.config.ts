@@ -8,6 +8,13 @@ const securityHeaders = [
   // No part of the app is framed (the Tally popup frames tally.so FROM us —
   // outbound framing is unaffected by our response headers).
   { key: "X-Frame-Options", value: "DENY" },
+  // Directives that cannot affect scripts, styles, images, media, workers or
+  // connections (ImageKit, Tally, MapLibre/CARTO, Strava, Vercel keep
+  // working): no framing (modern XFO), no <base> hijack, no plugins.
+  {
+    key: "Content-Security-Policy",
+    value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",

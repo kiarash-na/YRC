@@ -1,6 +1,6 @@
 import "server-only";
 
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 
 import { IS_PRODUCTION_SITE } from "@/lib/site";
@@ -11,6 +11,8 @@ import { IS_PRODUCTION_SITE } from "@/lib/site";
  * Active only when ALL of these hold:
  *  - YRC_E2E=1 and YRC_E2E_SECRET (≥ 24 chars) are set on the server,
  *  - this is not the production site (Vercel production / yasrise.run),
+ *  - this is not a Vercel deployment at all (previews included — they share
+ *    the production database, and the local default secret is public),
  *  - the request carries the cookie `yrc-e2e=<YRC_E2E_SECRET>`.
  *
  * Then the admin guard admits a fixed test admin, and the Agent runs on a
@@ -24,16 +26,21 @@ export function e2eConfigured(): boolean {
     process.env.YRC_E2E === "1" &&
     (process.env.YRC_E2E_SECRET?.length ?? 0) >= 24 &&
     !IS_PRODUCTION_SITE &&
+    !process.env.VERCEL &&
     process.env.VERCEL_ENV !== "production"
   );
 }
 
-/** Whether a `yrc-e2e` cookie value admits a request (constant-time). */
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/**
+ * Whether a `yrc-e2e` cookie value admits a request. Constant-time over
+ * fixed-length digests: no length leak, and no timingSafeEqual() throw on
+ * multi-byte input (same string length, different byte length).
+ */
 export function e2eCookieValid(value: string | undefined): boolean {
   if (!e2eConfigured() || !value) return false;
-  const secret = process.env.YRC_E2E_SECRET!;
-  if (value.length !== secret.length) return false;
-  return timingSafeEqual(Buffer.from(value), Buffer.from(secret));
+  return timingSafeEqual(digest(value), digest(process.env.YRC_E2E_SECRET!));
 }
 
 export async function isE2ERequest(): Promise<boolean> {

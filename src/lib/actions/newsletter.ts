@@ -13,7 +13,7 @@ const ERROR_MESSAGE = "Couldn't subscribe you right now. Try again in a minute."
  * Subscribe an email to the newsletter (website form).
  * newsletter_subscribers has RLS on with no policies, so writes go through the
  * service-role client here only. A returning email keeps its row; a non-empty
- * first name refreshes it. When the email matches a member profile, the
+ * first name fills a blank one. When the email matches a member profile, the
  * one-time newsletter_subscribe points are awarded (never blocks the result).
  */
 export async function subscribeToNewsletter(
@@ -44,13 +44,15 @@ export async function subscribeToNewsletter(
 
   if (error) {
     if (error.code === "23505") {
-      // Unique violation — already subscribed. Refresh the first name only
-      // when one was given, so an empty submission never wipes a stored name.
+      // Unique violation — already subscribed. This form is anonymous, so it
+      // may only fill in a missing first name, never replace a stored one
+      // (anyone could otherwise rename any subscriber by typing their email).
       if (firstName) {
         const { error: updateError } = await admin
           .from("newsletter_subscribers")
           .update({ first_name: firstName })
-          .eq("email", email);
+          .eq("email", email)
+          .eq("first_name", "");
         if (updateError) {
           console.error(
             "subscribeToNewsletter update failed:",

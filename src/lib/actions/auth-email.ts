@@ -32,7 +32,10 @@ export async function sendLoginEmail(
   next?: string,
 ): Promise<SendLoginEmailResult> {
   const cleanEmail = email.trim().toLowerCase().slice(0, 200);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  // Strava members live on synthetic strava-<id>@strava.yasrise.run addresses
+  // that receive no mail; a magic-link sign-up for one would only squat it
+  // and block that athlete's first Strava login (createUser: email exists).
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.endsWith("@strava.yasrise.run")) {
     return { status: "error", message: "Enter a valid email address." };
   }
 
