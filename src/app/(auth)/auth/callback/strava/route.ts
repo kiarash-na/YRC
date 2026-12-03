@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { stravaSessionEmail, syntheticStravaEmail } from "@/lib/member-account";
 import { awardOneTimeAction } from "@/lib/points";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -128,8 +129,6 @@ export async function GET(request: Request) {
     redirect(`${next}${next.includes("?") ? "&" : "?"}linked=strava`);
   }
 
-  const email = `strava-${athlete.id}@strava.yasrise.run`; // synthetic: Strava has no email
-
   // --- Find or create the Supabase auth user ---------------------------
   const { data: existingProfile } = await admin
     .from("profiles")
@@ -138,6 +137,23 @@ export async function GET(request: Request) {
     .maybeSingle();
 
   let userId = existingProfile?.id as string | undefined;
+
+  // New members get the synthetic placeholder (Strava has no email). An
+  // existing member signs in on the account's CURRENT auth email: once they
+  // verified a real address (settings → "Email for event updates") the
+  // placeholder no longer exists, and a magic link for it would sign up a
+  // second, empty account.
+  let email = syntheticStravaEmail(athlete.id);
+  if (userId) {
+    const { data: existing, error: lookupError } = await admin.auth.admin.getUserById(userId);
+    const current = lookupError
+      ? null
+      : stravaSessionEmail(athlete.id, existing.user ?? { email: null });
+    if (!current) {
+      redirect("/login?error=session");
+    }
+    email = current;
+  }
 
   let createFailed = false;
   if (!userId) {
