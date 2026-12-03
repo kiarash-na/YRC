@@ -75,6 +75,8 @@ export interface AdminEventParticipantsProps {
   canCheckIn: boolean;
   /** A query failed, so the list may be incomplete. */
   loadFailed?: boolean;
+  /** Element id of the Emails card on the page; shows an "Email" shortcut to it. */
+  emailsAnchor?: string;
 }
 
 /**
@@ -91,6 +93,7 @@ export function AdminEventParticipants({
   isOver,
   canCheckIn,
   loadFailed = false,
+  emailsAnchor,
 }: AdminEventParticipantsProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ParticipantFilter>("all");
@@ -131,11 +134,18 @@ export function AdminEventParticipants({
           </CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/*
-            SLOT: the "Email participants" dialog (event emails work package)
-            mounts here, before Export / Add. Keep this element.
-          */}
-          <div data-slot="participants-email" className="contents" />
+          {/* Jumps to the Emails card under this list (AdminEventMessages). */}
+          {emailsAnchor && (
+            <Button
+              variant="outline"
+              className="h-11 gap-1.5 sm:h-8"
+              nativeButton={false}
+              render={<a href={`#${emailsAnchor}`} />}
+            >
+              <Mail aria-hidden="true" />
+              Email
+            </Button>
+          )}
           <Button
             variant="outline"
             className="h-11 gap-1.5 sm:h-8"

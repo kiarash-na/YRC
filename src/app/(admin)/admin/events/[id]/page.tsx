@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { AdminEventForm } from "@/components/admin-event-form";
+import { AdminEventMessages } from "@/components/admin-event-messages";
 import { AdminEventParticipants } from "@/components/admin-event-participants";
 import { AdminUrlTabs } from "@/components/admin-event-tabs";
 import { CheckinQr } from "@/components/checkin-qr";
@@ -14,6 +15,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { createCheckinToken, duplicateEvent, setCheckinTokenActive, updateEvent } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
 import { EVENT_CATEGORY_LABELS, formatDate, type EventCategory } from "@/lib/content-shared";
+import { getEventMessages, eventEmailSettings } from "@/lib/event-emails";
+import { audienceCounts } from "@/lib/event-email-content";
 import { berlinToday, canCheckInOn, isEventOver } from "@/lib/participants";
 
 import { loadEventParticipants } from "./participants-data";
@@ -28,7 +31,7 @@ export default async function AdminEventDetailPage({
   const [{ id }, { tab }] = await Promise.all([params, searchParams]);
   const { admin } = await requireAdmin();
 
-  const [{ data: event }, { data: tokens }, { participants, failed }] = await Promise.all([
+  const [{ data: event }, { data: tokens }, { participants, failed }, messages] = await Promise.all([
     admin.from("events").select("*").eq("id", id).maybeSingle(),
     admin
       .from("event_checkin_tokens")
@@ -36,6 +39,7 @@ export default async function AdminEventDetailPage({
       .eq("event_id", id)
       .order("created_at", { ascending: false }),
     loadEventParticipants(admin, id),
+    getEventMessages(admin, id),
   ]);
 
   if (!event) notFound();
@@ -107,14 +111,24 @@ export default async function AdminEventDetailPage({
             value: "participants",
             label: `Participants (${participants.length})`,
             content: (
-              <AdminEventParticipants
-                eventId={event.id}
-                participants={participants}
-                capacity={event.capacity ?? null}
-                isOver={isOver}
-                canCheckIn={canCheckInOn(event, today)}
-                loadFailed={failed}
-              />
+              <div className="flex flex-col gap-6">
+                <AdminEventParticipants
+                  eventId={event.id}
+                  participants={participants}
+                  capacity={event.capacity ?? null}
+                  isOver={isOver}
+                  canCheckIn={canCheckInOn(event, today)}
+                  loadFailed={failed}
+                  emailsAnchor="emails"
+                />
+                <AdminEventMessages
+                  eventId={event.id}
+                  counts={audienceCounts(participants)}
+                  isPast={isOver}
+                  messages={messages}
+                  settings={eventEmailSettings()}
+                />
+              </div>
             ),
           },
           {
