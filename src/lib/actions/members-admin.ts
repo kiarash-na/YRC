@@ -1,13 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 
+import { type ActionResult, dbErrorMessage } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 
 /**
  * Admin member management. Every action re-checks requireAdmin() before
- * touching the service-role client.
+ * touching the service-role client, and returns an ActionResult for the UI
+ * to toast (src/lib/action-result.ts).
  */
 
 function str(formData: FormData, key: string, max: number): string {
@@ -24,7 +25,7 @@ function revalidateMemberPaths(profileId: string) {
 }
 
 /** Edit the member's public profile fields (name and location). */
-export async function updateMember(profileId: string, formData: FormData): Promise<void> {
+export async function updateMember(profileId: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const { error } = await admin
     .from("profiles")
@@ -36,22 +37,31 @@ export async function updateMember(profileId: string, formData: FormData): Promi
       updated_at: new Date().toISOString(),
     })
     .eq("id", profileId);
-  if (error) console.error("updateMember failed:", error.code, error.message);
+  if (error) {
+    console.error("updateMember failed:", error.code, error.message);
+    return { ok: false, error: `Couldn't save the profile. ${dbErrorMessage(error)}` };
+  }
   revalidateMemberPaths(profileId);
+  return { ok: true, message: "Profile saved" };
 }
 
 /** Show or hide the member on the public leaderboards. */
-export async function setMemberLeaderboardHidden(profileId: string, hidden: boolean): Promise<void> {
+export async function setMemberLeaderboardHidden(
+  profileId: string,
+  hidden: boolean,
+): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const { error } = await admin
     .from("profiles")
     .update({ leaderboard_opt_out: hidden, updated_at: new Date().toISOString() })
     .eq("id", profileId);
-  if (error) console.error("setMemberLeaderboardHidden failed:", error.code, error.message);
+  if (error) {
+    console.error("setMemberLeaderboardHidden failed:", error.code, error.message);
+    return { ok: false, error: `Couldn't change the leaderboard setting. ${dbErrorMessage(error)}` };
+  }
   revalidateMemberPaths(profileId);
+  return { ok: true, message: hidden ? "Hidden from the leaderboards" : "Shown on the leaderboards" };
 }
-
-export type DeleteMemberResult = { status: "error"; message: string };
 
 /**
  * Permanently delete a member: removes their auth account, which cascades to
@@ -63,11 +73,11 @@ export type DeleteMemberResult = { status: "error"; message: string };
 export async function deleteMember(
   profileId: string,
   confirmation: string,
-): Promise<DeleteMemberResult> {
+): Promise<ActionResult> {
   const { admin, user } = await requireAdmin();
 
   if (profileId === user.id) {
-    return { status: "error", message: "You can't delete your own account here." };
+    return { ok: false, error: "You can't delete your own account here." };
   }
 
   const { data: profile } = await admin
@@ -75,11 +85,11 @@ export async function deleteMember(
     .select("id, first_name, last_name, strava_athlete_id")
     .eq("id", profileId)
     .maybeSingle();
-  if (!profile) return { status: "error", message: "Member not found." };
+  if (!profile) return { ok: false, error: "Member not found." };
 
   const expected = `${profile.first_name} ${profile.last_name}`.trim() || "DELETE";
   if (confirmation.trim() !== expected) {
-    return { status: "error", message: `Type "${expected}" exactly to confirm.` };
+    return { ok: false, error: `Type "${expected}" exactly to confirm.` };
   }
 
   // Same seat-matching rule as requireAdmin(): linked athlete or seat email.
@@ -93,17 +103,21 @@ export async function deleteMember(
   );
   if (holdsSeat) {
     return {
-      status: "error",
-      message: "This member holds an admin seat. Remove the seat under Admins first.",
+      ok: false,
+      error: "This member holds an admin seat. Remove the seat under Admins first.",
     };
   }
 
   const { error } = await admin.auth.admin.deleteUser(profileId);
   if (error) {
     console.error("deleteMember failed:", error.code, error.message);
-    return { status: "error", message: "Couldn't delete this member. Try again." };
+    return { ok: false, error: "Couldn't delete this member. Try again." };
   }
 
   revalidateMemberPaths(profileId);
-  redirect("/admin/members");
+  return {
+    ok: true,
+    message: expected === "DELETE" ? "Member deleted" : `Deleted ${expected}`,
+    redirectTo: "/admin/members",
+  };
 }

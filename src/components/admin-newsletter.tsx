@@ -2,7 +2,9 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { CheckCircle2, Mail, RefreshCw, Send, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
+import { useRunAction } from "@/components/admin-action-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,7 +28,6 @@ import {
 } from "@/lib/actions/newsletter-admin";
 import type * as newsletter from "@/lib/newsletter";
 import { extractNewsletterSource, renderNewsletterHtml } from "@/lib/newsletter-template";
-import { cn } from "@/lib/utils";
 
 type Loaded<T> = { data: T | null; error: string | null };
 type Overview = Awaited<ReturnType<typeof newsletter.getOverview>>;
@@ -44,8 +45,6 @@ interface NewsletterPanelProps {
   suppressions: Loaded<Suppressions>;
 }
 
-type Notice = { kind: "ok" | "error"; text: string } | null;
-
 const fmt = (iso: string | null | undefined) =>
   iso
     ? new Date(iso.replace(" ", "T")).toLocaleString("en-GB", {
@@ -58,30 +57,31 @@ const labelClass = "text-caption font-medium";
 const textareaClass =
   "border-input bg-background ring-ring/24 focus-visible:border-ring w-full rounded-lg border px-2.5 py-2 text-sm outline-none focus-visible:ring-2";
 
-/** Runs a server action, surfaces its outcome as a notice. */
-function useRunner(setNotice: (n: Notice) => void) {
+/**
+ * Runs a server action and toasts its outcome: the error, or `success`
+ * (null = no toast).
+ */
+function useRunner() {
   const [pending, startTransition] = useTransition();
+  const runAction = useRunAction();
   const run = <T,>(
     action: () => Promise<ActionResult<T>>,
-    success: string | ((data: T) => string),
+    success: string | ((data: T) => string) | null,
     after?: (data: T) => void,
   ) =>
     startTransition(async () => {
-      const result = await action();
-      if (result.ok) {
-        setNotice({ kind: "ok", text: typeof success === "string" ? success : success(result.data) });
-        after?.(result.data);
-      } else {
-        setNotice({ kind: "error", text: result.error });
-      }
+      const result = await runAction(action);
+      if (!result.ok) return;
+      const text = typeof success === "function" ? success(result.data) : success;
+      if (text) toast.success(text);
+      after?.(result.data);
     });
   return { pending, run };
 }
 
 export function NewsletterPanel(props: NewsletterPanelProps) {
-  const [notice, setNotice] = useState<Notice>(null);
   const [composer, setComposer] = useState<ComposerState | null>(null);
-  const { pending, run } = useRunner(setNotice);
+  const { pending, run } = useRunner();
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
@@ -97,20 +97,6 @@ export function NewsletterPanel(props: NewsletterPanelProps) {
         </Button>
       </div>
 
-      {notice && (
-        <p
-          role="status"
-          className={cn(
-            "rounded-lg border px-3 py-2 text-body-small",
-            notice.kind === "ok"
-              ? "border-green-600/30 bg-green-600/5 text-foreground"
-              : "border-destructive/30 bg-destructive/10 text-destructive",
-          )}
-        >
-          {notice.text}
-        </p>
-      )}
-
       <OverviewCard loaded={props.overview} run={run} pending={pending} />
 
       {composer && (
@@ -119,7 +105,6 @@ export function NewsletterPanel(props: NewsletterPanelProps) {
           initial={composer}
           adminEmail={props.adminEmail}
           onClose={() => setComposer(null)}
-          setNotice={setNotice}
         />
       )}
 
@@ -128,7 +113,6 @@ export function NewsletterPanel(props: NewsletterPanelProps) {
         run={run}
         pending={pending}
         onEdit={(state) => setComposer(state)}
-        setNotice={setNotice}
       />
       <SubscribersCard loaded={props.subscribers} run={run} pending={pending} />
       <EmailsCard loaded={props.emails} run={run} pending={pending} />
@@ -245,17 +229,16 @@ function Composer({
   initial,
   adminEmail,
   onClose,
-  setNotice,
 }: {
   initial: ComposerState;
   adminEmail: string;
   onClose: () => void;
-  setNotice: (n: Notice) => void;
 }) {
   const [state, setState] = useState(initial);
   const [testTo, setTestTo] = useState(adminEmail);
   const [scheduleAt, setScheduleAt] = useState("");
-  const { pending, run } = useRunner(setNotice);
+  const [scheduleError, setScheduleError] = useState(false);
+  const { pending, run } = useRunner();
   const html = useMemo(
     () => renderNewsletterHtml(state.body, state.previewText),
     [state.body, state.previewText],
@@ -269,7 +252,7 @@ function Composer({
   const save = (then?: "send" | "schedule") => {
     if (then === "send" && !window.confirm(`Send "${state.subject}" to the whole list now?`)) return;
     if (then === "schedule" && !scheduleAt) {
-      setNotice({ kind: "error", text: "Pick a date and time to schedule." });
+      setScheduleError(true);
       return;
     }
     run(
@@ -336,7 +319,17 @@ function Composer({
               Send to list now
             </Button>
             <Field label="or schedule" htmlFor="nl-when">
-              <Input id="nl-when" type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} />
+              <Input
+                id="nl-when"
+                type="datetime-local"
+                value={scheduleAt}
+                onChange={(e) => {
+                  setScheduleAt(e.target.value);
+                  setScheduleError(false);
+                }}
+                aria-invalid={scheduleError || undefined}
+                aria-describedby={scheduleError ? "nl-when-error" : undefined}
+              />
             </Field>
             <Button variant="outline" disabled={pending || !state.subject} onClick={() => save("schedule")}>
               Schedule
@@ -344,6 +337,11 @@ function Composer({
             <Button variant="ghost" onClick={onClose} disabled={pending}>
               Close
             </Button>
+            {scheduleError && (
+              <p id="nl-when-error" role="alert" className="basis-full text-caption text-destructive">
+                Pick a date and time to schedule.
+              </p>
+            )}
           </div>
         </div>
 
@@ -383,18 +381,16 @@ function BroadcastsCard({
   run,
   pending,
   onEdit,
-  setNotice,
 }: {
   loaded: Loaded<Broadcasts>;
   run: Run;
   pending: boolean;
   onEdit: (state: ComposerState) => void;
-  setNotice: (n: Notice) => void;
 }) {
   const [stats, setStats] = useState<Record<string, string>>({});
 
   const open = (id: string) =>
-    run(() => getBroadcastAction(id), "Loaded.", (b) => {
+    run(() => getBroadcastAction(id), null, (b) => {
       if (b.status === "sent") {
         const t = b.stats ?? {};
         setStats((s) => ({
@@ -405,7 +401,7 @@ function BroadcastsCard({
       }
       const source = extractNewsletterSource(b.html);
       if (source == null) {
-        setNotice({ kind: "error", text: "This draft was made outside the dashboard — edit it in Resend." });
+        toast.error("This draft was made outside the dashboard — edit it in Resend.", { duration: 10_000 });
         return;
       }
       onEdit({ id: b.id, name: b.name, subject: b.subject ?? "", previewText: b.previewText ?? "", body: source });

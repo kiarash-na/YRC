@@ -3,6 +3,7 @@
 import { Trash2 } from "lucide-react";
 import { useId, useState, useTransition } from "react";
 
+import { useRunAction } from "@/components/admin-action-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { deleteMember } from "@/lib/actions/members-admin";
@@ -26,14 +27,15 @@ export function AdminMemberDangerZone({
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const run = useRunAction();
   const matches = value.trim() === confirmText;
 
   const onDelete = () => {
     setError(null);
     startTransition(async () => {
-      // On success the action redirects to the member list.
-      const result = await deleteMember(profileId, value);
-      if (result?.status === "error") setError(result.message);
+      // On success: a toast and the member list. A refusal stays inline.
+      const result = await run(() => deleteMember(profileId, value), { toastError: false });
+      if (!result.ok) setError(result.error);
     });
   };
 

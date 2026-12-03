@@ -2,10 +2,10 @@ import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { AdminMemberDangerZone } from "@/components/admin-member-danger-zone";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { requireAdmin } from "@/lib/admin";
@@ -166,7 +166,7 @@ export default async function AdminMemberDetailPage({
           <CardTitle className="text-body font-semibold">Profile</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
-          <form action={updateMember.bind(null, profile.id)} className="grid gap-4 sm:grid-cols-2">
+          <ActionForm action={updateMember.bind(null, profile.id)} className="grid gap-4 sm:grid-cols-2">
             {(
               [
                 ["first_name", "First name", profile.first_name],
@@ -181,11 +181,9 @@ export default async function AdminMemberDetailPage({
               </label>
             ))}
             <div className="sm:col-span-2">
-              <Button type="submit" size="sm">
-                Save profile
-              </Button>
+              <SubmitButton size="sm">Save profile</SubmitButton>
             </div>
-          </form>
+          </ActionForm>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <div>
@@ -196,13 +194,13 @@ export default async function AdminMemberDetailPage({
                   : "Visible on the home and community leaderboards."}
               </p>
             </div>
-            <form
+            <ActionForm
               action={setMemberLeaderboardHidden.bind(null, profile.id, !profile.leaderboard_opt_out)}
             >
-              <Button type="submit" variant="outline" size="sm">
+              <SubmitButton variant="outline" size="sm">
                 {profile.leaderboard_opt_out ? "Show on leaderboard" : "Hide from leaderboard"}
-              </Button>
-            </form>
+              </SubmitButton>
+            </ActionForm>
           </div>
         </CardContent>
       </Card>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { AdminNav, AdminSidebarFooter } from "@/components/admin-sidebar";
+import { Toaster } from "@/components/ui/sonner";
 import { requireAdmin } from "@/lib/admin";
 
 export const metadata: Metadata = {
@@ -9,7 +10,9 @@ export const metadata: Metadata = {
 
 /**
  * Admin area: separate chrome from the website. requireAdmin() 404s anyone
- * whose Strava athlete ID isn't linked to an admin seat.
+ * whose Strava athlete ID isn't linked to an admin seat. The Toaster shows
+ * admin action feedback (see src/components/admin-action-form.tsx); it sits
+ * in the layout so toasts survive client-side navigation between pages.
  */
 export default async function AdminLayout({
   children,
@@ -41,6 +44,7 @@ export default async function AdminLayout({
         </header>
         <main className="flex-1 p-4 md:p-8">{children}</main>
       </div>
+      <Toaster />
     </div>
   );
 }

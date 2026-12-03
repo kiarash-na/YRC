@@ -2,12 +2,12 @@ import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { AdminEventForm } from "@/components/admin-event-form";
 import { AdminEventParticipants } from "@/components/admin-event-participants";
 import { CheckinQr } from "@/components/checkin-qr";
 import { DeleteEventButton } from "@/components/delete-event-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createCheckinToken, duplicateEvent, setCheckinTokenActive, updateEvent } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
@@ -62,11 +62,11 @@ export default async function AdminEventDetailPage({
           Back to events
         </Link>
         <div className="flex items-center gap-2">
-          <form action={duplicateEvent.bind(null, event.id)}>
-            <Button type="submit" variant="outline" size="sm">
+          <ActionForm action={duplicateEvent.bind(null, event.id)}>
+            <SubmitButton variant="outline" size="sm">
               Duplicate
-            </Button>
-          </form>
+            </SubmitButton>
+          </ActionForm>
           <DeleteEventButton eventId={event.id} title={event.title} />
         </div>
       </div>
@@ -76,11 +76,11 @@ export default async function AdminEventDetailPage({
       <Card>
         <CardHeader className="flex-row items-center justify-between">
           <CardTitle className="text-body font-semibold">QR check-in codes</CardTitle>
-          <form action={createCheckinToken.bind(null, event.id)}>
-            <Button type="submit" variant="outline" size="sm">
+          <ActionForm action={createCheckinToken.bind(null, event.id)}>
+            <SubmitButton variant="outline" size="sm">
               New QR
-            </Button>
-          </form>
+            </SubmitButton>
+          </ActionForm>
         </CardHeader>
         <CardContent className="flex flex-col gap-6">
           {!tokens || tokens.length === 0 ? (
@@ -100,11 +100,11 @@ export default async function AdminEventDetailPage({
                   <Badge variant={token.is_active ? "default" : "secondary"}>
                     {token.is_active ? "Active" : "Disabled"}
                   </Badge>
-                  <form action={setCheckinTokenActive.bind(null, token.id, !token.is_active)}>
-                    <Button type="submit" variant="outline" size="sm">
+                  <ActionForm action={setCheckinTokenActive.bind(null, token.id, !token.is_active)}>
+                    <SubmitButton variant="outline" size="sm">
                       {token.is_active ? "Disable" : "Enable"}
-                    </Button>
-                  </form>
+                    </SubmitButton>
+                  </ActionForm>
                 </div>
               </div>
             ))
