@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { EmailLoginForm } from "@/components/email-login-form";
+import { legalHref } from "@/components/legal-sections";
 import { safeNext } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/server";
 
@@ -90,6 +91,18 @@ export default async function LoginPage({
           </div>
 
           <EmailLoginForm next={safeTarget} />
+
+          <p className="text-center text-caption text-muted-foreground">
+            By signing in you accept our{" "}
+            <Link href={legalHref("community-terms")} className="underline underline-offset-4 hover:text-foreground">
+              community terms
+            </Link>{" "}
+            and{" "}
+            <Link href={legalHref("privacy")} className="underline underline-offset-4 hover:text-foreground">
+              privacy policy
+            </Link>
+            .
+          </p>
         </CardContent>
       </Card>
       <p className="mt-4 text-center text-caption text-muted-foreground">

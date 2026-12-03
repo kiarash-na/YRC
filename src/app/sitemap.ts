@@ -23,6 +23,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   return [
     ...pages,
+    // Legal notice, privacy & terms: one page, rarely changes.
+    { url: `${SITE_URL}/terms`, changeFrequency: "yearly" as const, priority: 0.3 },
     ...events.map((event) => ({
       url: `${SITE_URL}/events/${event.slug}`,
       lastModified: event.date,

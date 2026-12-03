@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 import { JoinYrcButton } from "@/components/join-yrc-button";
+import { LEGAL_LINKS } from "@/components/legal-sections";
 import { Button } from "@/components/ui/button";
 import { TALLY_POPUP_HASH } from "@/lib/tally";
 interface NavItem {
@@ -42,7 +43,7 @@ const Footer = ({
     { name: "Instagram", href: "https://instagram.com/yrc_munich/" },
     { name: "Strava", href: "https://www.strava.com/clubs/YRCMunich" },
   ],
-  legal = [],
+  legal = LEGAL_LINKS,
   brandName = "YASRISE",
   className,
 }: FooterProps) => {
@@ -112,15 +113,18 @@ const Footer = ({
           ))}
         </ul>
         {legal.length > 0 && (
-          <ul className="flex flex-wrap items-center justify-center gap-6">
+          <ul
+            aria-label="Legal"
+            className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2"
+          >
             {legal.map((item) => (
               <li key={item.name}>
-                <a
+                <Link
                   href={item.href}
-                  className="text-body-small text-muted-foreground transition-opacity hover:opacity-75"
+                  className="text-body-small text-muted-foreground transition-colors hover:text-foreground"
                 >
                   {item.name}
-                </a>
+                </Link>
               </li>
             ))}
           </ul>
