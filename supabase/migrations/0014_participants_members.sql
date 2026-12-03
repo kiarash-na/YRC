@@ -56,6 +56,23 @@ alter table public.score_entries
 revoke insert on public.event_registrations from authenticated;
 grant insert (event_id, profile_id) on public.event_registrations to authenticated;
 
+-- …and only for events without a capacity that are still open (Berlin day),
+-- so the legacy path can never skip the capacity check or the waitlist.
+drop policy if exists "registrations_insert_own_upcoming" on public.event_registrations;
+create policy "registrations_insert_own_upcoming"
+  on public.event_registrations for insert
+  to authenticated
+  with check (
+    (select auth.uid()) = profile_id
+    and exists (
+      select 1 from public.events e
+      where e.id = event_id
+        and not e.is_past
+        and e.capacity is null
+        and (now() at time zone 'Europe/Berlin')::date <= coalesce(e.end_date, e.event_date)
+    )
+  );
+
 -- First come, first served: stamp each sign-up with the wall clock, not the
 -- transaction start, so sign-ups inside one transaction still get an order.
 alter table public.event_registrations alter column created_at set default clock_timestamp();
@@ -641,7 +658,9 @@ select
   (select count(*) from public.event_attendance a
     where a.event_id = e.id)::integer as checked_in
 from public.events e;
-revoke all on public.event_participant_counts from anon, authenticated;
+-- Read-only for everyone: the view is auto-updatable, so a write through it
+-- would change (or cascade-delete) events — take the default ALL away.
+revoke all on public.event_participant_counts from anon, authenticated, service_role;
 grant select on public.event_participant_counts to service_role;
 
 -- ---------------------------------------------------------------------------

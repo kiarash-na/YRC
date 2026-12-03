@@ -168,6 +168,19 @@ begin
   end loop;
   v_log := v_log || E'\nok   admin RPCs, admin views and status-setting inserts are denied to anon + members';
 
+  -- The legacy direct insert (until 0016) can never skip capacity.
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  begin
+    set local role authenticated;
+    insert into public.event_registrations (event_id, profile_id) values (ev, a);
+    reset role;
+    v_ok := false;
+  exception when insufficient_privilege then
+    v_ok := true;
+  end;
+  v_log := v_log || format(E'\n%s direct insert into an event with a capacity is refused', case when v_ok then 'ok  ' else 'FAIL' end);
+  v_fail := v_fail + (not v_ok)::int;
+
   -- ------------------------------------------------------------------
   -- Admin RPCs (service role)
   -- ------------------------------------------------------------------
@@ -288,6 +301,15 @@ begin
   from public.event_participant_counts where event_id = ev;
   v_ok := n = 2 and v_points = 0 and t = '0';
   v_log := v_log || format(E'\n%s event_participant_counts: %s confirmed, %s waitlisted, %s checked in', case when v_ok then 'ok  ' else 'FAIL' end, n, v_points, t);
+  v_fail := v_fail + (not v_ok)::int;
+
+  begin
+    delete from public.event_participant_counts where event_id = ev;
+    v_ok := false;
+  exception when insufficient_privilege then
+    v_ok := true;
+  end;
+  v_log := v_log || format(E'\n%s the counts view is read-only (no delete through it)', case when v_ok then 'ok  ' else 'FAIL' end);
   v_fail := v_fail + (not v_ok)::int;
 
   reset role;
