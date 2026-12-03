@@ -35,6 +35,10 @@ export async function GET(request: Request) {
     } = await supabase.auth.getUser();
     if (!user) redirect("/login?next=/profile");
     cookieStore.set("strava_link_user", user.id, cookieOptions);
+  } else {
+    // A link attempt abandoned within the last 10 minutes must not turn this
+    // login into "attach this Strava account to whoever is signed in".
+    cookieStore.delete("strava_link_user");
   }
 
   const state = randomBytes(16).toString("hex");

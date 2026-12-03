@@ -3,7 +3,18 @@ import type { MDXComponents } from "mdx/types";
 import { Image } from "@/components/imagekit";
 
 /**
- * Component map for MDX bodies rendered via next-mdx-remote/rsc compileMDX.
+ * Compile options for every body stored in the database (events, journal):
+ * plain Markdown, never MDX. MDX renders raw JSX/HTML from the source straight
+ * into the page — `<script>`, `<iframe srcDoc>`, `<meta http-equiv="refresh">`
+ * — which would make any event body written in the admin form or by the
+ * Agent a stored-XSS sink on the public site. In "md" mode raw HTML is
+ * dropped; `javascript:` links are already neutralized by React.
+ */
+export const markdownOnly = { format: "md" } as const;
+
+/**
+ * Component map for Markdown bodies rendered via next-mdx-remote/rsc
+ * compileMDX (with `markdownOnly`).
  * Style lock: white background, grayscale type scale, Poppins.
  */
 export const mdxComponents: MDXComponents = {

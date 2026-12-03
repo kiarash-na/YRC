@@ -15,9 +15,10 @@ export interface AdminSeat {
 /**
  * Guard for every admin page and server action: requires a logged-in member
  * holding a seat in the `admins` table. A seat matches by its linked Strava
- * athlete ID, or by the seat email matching the member's auth email (so a
- * magic-link login with the seat's email is instantly admin) — same rule as
- * the is_admin() database function.
+ * athlete ID, or by the seat email matching the member's confirmed auth email
+ * (so a magic-link login with the seat's email is instantly admin; password
+ * sessions never match by email) — same rule as the is_admin() database
+ * function.
  * Returns a service-role client for the actual work (RLS-bypassing).
  * Memoized per request: the admin layout and its page share one lookup.
  */
@@ -53,7 +54,21 @@ export const requireAdmin = cache(async () => {
     .from("admins")
     .select("id, email, strava_athlete_id");
 
-  const email = user.email?.toLowerCase();
+  // The seat-email match needs a confirmed address and a session that did not
+  // start with a password. The site never signs anyone in with a password
+  // (Strava + magic link only), but Supabase Auth's public /signup endpoint
+  // still takes one: whoever knows a seat's email can pre-register it with
+  // their own password, and that password survives the owner later clicking
+  // the "confirm your account" email — the email match would then hand them
+  // the seat. Same rule as is_admin() (migration 0015). Fails closed.
+  const { data: claims } = await supabase.auth.getClaims();
+  const passwordSession =
+    !claims ||
+    (claims.claims.amr ?? []).some(
+      (entry) => (typeof entry === "string" ? entry : entry.method) === "password",
+    );
+  const email =
+    user.email_confirmed_at && !passwordSession ? user.email?.toLowerCase() : undefined;
   const seat = ((seats ?? []) as AdminSeat[]).find(
     (s) =>
       (athleteId !== null && s.strava_athlete_id === athleteId) ||

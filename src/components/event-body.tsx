@@ -3,7 +3,7 @@ import { Check, Coffee, TriangleAlert } from "lucide-react";
 import type { MDXComponents } from "mdx/types";
 import { compileMDX } from "next-mdx-remote/rsc";
 
-import { mdxComponents } from "@/components/mdx";
+import { markdownOnly, mdxComponents } from "@/components/mdx";
 import { remarkEventBody } from "@/lib/mdx-event";
 
 /*
@@ -156,7 +156,11 @@ const detailComponents: MDXComponents = {
 };
 
 export async function EventOverviewText({ source }: { source: string }) {
-  const { content } = await compileMDX({ source, components: overviewComponents });
+  const { content } = await compileMDX({
+    source,
+    components: overviewComponents,
+    options: { mdxOptions: markdownOnly },
+  });
   return <div className="mt-8">{content}</div>;
 }
 
@@ -164,7 +168,7 @@ export async function EventDetailsBody({ source }: { source: string }) {
   const { content } = await compileMDX({
     source,
     components: detailComponents,
-    options: { mdxOptions: { remarkPlugins: [remarkEventBody] } },
+    options: { mdxOptions: { ...markdownOnly, remarkPlugins: [remarkEventBody] } },
   });
   return <div className="flex flex-col">{content}</div>;
 }
