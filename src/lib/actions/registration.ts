@@ -1,61 +1,85 @@
 "use server";
 
-import { createAdminClient } from "@/lib/supabase/admin";
+import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+
+import { notifyPromotions } from "@/lib/event-emails";
+import {
+  parseCancelRpc,
+  parseRegisterRpc,
+  shouldNotifyAfterCancel,
+  toAvailabilityMap,
+  type Availability,
+  type RegistrationResult,
+  type UnregistrationResult,
+} from "@/lib/registration-state";
 import { createClient } from "@/lib/supabase/server";
 
-export type RegistrationResult = {
-  status: "registered" | "not_authenticated" | "closed" | "error";
-};
+/*
+ * Member registration for upcoming events, with capacity + waitlist.
+ *
+ * Everything runs with the member's OWN session (never the service role):
+ * the register_for_event / cancel_registration database functions
+ * (supabase/migrations/0014) identify the member by auth.uid(), lock the
+ * event row so concurrent sign-ups can't overbook, put the member on the
+ * waitlist when the event is full, and hand a freed spot to the first
+ * person waiting. Both are idempotent.
+ */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+
 /**
- * Register the signed-in member for an upcoming event.
- *
- * Runs with the member's OWN session (never the service role): the
- * event_registrations RLS policy is the authority — it only accepts a row
- * for auth.uid() on an event that is not past. Idempotent: registering
- * twice reports "registered".
+ * After a change: fresh counts for the widget, and the cached pages that
+ * show them — the event page, every open week of its weekly series (each
+ * page's dropdown shows all weeks) and the admin event page.
  */
-export async function registerForEvent(
-  eventId: string,
-): Promise<RegistrationResult> {
-  if (!UUID_RE.test(eventId)) return { status: "error" };
+async function afterChange(supabase: Supabase, eventId: string): Promise<Availability | null> {
+  const [availability, event] = await Promise.all([
+    supabase.rpc("get_event_availability", { p_event_ids: [eventId] }),
+    supabase.from("events").select("slug, series_slug").eq("id", eventId).maybeSingle(),
+  ]);
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { status: "not_authenticated" };
+  const slugs = new Set<string>();
+  if (event.data?.slug) slugs.add(event.data.slug);
+  if (event.data?.series_slug) {
+    const { data: weeks } = await supabase
+      .from("events")
+      .select("slug")
+      .eq("series_slug", event.data.series_slug)
+      .eq("is_past", false);
+    for (const week of weeks ?? []) slugs.add(week.slug);
+  }
+  for (const slug of slugs) revalidatePath(`/events/${slug}`);
+  revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath("/admin/events");
 
-  const { error } = await supabase
-    .from("event_registrations")
-    .insert({ event_id: eventId, profile_id: user.id });
-
-  if (!error || error.code === "23505") return { status: "registered" };
-  // 42501 = RLS check failed → the event has passed (or doesn't exist).
-  if (error.code === "42501") return { status: "closed" };
-  console.error("registerForEvent failed:", error.code, error.message);
-  return { status: "error" };
+  if (availability.error) {
+    console.error("get_event_availability failed:", availability.error.code, availability.error.message);
+    return null;
+  }
+  return toAvailabilityMap(availability.data)[eventId] ?? null;
 }
 
-export type UnregistrationResult = {
-  status: "unregistered" | "not_authenticated" | "closed" | "error";
-};
+/** Email the members a call moved up from the waitlist, after the response. */
+function notifyPromotionsLater(eventId: string) {
+  after(async () => {
+    try {
+      await notifyPromotions(eventId);
+    } catch (error) {
+      console.error("notifyPromotions failed:", error);
+    }
+  });
+}
 
 /**
- * Cancel the signed-in member's own registration for an upcoming event.
- *
- * Members have no DELETE grant on event_registrations, so the delete runs
- * with the service role — but only after the member is identified from their
- * OWN session, and only for their own row on an event that is not past (the
- * same conditions the insert policy enforces). Idempotent: cancelling a
- * registration that doesn't exist reports "unregistered".
+ * Register the signed-in member for an upcoming event: a confirmed spot
+ * while there is space, otherwise a place on the waitlist. Registering
+ * again reports the current state.
  */
-export async function unregisterFromEvent(
-  eventId: string,
-): Promise<UnregistrationResult> {
-  if (!UUID_RE.test(eventId)) return { status: "error" };
+export async function registerForEvent(eventId: string): Promise<RegistrationResult> {
+  if (typeof eventId !== "string" || !UUID_RE.test(eventId)) return { status: "error" };
 
   const supabase = await createClient();
   const {
@@ -63,23 +87,53 @@ export async function unregisterFromEvent(
   } = await supabase.auth.getUser();
   if (!user) return { status: "not_authenticated" };
 
-  const admin = createAdminClient();
-  const { data: event } = await admin
-    .from("events")
-    .select("is_past")
-    .eq("id", eventId)
-    .maybeSingle();
-  if (!event || event.is_past) return { status: "closed" };
-
-  const { error } = await admin
-    .from("event_registrations")
-    .delete()
-    .eq("event_id", eventId)
-    .eq("profile_id", user.id);
-
+  const { data, error } = await supabase.rpc("register_for_event", { p_event_id: eventId });
   if (error) {
-    console.error("unregisterFromEvent failed:", error.code, error.message);
+    console.error("register_for_event failed:", error.code, error.message);
     return { status: "error" };
   }
-  return { status: "unregistered" };
+
+  const result = parseRegisterRpc(data);
+  if (result.status !== "registered" && result.status !== "waitlisted") {
+    if (result.status === "error") console.error("register_for_event: unexpected result", data);
+    return { status: result.status };
+  }
+
+  // Free spots go to people already waiting first — tell them.
+  if (result.promoted > 0) notifyPromotionsLater(eventId);
+  const availability = await afterChange(supabase, eventId);
+  return result.status === "waitlisted"
+    ? { status: "waitlisted", position: result.position, availability }
+    : { status: "registered", availability };
+}
+
+/**
+ * Cancel the signed-in member's own registration (or waitlist place) for an
+ * upcoming event. A freed spot goes to the first person on the waitlist,
+ * who is emailed. Cancelling nothing reports "unregistered".
+ */
+export async function unregisterFromEvent(eventId: string): Promise<UnregistrationResult> {
+  if (typeof eventId !== "string" || !UUID_RE.test(eventId)) return { status: "error" };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { status: "not_authenticated" };
+
+  const { data, error } = await supabase.rpc("cancel_registration", { p_event_id: eventId });
+  if (error) {
+    console.error("cancel_registration failed:", error.code, error.message);
+    return { status: "error" };
+  }
+
+  const result = parseCancelRpc(data);
+  if (result.status !== "unregistered") {
+    if (result.status === "error") console.error("cancel_registration: unexpected result", data);
+    return { status: result.status };
+  }
+
+  if (shouldNotifyAfterCancel(result)) notifyPromotionsLater(eventId);
+  const availability = await afterChange(supabase, eventId);
+  return { status: "unregistered", availability };
 }

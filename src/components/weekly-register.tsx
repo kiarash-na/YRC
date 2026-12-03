@@ -1,11 +1,11 @@
 "use client";
 
 import { CalendarDays, ChevronDown } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 
-import { EventRegister } from "@/components/event-register";
+import { RegisterPanel, useEventRegistrations } from "@/components/event-register";
 import { formatShortDate, formatWeekday, weekOfMonth, type SeriesDate } from "@/lib/content-shared";
-import { createClient } from "@/lib/supabase/client";
+import { weekStatusLabel, type Availability } from "@/lib/registration-state";
 
 interface WeeklyRegisterProps {
   /** The series' open dates, soonest first. */
@@ -13,72 +13,42 @@ interface WeeklyRegisterProps {
   /** The date whose page this is — selected first. */
   currentId: string;
   title: string;
+  /** Server-rendered capacity + counts per date (no layout shift); refreshed on mount. */
+  availability?: Record<string, Availability>;
 }
 
 /**
  * Register for a weekly run: a dropdown of the open weeks (this page's date
- * first, selected), then the usual Register button acts on the chosen date. Each date is its own
- * event row, so registration, unregistering, the login round-trip and QR
- * check-in all work per date unchanged. Weeks the member already holds a
- * spot on are marked "✓ booked"; they can register for as many as they like.
+ * first, selected), then the usual Register box acts on the chosen date.
+ * Each date is its own event row, so registration, the waitlist,
+ * unregistering, the login round-trip and QR check-in all work per date.
+ * The member's own state and every week's availability load in one batch;
+ * each week is marked "✓ booked", "waitlist #n" or "full" next to its date.
+ * Members can book as many weeks as they like.
  */
-export function WeeklyRegister({ dates, currentId, title }: WeeklyRegisterProps) {
+export function WeeklyRegister({ dates, currentId, title, availability }: WeeklyRegisterProps) {
   const [selectedId, setSelectedId] = useState(
     dates.some((d) => d.id === currentId) ? currentId : dates[0]?.id,
   );
-  const [registered, setRegistered] = useState<Set<string>>(new Set());
   const selectId = useId();
+  const current = dates.find((d) => d.id === currentId) ?? null;
+  // ?register=1 acts on the date that opens selected (this page's date).
+  const registrations = useEventRegistrations(dates, availability ?? {}, current ?? dates[0] ?? null);
   const selected = dates.find((d) => d.id === selectedId) ?? dates[0];
   const weekday = formatWeekday(dates[0]?.date ?? "");
 
-  // Which of these dates the signed-in member is already registered for.
-  useEffect(() => {
-    let cancelled = false;
-    const supabase = createClient();
-    (async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session || cancelled) return;
-      const { data } = await supabase
-        .from("event_registrations")
-        .select("event_id")
-        .eq("profile_id", session.user.id)
-        .in(
-          "event_id",
-          dates.map((d) => d.id),
-        );
-      if (!cancelled && data) setRegistered(new Set(data.map((row) => row.event_id as string)));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [dates]);
-
-  const onRegisteredChange = useCallback(
-    (isRegistered: boolean) => {
-      if (!selected) return;
-      setRegistered((current) => {
-        if (current.has(selected.id) === isRegistered) return current;
-        const next = new Set(current);
-        if (isRegistered) next.add(selected.id);
-        else next.delete(selected.id);
-        return next;
-      });
-    },
-    [selected],
-  );
-
   if (!selected) return null;
 
-  const count = registered.size;
+  const { mine } = registrations;
+  const booked = dates.filter((d) => mine[d.id]?.status === "confirmed").length;
+  const selectedState = mine[selected.id]?.status;
 
   // The page's own date first (the default), then the other open weeks.
-  const main = dates.find((d) => d.id === currentId);
-  const options = main ? [main, ...dates.filter((d) => d.id !== main.id)] : dates;
+  const options = current ? [current, ...dates.filter((d) => d.id !== current.id)] : dates;
   const optionLabel = (date: SeriesDate) => {
     const { month, week } = weekOfMonth(date.date);
-    return `${formatShortDate(date.date)} · ${month} week ${week}${registered.has(date.id) ? " · ✓ booked" : ""}`;
+    const status = weekStatusLabel(mine[date.id], registrations.availability[date.id]);
+    return `${formatShortDate(date.date)} · ${month} week ${week}${status ? ` · ${status}` : ""}`;
   };
 
   return (
@@ -88,9 +58,9 @@ export function WeeklyRegister({ dates, currentId, title }: WeeklyRegisterProps)
           <label htmlFor={selectId} className="text-caption font-bold tracking-[0.2em] uppercase">
             Pick your {weekday}
           </label>
-          {count > 0 && (
+          {booked > 0 && (
             <span className="text-caption font-semibold text-green-700 dark:text-green-500">
-              {count} {count === 1 ? "week" : "weeks"} booked
+              {booked} {booked === 1 ? "week" : "weeks"} booked
             </span>
           )}
         </div>
@@ -117,18 +87,19 @@ export function WeeklyRegister({ dates, currentId, title }: WeeklyRegisterProps)
           />
         </div>
         <p className="text-caption text-muted-foreground">
-          {registered.has(selected.id)
+          {selectedState === "confirmed"
             ? "You're booked for this week. Pick another week to add it too."
-            : `Open for the next ${dates.length} weeks. Book as many as you like.`}
+            : selectedState === "waitlisted"
+              ? "You're on this week's waitlist. Pick another week to book it too."
+              : `Open for the next ${dates.length} weeks. Book as many as you like.`}
         </p>
       </div>
 
-      <EventRegister
+      <RegisterPanel
         key={selected.id}
-        eventId={selected.id}
-        eventSlug={selected.slug}
-        eventTitle={`${title} on ${formatShortDate(selected.date)}`}
-        onRegisteredChange={onRegisteredChange}
+        event={selected}
+        title={`${title} on ${formatShortDate(selected.date)}`}
+        registrations={registrations}
       />
     </div>
   );
