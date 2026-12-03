@@ -1,4 +1,4 @@
-import { countParticipants, displayName, formatBerlinDateTime, realEmail, type Participant } from "@/lib/participants";
+import { countParticipants, displayName, realEmail, type Participant } from "@/lib/participants";
 
 /**
  * Pure shaping for the Agent's member and participant tools (tools.ts loads
@@ -73,21 +73,23 @@ export interface PeopleEvent {
 }
 
 /**
- * list_event_people: confirmed spots, the waitlist (in order, with
- * positions), who checked in (registered) and walk-ins, plus capacity and
- * counts. `people` comes from buildParticipants(). Times are Berlin
- * wall-clock ("3 Dec, 18:42").
+ * list_event_people. `registered` (every registration, sign-up order) and
+ * `checked_in` (every check-in, walk-ins included) keep the tool's original
+ * `{ name, at }` entries (ISO timestamps) with member ids and status added;
+ * on top: capacity, counts, the confirmed list, the waitlist (in order, with
+ * positions) and the walk-ins. `people` comes from buildParticipants().
  */
 export function eventPeople(event: PeopleEvent, people: readonly Participant[]) {
   const counts = countParticipants(people);
-  const at = (iso: string | null) => (iso ? formatBerlinDateTime(iso) : null);
-  const by = (p: Participant) => ({ member_id: p.profileId, name: p.name });
+  const byTime = (key: "registeredAt" | "checkedInAt") => (a: Participant, b: Participant) =>
+    (a[key] ?? "").localeCompare(b[key] ?? "");
 
   return {
     event: { slug: event.slug, title: event.title, date: event.event_date, is_past: event.is_past },
     capacity: event.capacity ?? "unlimited",
     ...(event.capacity != null ? { spots_left: Math.max(0, event.capacity - counts.registered) } : {}),
     counts: {
+      registered: counts.registered + counts.waitlisted,
       confirmed: counts.registered,
       waitlisted: counts.waitlisted,
       checked_in: counts.checkedIn,
@@ -95,12 +97,32 @@ export function eventPeople(event: PeopleEvent, people: readonly Participant[]) 
       // Confirmed but never checked in: only meaningful once it's over.
       ...(event.is_past ? { no_shows: counts.noShows } : {}),
     },
+    registered: people
+      .filter((p) => p.registeredAt != null)
+      .sort(byTime("registeredAt"))
+      .map((p) => ({
+        name: p.name,
+        at: p.registeredAt,
+        member_id: p.profileId,
+        status: p.registrationStatus,
+        ...(p.waitlistPosition != null ? { waitlist_position: p.waitlistPosition } : {}),
+      })),
+    checked_in: people
+      .filter((p) => p.checkedInAt != null)
+      .sort(byTime("checkedInAt"))
+      .map((p) => ({
+        name: p.name,
+        at: p.checkedInAt,
+        member_id: p.profileId,
+        manual: p.checkedInByAdmin,
+        walk_in: p.status === "walk_in",
+      })),
     confirmed: people
       .filter((p) => p.registrationStatus === "confirmed")
       .map((p) => ({
-        ...by(p),
+        member_id: p.profileId,
+        name: p.name,
         email: p.email,
-        registered_at: at(p.registeredAt),
         added_by_admin: p.addedByAdmin,
         checked_in: p.checkedInAt != null,
       })),
@@ -108,17 +130,20 @@ export function eventPeople(event: PeopleEvent, people: readonly Participant[]) 
       .filter((p) => p.registrationStatus === "waitlisted")
       .map((p) => ({
         position: p.waitlistPosition,
-        ...by(p),
+        member_id: p.profileId,
+        name: p.name,
         email: p.email,
-        registered_at: at(p.registeredAt),
         added_by_admin: p.addedByAdmin,
         checked_in: p.checkedInAt != null,
       })),
-    checked_in: people
-      .filter((p) => p.status === "checked_in")
-      .map((p) => ({ ...by(p), at: at(p.checkedInAt), manual: p.checkedInByAdmin })),
     walk_ins: people
       .filter((p) => p.status === "walk_in")
-      .map((p) => ({ ...by(p), email: p.email, at: at(p.checkedInAt), manual: p.checkedInByAdmin })),
+      .map((p) => ({
+        member_id: p.profileId,
+        name: p.name,
+        email: p.email,
+        at: p.checkedInAt,
+        manual: p.checkedInByAdmin,
+      })),
   };
 }

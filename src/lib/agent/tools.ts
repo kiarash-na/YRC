@@ -405,7 +405,7 @@ const tools: AgentTool[] = [
     definition: {
       name: "list_event_people",
       description:
-        "Participants of one event: capacity and counts, `confirmed` (has a spot), `waitlisted` (in order, with position), `checked_in` (registered and showed up; manual = checked in by an admin, else QR) and `walk_ins` (checked in without registering). Each person has a member_id for the participant tools. Times are Berlin.",
+        "Who registered for an event and who checked in, with counts: `registered` (everyone signed up, with status confirmed/waitlisted), `checked_in` (everyone who checked in; manual = by an admin, else QR; walk_in = without registering), plus capacity, spots left, `confirmed`, `waitlisted` (in order, with position) and `walk_ins`. Each person has a member_id for the participant tools. `at` is an ISO timestamp (UTC).",
       input_schema: obj({ slug: { type: "string" } }, ["slug"]),
     },
     summarize: (i) => `List people for ${i.slug}`,
@@ -717,8 +717,7 @@ const tools: AgentTool[] = [
         .select("id, first_name, last_name, city, country, strava_athlete_id, leaderboard_opt_out, created_at")
         .order("created_at", { ascending: false })
         .limit(Math.min(Number(input.limit) || 50, 200));
-      // Strip PostgREST filter syntax before building the .or() string.
-      const search = str(input, "search", 60)?.replace(/[%,().*\\:"']/g, "").trim();
+      const search = str(input, "search", 60)?.replace(/[%,()]/g, "");
       if (search) query = query.or(`first_name.ilike.%${search}%,last_name.ilike.%${search}%`);
       const [{ data, error }, scores] = await Promise.all([
         query,

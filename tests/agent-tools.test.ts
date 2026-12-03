@@ -268,6 +268,73 @@ describe("find_members", () => {
   });
 });
 
+describe("existing read tools keep their output", () => {
+  it("list_members: same fields and name search, plus the member id", async () => {
+    db.setHandler((call) => {
+      if (call.name === "profiles") {
+        return {
+          data: [
+            {
+              id: MEMBER_ID,
+              first_name: "Sara",
+              last_name: "O'Brien",
+              city: "Berlin",
+              country: "DE",
+              strava_athlete_id: 7,
+              leaderboard_opt_out: false,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          error: null,
+        };
+      }
+      if (call.name === "profile_scores") return { data: [{ profile_id: MEMBER_ID, total_points: 7 }], error: null };
+      return defaultHandler(call);
+    });
+    const result = await run("list_members", { search: "O'Brien" });
+    expect(opArgs(callsTo("profiles")[0], "or")?.[0]).toBe("first_name.ilike.%O'Brien%,last_name.ilike.%O'Brien%");
+    expect(result).toEqual([
+      {
+        id: MEMBER_ID,
+        name: "Sara O'Brien",
+        city: "Berlin",
+        country: "DE",
+        strava_linked: true,
+        points: 7,
+        hidden_from_leaderboard: false,
+        joined: "2026-01-01T00:00:00Z",
+      },
+    ]);
+  });
+
+  it("list_events: same fields, plus capacity and confirmed / waitlisted counts", async () => {
+    const row = {
+      id: EVENT_ID,
+      slug: "loop-of-love",
+      title: "Loop of Love",
+      event_date: "2026-12-12",
+      end_date: null,
+      start_time: "09:00",
+      city: "Berlin",
+      category: "social",
+      is_past: false,
+      recurrence: null,
+      registration_url: null,
+      capacity: null,
+    };
+    db.setHandler((call) => {
+      if (call.name === "events") return { data: [row], error: null };
+      if (call.name === "event_participant_counts") {
+        return { data: [{ event_id: EVENT_ID, registered: 4, waitlisted: 1 }], error: null };
+      }
+      return defaultHandler(call);
+    });
+    const { id: _id, ...kept } = row;
+    void _id;
+    expect(await run("list_events", {})).toEqual([{ ...kept, capacity: "unlimited", confirmed: 4, waitlisted: 1 }]);
+  });
+});
+
 describe("list_event_people", () => {
   it("splits confirmed, waitlist (in order), checked-in and walk-ins, with capacity and counts", async () => {
     const registrations = [
@@ -299,9 +366,21 @@ describe("list_event_people", () => {
       event: { slug: "loop-of-love", title: "Loop of Love", date: "2026-12-12", is_past: false },
       capacity: 2,
       spots_left: 1,
-      counts: { confirmed: 1, waitlisted: 2, checked_in: 2, walk_ins: 1 },
+      counts: { registered: 3, confirmed: 1, waitlisted: 2, checked_in: 2, walk_ins: 1 },
     });
     expect(people.counts).not.toHaveProperty("no_shows");
+
+    // The original lists stay: every registration and every check-in, { name, at } first.
+    expect(people.registered).toEqual([
+      { name: "Sara Kim", at: "2026-12-01T10:00:00Z", member_id: MEMBER_ID, status: "confirmed" },
+      { name: "Lena Ott", at: "2026-12-01T11:00:00Z", member_id: OTHER_ID, status: "waitlisted", waitlist_position: 1 },
+      { name: "Max Ray", at: "2026-12-01T12:00:00Z", member_id: "w2", status: "waitlisted", waitlist_position: 2 },
+    ]);
+    expect(people.checked_in).toEqual([
+      { name: "Sara Kim", at: "2026-12-12T08:00:00Z", member_id: MEMBER_ID, manual: true, walk_in: false },
+      { name: "Walk In", at: "2026-12-12T08:05:00Z", member_id: WALK_IN_ID, manual: false, walk_in: true },
+    ]);
+
     expect(people.confirmed).toEqual([
       expect.objectContaining({ member_id: MEMBER_ID, name: "Sara Kim", email: "sara@example.com", checked_in: true }),
     ]);
@@ -309,9 +388,8 @@ describe("list_event_people", () => {
       expect.objectContaining({ position: 1, member_id: OTHER_ID, email: null, added_by_admin: true }),
       expect.objectContaining({ position: 2, member_id: "w2", added_by_admin: false }),
     ]);
-    expect(people.checked_in).toEqual([{ member_id: MEMBER_ID, name: "Sara Kim", at: "12 Dec, 09:00", manual: true }]);
     expect(people.walk_ins).toEqual([
-      { member_id: WALK_IN_ID, name: "Walk In", email: null, at: "12 Dec, 09:05", manual: false },
+      { member_id: WALK_IN_ID, name: "Walk In", email: null, at: "2026-12-12T08:05:00Z", manual: false },
     ]);
   });
 

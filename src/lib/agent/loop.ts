@@ -172,7 +172,6 @@ export async function pendingFor(
   );
 }
 
-
 function describeError(error: unknown): string {
   if (APICallError.isInstance(error)) {
     const status = error.statusCode ?? "network";
