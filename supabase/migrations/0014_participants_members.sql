@@ -52,26 +52,39 @@ alter table public.score_entries
 
 -- Until 0016 retires it, the old direct-insert path (RLS policy
 -- registrations_insert_own_upcoming) may only set event_id + profile_id —
--- status, added_by and the email bookkeeping columns keep their defaults.
-revoke insert on public.event_registrations from authenticated;
-grant insert (event_id, profile_id) on public.event_registrations to authenticated;
+-- status, added_by and the email bookkeeping columns keep their defaults —
+-- and only for events without a capacity that are still open (Berlin day),
+-- so it can never skip the capacity check or the waitlist.
+-- Guarded: once 0016 has dropped the policy, re-running this file must not
+-- bring the legacy path back.
+do $legacy$
+begin
+  if exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'event_registrations'
+      and policyname = 'registrations_insert_own_upcoming'
+  ) then
+    revoke insert on public.event_registrations from authenticated;
+    grant insert (event_id, profile_id) on public.event_registrations to authenticated;
 
--- …and only for events without a capacity that are still open (Berlin day),
--- so the legacy path can never skip the capacity check or the waitlist.
-drop policy if exists "registrations_insert_own_upcoming" on public.event_registrations;
-create policy "registrations_insert_own_upcoming"
-  on public.event_registrations for insert
-  to authenticated
-  with check (
-    (select auth.uid()) = profile_id
-    and exists (
-      select 1 from public.events e
-      where e.id = event_id
-        and not e.is_past
-        and e.capacity is null
-        and (now() at time zone 'Europe/Berlin')::date <= coalesce(e.end_date, e.event_date)
-    )
-  );
+    drop policy "registrations_insert_own_upcoming" on public.event_registrations;
+    create policy "registrations_insert_own_upcoming"
+      on public.event_registrations for insert
+      to authenticated
+      with check (
+        (select auth.uid()) = profile_id
+        and exists (
+          select 1 from public.events e
+          where e.id = event_id
+            and not e.is_past
+            and e.capacity is null
+            and (now() at time zone 'Europe/Berlin')::date <= coalesce(e.end_date, e.event_date)
+        )
+      );
+  end if;
+end
+$legacy$;
 
 -- First come, first served: stamp each sign-up with the wall clock, not the
 -- transaction start, so sign-ups inside one transaction still get an order.
