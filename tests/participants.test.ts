@@ -108,7 +108,54 @@ describe("countParticipants", () => {
         { profile_id: "c", checked_in_at: "2026-12-05T06:00:00Z", profiles: null },
       ],
     );
-    expect(countParticipants(rows)).toEqual({ registered: 2, checkedIn: 2, walkIns: 1, noShows: 1 });
+    expect(countParticipants(rows)).toEqual({
+      registered: 2,
+      waitlisted: 0,
+      checkedIn: 2,
+      walkIns: 1,
+      noShows: 1,
+    });
+  });
+});
+
+describe("waitlist", () => {
+  const rows = buildParticipants(
+    [
+      { profile_id: "w2", created_at: "2026-12-01T10:00:02Z", status: "waitlisted", profiles: null },
+      { profile_id: "c1", created_at: "2026-12-01T10:00:05Z", status: "confirmed", added_by: "admin", profiles: null },
+      { profile_id: "w1", created_at: "2026-12-01T10:00:01Z", status: "waitlisted", profiles: null },
+      { profile_id: "c0", created_at: "2026-12-01T10:00:00Z", profiles: null },
+    ],
+    [{ profile_id: "w2", checked_in_at: "2026-12-05T06:00:00Z", checked_in_by: "admin", profiles: null }],
+  );
+
+  it("lists confirmed first, then the waitlist in order, with positions", () => {
+    expect(rows.map((r) => [r.profileId, r.status, r.waitlistPosition])).toEqual([
+      ["c0", "registered", null],
+      ["c1", "registered", null],
+      ["w1", "waitlisted", 1],
+      ["w2", "checked_in", 2],
+    ]);
+  });
+
+  it("treats rows without a status (pre-0014) as confirmed", () => {
+    expect(rows[0].registrationStatus).toBe("confirmed");
+  });
+
+  it("flags admin-added registrations and manual check-ins", () => {
+    expect(rows.find((r) => r.profileId === "c1")?.addedByAdmin).toBe(true);
+    expect(rows.find((r) => r.profileId === "c0")?.addedByAdmin).toBe(false);
+    expect(rows.find((r) => r.profileId === "w2")?.checkedInByAdmin).toBe(true);
+  });
+
+  it("counts the waitlist separately and a waitlisted no-show is not a no-show", () => {
+    expect(countParticipants(rows)).toEqual({
+      registered: 2,
+      waitlisted: 2,
+      checkedIn: 1,
+      walkIns: 0,
+      noShows: 2,
+    });
   });
 });
 

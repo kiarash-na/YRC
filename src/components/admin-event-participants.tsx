@@ -106,6 +106,14 @@ export function AdminEventParticipants({
 }
 
 function ParticipantStatusBadge({ participant: p, isPast }: { participant: Participant; isPast: boolean }) {
+  if (p.status === "waitlisted") {
+    return (
+      <Badge variant="secondary" className="gap-1">
+        <Clock aria-hidden="true" />
+        Waitlist #{p.waitlistPosition}
+      </Badge>
+    );
+  }
   if (p.status === "registered") {
     return (
       <Badge variant={isPast ? "destructive" : "outline"} className="gap-1">
