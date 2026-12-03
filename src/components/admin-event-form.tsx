@@ -1,11 +1,12 @@
+import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { GalleryField } from "@/components/admin-gallery-field";
 import { MediaUploadField } from "@/components/admin-media-upload";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { ActionResult } from "@/lib/action-result";
 import { EVENT_CATEGORIES, EVENT_CATEGORY_LABELS, routeGpxUrl } from "@/lib/content-shared";
 
 interface EventFormProps {
-  action: (formData: FormData) => void;
+  action: (formData: FormData) => Promise<ActionResult>;
   event?: {
     slug: string;
     title: string;
@@ -76,10 +77,13 @@ const labelClass = "text-caption font-medium";
 const textareaClass =
   "border-input bg-background ring-ring/24 focus-visible:border-ring w-full rounded-lg border px-2.5 py-2 text-sm outline-none focus-visible:ring-2";
 
-/** Shared create/edit form for events (plain server-action form, no JS needed). */
+/**
+ * Shared create/edit form for events. ActionForm toasts the outcome (and
+ * keeps the input when a save fails); without JS it still posts.
+ */
 export function AdminEventForm({ action, event }: EventFormProps) {
   return (
-    <form action={action} className="flex flex-col gap-4">
+    <ActionForm action={action} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="title" className={labelClass}>Title</label>
@@ -282,9 +286,9 @@ export function AdminEventForm({ action, event }: EventFormProps) {
 
       <GalleryField defaultValue={event?.gallery} folder="/YRC/Events/Gallery" />
 
-      <Button type="submit" className="w-fit">
+      <SubmitButton className="w-fit">
         {event ? "Save changes" : "Create event"}
-      </Button>
-    </form>
+      </SubmitButton>
+    </ActionForm>
   );
 }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import type { ActionResult } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { isE2ERequest } from "@/lib/e2e";
 import { SITE_MEDIA_BY_KEY, normalizeSlotItems, type SitePage } from "@/lib/site-media";
@@ -14,10 +15,8 @@ const PAGE_PATHS: Record<SitePage, string> = {
   Journal: "/journal",
 };
 
-export type SaveSlotResult = { ok: true } | { ok: false; error: string };
-
 /** Replace a slot's media (validated against the slot) and refresh its page. */
-export async function saveSlotMedia(key: string, items: unknown): Promise<SaveSlotResult> {
+export async function saveSlotMedia(key: string, items: unknown): Promise<ActionResult> {
   const { admin, user } = await requireAdmin();
   const slot = SITE_MEDIA_BY_KEY.get(key);
   if (!slot) return { ok: false, error: "Unknown slot." };
@@ -46,11 +45,11 @@ export async function saveSlotMedia(key: string, items: unknown): Promise<SaveSl
   }
   revalidatePath(PAGE_PATHS[slot.page]);
   revalidatePath("/admin/media");
-  return { ok: true };
+  return { ok: true, message: `Saved “${slot.label}” — the ${slot.page} page shows it now` };
 }
 
 /** Drop the override: the slot shows its built-in default again. */
-export async function resetSlotMedia(key: string): Promise<SaveSlotResult> {
+export async function resetSlotMedia(key: string): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const slot = SITE_MEDIA_BY_KEY.get(key);
   if (!slot) return { ok: false, error: "Unknown slot." };
@@ -61,5 +60,5 @@ export async function resetSlotMedia(key: string): Promise<SaveSlotResult> {
   }
   revalidatePath(PAGE_PATHS[slot.page]);
   revalidatePath("/admin/media");
-  return { ok: true };
+  return { ok: true, message: `“${slot.label}” is back to its built-in default` };
 }

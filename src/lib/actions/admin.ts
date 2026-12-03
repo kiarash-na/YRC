@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 
+import { type ActionResult, dbErrorMessage } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { normalizeEventGallery } from "@/lib/content-shared";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
@@ -10,9 +10,11 @@ import { lineLengthKm, parseGpx, simplifyLine } from "@/lib/gpx";
 
 /**
  * Admin server actions. Every action re-verifies the caller via
- * requireAdmin() before using the service-role client. Actions return void
- * so they can be bound directly to plain <form action={…}> elements;
- * failures are logged server-side and surface as a no-op.
+ * requireAdmin() before using the service-role client. Actions return an
+ * ActionResult (src/lib/action-result.ts) for <ActionForm> to toast:
+ * failures are logged server-side and reported as a human message; actions
+ * that move the admin on (create, delete, duplicate) return `redirectTo`
+ * instead of calling redirect().
  */
 
 function str(formData: FormData, key: string, max = 500): string {
@@ -70,6 +72,14 @@ function eventPayload(formData: FormData) {
   };
 }
 
+/** How an events insert/update failure reads in the toast. */
+const EVENT_DB_ERRORS = {
+  unique: "That slug is already taken. Choose another one.",
+  events_duration_minutes_check: "Duration must be between 5 minutes and 3 days.",
+  events_distance_km_check: "Distance must be more than 0 km.",
+  events_elevation_gain_m_check: "Elevation gain can't be negative.",
+};
+
 /** The gallery editor posts its list as JSON in one hidden field. */
 function galleryField(formData: FormData) {
   try {
@@ -87,30 +97,31 @@ type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 /**
  * Route columns from the form: a new GPX upload (parsed, simplified and
  * stored in the public `event-routes` bucket) or the "remove route" box.
- * Returns {} when the route is untouched. A bad file is logged and ignored
- * so the rest of the event still saves. When the distance field was left
- * blank, it is filled from the track length.
+ * `fields` is {} when the route is untouched. A bad file leaves the route
+ * as it was and is reported in `error`, so the rest of the event still
+ * saves. When the distance field was left blank, it is filled from the
+ * track length.
  */
 async function routeFields(
   admin: AdminClient,
   formData: FormData,
   distanceKm: number | null,
-): Promise<Record<string, unknown>> {
+): Promise<{ fields: Record<string, unknown>; error?: string }> {
   if (formData.get("route_remove") === "on") {
-    return { route_gpx_path: null, route_line: null };
+    return { fields: { route_gpx_path: null, route_line: null } };
   }
   const file = formData.get("route_gpx");
-  if (!(file instanceof File) || file.size === 0) return {};
+  if (!(file instanceof File) || file.size === 0) return { fields: {} };
   if (file.size > MAX_GPX_BYTES || !/\.gpx$/i.test(file.name)) {
     console.error("route upload rejected:", file.name, file.size);
-    return {};
+    return { fields: {}, error: "The route must be a .gpx file of at most 4 MB." };
   }
 
   const xml = await file.text();
   const line = parseGpx(xml);
   if (line.length < 2) {
     console.error("route upload has no track/route points:", file.name);
-    return {};
+    return { fields: {}, error: "That GPX file has no track or route points." };
   }
 
   const path = `routes/${crypto.randomUUID()}.gpx`;
@@ -119,68 +130,85 @@ async function routeFields(
     .upload(path, xml, { contentType: "application/gpx+xml", upsert: false });
   if (error) {
     console.error("route upload failed:", error.message);
-    return {};
+    return { fields: {}, error: "The GPX file couldn't be stored. Try again." };
   }
 
   return {
-    route_gpx_path: path,
-    route_line: simplifyLine(line),
-    ...(distanceKm == null
-      ? { distance_km: Math.round(lineLengthKm(line) * 10) / 10 || null }
-      : {}),
+    fields: {
+      route_gpx_path: path,
+      route_line: simplifyLine(line),
+      ...(distanceKm == null
+        ? { distance_km: Math.round(lineLengthKm(line) * 10) / 10 || null }
+        : {}),
+    },
   };
 }
 
-export async function createEvent(formData: FormData): Promise<void> {
+export async function createEvent(formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const base = eventPayload(formData);
-  const payload = { ...base, ...(await routeFields(admin, formData, base.distance_km)) };
-  const { error } = await admin.from("events").insert(payload);
-  if (error) {
-    console.error("createEvent failed:", error.message);
-    return;
+  const route = await routeFields(admin, formData, base.distance_km);
+  const payload = { ...base, ...route.fields };
+  const { data: event, error } = await admin.from("events").insert(payload).select("id").single();
+  if (error || !event) {
+    console.error("createEvent failed:", error?.message);
+    return { ok: false, error: `Couldn't create the event. ${dbErrorMessage(error, EVENT_DB_ERRORS)}` };
   }
 
   // every event gets a QR check-in token
-  const { data: event } = await admin
-    .from("events")
-    .select("id")
-    .eq("slug", payload.slug)
-    .single();
-  if (event) await admin.from("event_checkin_tokens").insert({ event_id: event.id });
+  const { error: tokenError } = await admin.from("event_checkin_tokens").insert({ event_id: event.id });
+  if (tokenError) console.error("createEvent QR token failed:", tokenError.message);
   // A weekly run opens its next six weeks straight away.
   if (payload.recurrence === "weekly") await openWeeklyDates();
 
   revalidateEventPaths(payload.slug);
-  redirect("/admin/events");
+  const redirectTo = "/admin/events";
+  if (route.error) return { ok: false, error: `Event created without its route. ${route.error}`, redirectTo };
+  if (tokenError) {
+    return { ok: false, error: "Event created without a QR code. Add one with New QR on the event.", redirectTo };
+  }
+  return { ok: true, message: "Event created", redirectTo };
 }
 
-export async function updateEvent(eventId: string, formData: FormData): Promise<void> {
+export async function updateEvent(eventId: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const base = eventPayload(formData);
-  const payload = { ...base, ...(await routeFields(admin, formData, base.distance_km)) };
+  const route = await routeFields(admin, formData, base.distance_km);
+  const payload = { ...base, ...route.fields };
   const { error } = await admin.from("events").update(payload).eq("id", eventId);
   if (error) {
     console.error("updateEvent failed:", error.message);
-    return;
+    return { ok: false, error: `Couldn't save the event. ${dbErrorMessage(error, EVENT_DB_ERRORS)}` };
   }
   // Weekly run: carry the edit to the following weeks (on by default in the
   // form), then make sure six weeks are open (e.g. it was just made weekly).
-  if (formData.get("apply_to_following") === "on") await applyToFollowingWeeks(eventId);
+  const following =
+    formData.get("apply_to_following") === "on" ? await applyToFollowingWeeks(eventId) : [];
   if (payload.recurrence === "weekly") await openWeeklyDates();
   revalidateEventPaths(payload.slug);
+  if (route.error) return { ok: false, error: `Event saved, but not its new route. ${route.error}` };
+  return {
+    ok: true,
+    message: following.length
+      ? `Event saved, also for the ${following.length} following week${following.length === 1 ? "" : "s"}`
+      : "Event saved",
+  };
 }
 
-export async function deleteEvent(eventId: string): Promise<void> {
+export async function deleteEvent(eventId: string): Promise<ActionResult> {
   const { admin } = await requireAdmin();
-  const { data: event } = await admin.from("events").select("slug").eq("id", eventId).single();
+  const { data: event } = await admin.from("events").select("slug, title").eq("id", eventId).single();
   const { error } = await admin.from("events").delete().eq("id", eventId);
   if (error) {
     console.error("deleteEvent failed:", error.message);
-    return;
+    return { ok: false, error: `Couldn't delete the event. ${dbErrorMessage(error)}` };
   }
   revalidateEventPaths(event?.slug);
-  redirect("/admin/events");
+  return {
+    ok: true,
+    message: event?.title ? `Deleted “${event.title}”` : "Event deleted",
+    redirectTo: "/admin/events",
+  };
 }
 
 /**
@@ -189,7 +217,7 @@ export async function deleteEvent(eventId: string): Promise<void> {
  * check-in token, matching createEvent behaviour. Dates are copied as-is —
  * the admin edits them afterwards.
  */
-export async function duplicateEvent(eventId: string): Promise<void> {
+export async function duplicateEvent(eventId: string): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const { data: source, error: readError } = await admin
     .from("events")
@@ -198,7 +226,7 @@ export async function duplicateEvent(eventId: string): Promise<void> {
     .single();
   if (readError || !source) {
     console.error("duplicateEvent failed:", readError?.message ?? "event not found");
-    return;
+    return { ok: false, error: `Couldn't duplicate the event. ${dbErrorMessage(readError)}` };
   }
 
   // find a free slug: <slug>-copy, <slug>-copy-2, …
@@ -221,95 +249,158 @@ export async function duplicateEvent(eventId: string): Promise<void> {
     .single();
   if (error || !created) {
     console.error("duplicateEvent failed:", error?.message);
-    return;
+    return { ok: false, error: `Couldn't duplicate the event. ${dbErrorMessage(error, EVENT_DB_ERRORS)}` };
   }
 
-  await admin.from("event_checkin_tokens").insert({ event_id: created.id });
+  const { error: tokenError } = await admin.from("event_checkin_tokens").insert({ event_id: created.id });
+  if (tokenError) console.error("duplicateEvent QR token failed:", tokenError.message);
   revalidateEventPaths(created.slug);
-  redirect(`/admin/events/${created.id}`);
+  const redirectTo = `/admin/events/${created.id}`;
+  if (tokenError) {
+    return { ok: false, error: "Copy created without a QR code. Add one with New QR.", redirectTo };
+  }
+  return { ok: true, message: "Copy created — update its title, slug and dates", redirectTo };
 }
 
 // --------------------------------------------------------------------------
 // QR check-in tokens
 // --------------------------------------------------------------------------
 
-export async function setCheckinTokenActive(tokenId: string, isActive: boolean): Promise<void> {
+export async function setCheckinTokenActive(tokenId: string, isActive: boolean): Promise<ActionResult> {
   const { admin } = await requireAdmin();
-  await admin.from("event_checkin_tokens").update({ is_active: isActive }).eq("id", tokenId);
+  const { error } = await admin
+    .from("event_checkin_tokens")
+    .update({ is_active: isActive })
+    .eq("id", tokenId);
+  if (error) {
+    console.error("setCheckinTokenActive failed:", error.message);
+    return {
+      ok: false,
+      error: `Couldn't ${isActive ? "enable" : "disable"} the QR code. ${dbErrorMessage(error)}`,
+    };
+  }
   revalidatePath("/admin/events");
+  return { ok: true, message: isActive ? "QR code enabled" : "QR code disabled" };
 }
 
-export async function createCheckinToken(eventId: string): Promise<void> {
+export async function createCheckinToken(eventId: string): Promise<ActionResult> {
   const { admin } = await requireAdmin();
-  await admin.from("event_checkin_tokens").insert({ event_id: eventId });
+  const { error } = await admin.from("event_checkin_tokens").insert({ event_id: eventId });
+  if (error) {
+    console.error("createCheckinToken failed:", error.message);
+    return { ok: false, error: `Couldn't create a QR code. ${dbErrorMessage(error)}` };
+  }
   revalidatePath("/admin/events");
+  return { ok: true, message: "New QR code created" };
 }
 
 // --------------------------------------------------------------------------
 // Scoring
 // --------------------------------------------------------------------------
 
-export async function updateScoreAction(key: string, formData: FormData): Promise<void> {
+const pointsLabel = (points: number) => `${points} point${points === 1 ? "" : "s"}`;
+
+export async function updateScoreAction(key: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const points = Number(formData.get("points"));
-  if (!Number.isInteger(points) || points < 0) return;
+  if (!Number.isInteger(points) || points < 0) {
+    return { ok: false, error: "Points must be a whole number of 0 or more." };
+  }
 
   const { error } = await admin
     .from("score_actions")
     .update({ points })
     .eq("key", key);
-  if (error) console.error("updateScoreAction failed:", error.message);
+  if (error) {
+    console.error("updateScoreAction failed:", error.message);
+    return { ok: false, error: `Couldn't save ${key}. ${dbErrorMessage(error)}` };
+  }
   revalidatePath("/admin/scoring");
+  return { ok: true, message: `${key} is now worth ${pointsLabel(points)}` };
 }
 
-export async function createScoreAction(formData: FormData): Promise<void> {
+export async function createScoreAction(formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const key = str(formData, "key", 50).toLowerCase().replace(/[^a-z0-9_]/g, "_");
   const points = Number(formData.get("points"));
   const description = str(formData, "description", 300);
-  if (!key || !Number.isInteger(points) || points < 0) return;
+  if (!key || !Number.isInteger(points) || points < 0) {
+    return { ok: false, error: "Give the action a key and a whole number of points (0 or more)." };
+  }
 
   const { error } = await admin
     .from("score_actions")
     .insert({ key, points, description });
-  if (error) console.error("createScoreAction failed:", error.message);
+  if (error) {
+    console.error("createScoreAction failed:", error.message);
+    return {
+      ok: false,
+      error: `Couldn't add the action. ${dbErrorMessage(error, { unique: `There's already an action called ${key}.` })}`,
+    };
+  }
   revalidatePath("/admin/scoring");
+  return { ok: true, message: `Added ${key} (${pointsLabel(points)})` };
 }
 
 // --------------------------------------------------------------------------
 // Admin seats (the DB trigger enforces max 3)
 // --------------------------------------------------------------------------
 
-export async function addAdminSeat(formData: FormData): Promise<void> {
+export async function addAdminSeat(formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const email = str(formData, "email", 200).toLowerCase();
-  if (!email || !email.includes("@")) return;
+  if (!email || !email.includes("@")) return { ok: false, error: "Enter a valid email address." };
 
   const { error } = await admin.from("admins").insert({ email });
-  if (error) console.error("addAdminSeat failed:", error.message);
+  if (error) {
+    console.error("addAdminSeat failed:", error.message);
+    return {
+      ok: false,
+      error: `Couldn't add the seat. ${dbErrorMessage(error, {
+        unique: "That email already has a seat.",
+        raised: "All 3 admin seats are taken. Remove one first.",
+      })}`,
+    };
+  }
   revalidatePath("/admin/admins");
+  return { ok: true, message: `Seat added for ${email}` };
 }
 
-export async function linkAdminSeat(seatId: string, formData: FormData): Promise<void> {
+export async function linkAdminSeat(seatId: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const athleteId = Number(str(formData, "strava_athlete_id", 20));
-  if (!Number.isInteger(athleteId) || athleteId <= 0) return;
+  if (!Number.isInteger(athleteId) || athleteId <= 0) {
+    return { ok: false, error: "The Strava athlete ID is a number, e.g. 12345678." };
+  }
 
   const { error } = await admin
     .from("admins")
     .update({ strava_athlete_id: athleteId })
     .eq("id", seatId);
-  if (error) console.error("linkAdminSeat failed:", error.message);
+  if (error) {
+    console.error("linkAdminSeat failed:", error.message);
+    return {
+      ok: false,
+      error: `Couldn't link the athlete. ${dbErrorMessage(error, {
+        unique: "That athlete is already linked to another seat.",
+      })}`,
+    };
+  }
   revalidatePath("/admin/admins");
+  return { ok: true, message: `Strava athlete #${athleteId} linked` };
 }
 
-export async function removeAdminSeat(seatId: string): Promise<void> {
+export async function removeAdminSeat(seatId: string): Promise<ActionResult> {
   const { admin, seat: mySeat } = await requireAdmin();
 
   // never let an admin remove the seat they are currently using
-  if (seatId === mySeat.id) return;
+  if (seatId === mySeat.id) return { ok: false, error: "You can't remove the seat you're signed in with." };
 
   const { error } = await admin.from("admins").delete().eq("id", seatId);
-  if (error) console.error("removeAdminSeat failed:", error.message);
+  if (error) {
+    console.error("removeAdminSeat failed:", error.message);
+    return { ok: false, error: `Couldn't remove the seat. ${dbErrorMessage(error)}` };
+  }
   revalidatePath("/admin/admins");
+  return { ok: true, message: "Seat removed" };
 }

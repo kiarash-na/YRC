@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 
+import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { addAdminSeat, linkAdminSeat, removeAdminSeat } from "@/lib/actions/admin";
@@ -48,16 +48,20 @@ export default async function AdminSeatsPage() {
                       {linked ? "Strava linked" : "Email match"}
                     </Badge>
                     {!isMe && (
-                      <form action={removeAdminSeat.bind(null, seat.id)}>
-                        <Button type="submit" variant="ghost" size="sm" className="text-destructive">
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </form>
+                      <ActionForm action={removeAdminSeat.bind(null, seat.id)}>
+                        <SubmitButton
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive"
+                          aria-label={`Remove seat ${seat.email}`}
+                          icon={<Trash2 className="size-3.5" />}
+                        />
+                      </ActionForm>
                     )}
                   </div>
                 </div>
                 {!linked && (
-                  <form action={linkAdminSeat.bind(null, seat.id)} className="flex items-end gap-2">
+                  <ActionForm action={linkAdminSeat.bind(null, seat.id)} className="flex items-end gap-2">
                     <div className="flex flex-1 flex-col gap-1.5">
                       <label className="text-caption font-medium">Link Strava athlete ID</label>
                       <Input
@@ -67,10 +71,10 @@ export default async function AdminSeatsPage() {
                         required
                       />
                     </div>
-                    <Button type="submit" variant="outline" size="sm">
+                    <SubmitButton variant="outline" size="sm">
                       Link
-                    </Button>
-                  </form>
+                    </SubmitButton>
+                  </ActionForm>
                 )}
               </div>
             );
@@ -88,16 +92,15 @@ export default async function AdminSeatsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form action={addAdminSeat} className="flex items-end gap-2">
+            <ActionForm action={addAdminSeat} resetOnSuccess className="flex items-end gap-2">
               <div className="flex flex-1 flex-col gap-1.5">
                 <label htmlFor="email" className="text-caption font-medium">Email label</label>
                 <Input id="email" name="email" type="email" placeholder="name@example.com" required />
               </div>
-              <Button type="submit" size="sm" className="gap-1.5">
-                <Plus className="size-4" />
+              <SubmitButton size="sm" className="gap-1.5" icon={<Plus className="size-4" />}>
                 Add
-              </Button>
-            </form>
+              </SubmitButton>
+            </ActionForm>
           </CardContent>
         </Card>
       )}

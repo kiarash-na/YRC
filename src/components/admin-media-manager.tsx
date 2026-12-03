@@ -16,6 +16,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState, useTransition, type SyntheticEvent } from "react";
 
+import { useRunAction } from "@/components/admin-action-form";
 import { useImageKitUpload } from "@/components/admin-media-upload";
 import { Image, Video } from "@/components/imagekit";
 import { ImageKitLibraryInline, useImageKitPicker } from "@/components/imagekit-library";
@@ -112,8 +113,8 @@ type Picker = ReturnType<typeof useImageKitPicker>;
 function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
   const { slot } = state;
   const router = useRouter();
+  const run = useRunAction();
   const [items, setItems] = useState<SiteMediaItem[]>(state.items);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const initial = useMemo(() => JSON.stringify(state.items), [state.items]);
   const dirty = JSON.stringify(items) !== initial;
@@ -129,25 +130,20 @@ function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
       return next;
     });
 
+  // Outcomes are toasted by useRunAction.
   const save = () =>
     startTransition(async () => {
-      setMessage(null);
-      const result = await saveSlotMedia(slot.key, items);
-      if (result.ok) {
-        setMessage({ tone: "ok", text: "Saved — the page shows it now." });
-        router.refresh();
-      } else setMessage({ tone: "error", text: result.error });
+      const result = await run(() => saveSlotMedia(slot.key, items));
+      if (result.ok) router.refresh();
     });
 
   const reset = () =>
     startTransition(async () => {
-      setMessage(null);
-      const result = await resetSlotMedia(slot.key);
+      const result = await run(() => resetSlotMedia(slot.key));
       if (result.ok) {
         setItems(slot.defaults);
-        setMessage({ tone: "ok", text: "Back to the built-in default." });
         router.refresh();
-      } else setMessage({ tone: "error", text: result.error });
+      }
     });
 
   const addFromLibrary = async () => {
@@ -223,14 +219,6 @@ function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {message && (
-            <span
-              role="status"
-              className={cn("text-xs", message.tone === "ok" ? "text-green-700 dark:text-green-500" : "text-destructive")}
-            >
-              {message.text}
-            </span>
-          )}
           {state.custom && (
             <Button type="button" variant="ghost" size="sm" className="gap-1.5" disabled={isPending} onClick={reset}>
               <RotateCcw aria-hidden="true" />

@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { createScoreAction, updateScoreAction } from "@/lib/actions/admin";
@@ -28,7 +28,7 @@ export default async function AdminScoringPage() {
         </CardHeader>
         <CardContent className="flex flex-col divide-y divide-border">
           {(actions ?? []).map((action) => (
-            <form
+            <ActionForm
               key={action.key}
               action={updateScoreAction.bind(null, action.key)}
               className="flex items-center justify-between gap-4 py-4"
@@ -49,11 +49,11 @@ export default async function AdminScoringPage() {
                   className="w-24 text-right"
                   aria-label={`Points for ${action.key}`}
                 />
-                <Button type="submit" variant="outline" size="sm">
+                <SubmitButton variant="outline" size="sm">
                   Save
-                </Button>
+                </SubmitButton>
               </div>
-            </form>
+            </ActionForm>
           ))}
         </CardContent>
       </Card>
@@ -67,7 +67,7 @@ export default async function AdminScoringPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form action={createScoreAction} className="flex flex-wrap items-end gap-3">
+          <ActionForm action={createScoreAction} resetOnSuccess className="flex flex-wrap items-end gap-3">
             <div className="flex min-w-40 flex-col gap-1.5">
               <label htmlFor="key" className="text-caption font-medium">Key</label>
               <Input id="key" name="key" placeholder="challenge_completed" required />
@@ -80,11 +80,10 @@ export default async function AdminScoringPage() {
               <label htmlFor="description" className="text-caption font-medium">Description</label>
               <Input id="description" name="description" placeholder="Finishing a monthly challenge" />
             </div>
-            <Button type="submit" size="sm" className="gap-1.5">
-              <Plus className="size-4" />
+            <SubmitButton size="sm" className="gap-1.5" icon={<Plus className="size-4" />}>
               Add
-            </Button>
-          </form>
+            </SubmitButton>
+          </ActionForm>
         </CardContent>
       </Card>
     </div>
