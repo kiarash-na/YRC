@@ -3,6 +3,24 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
+/** A TOC click's smooth jump (see LegalToc); the link's own fragment navigation still runs. */
+function smoothJump(event: React.MouseEvent<HTMLAnchorElement>, id: string) {
+  if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  // A modified click opens a new tab or window: this page doesn't move.
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const root = document.documentElement;
+  root.style.scrollBehavior = "smooth";
+  // The fragment scroll starts during this click's default action; once it
+  // is under way the rule can go. Chromium drops a fragment scroll that
+  // starts while an earlier smooth jump is still running (the URL changes,
+  // the page stays put), so aim at the section explicitly as well: same
+  // target, so it's seamless when the fragment scroll did run.
+  window.setTimeout(() => {
+    root.style.removeProperty("scroll-behavior");
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 0);
+}
+
 interface LegalTocProps {
   sections: readonly { id: string; title: string; label: string }[];
   className?: string;
@@ -43,15 +61,6 @@ export function LegalToc({ sections, className }: LegalTocProps) {
     return () => observer.disconnect();
   }, [sections]);
 
-  function smoothJump() {
-    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
-    const root = document.documentElement;
-    root.style.scrollBehavior = "smooth";
-    // The fragment scroll starts during this click's default action; once
-    // it is under way the rule can go.
-    window.setTimeout(() => root.style.removeProperty("scroll-behavior"), 0);
-  }
-
   return (
     <nav
       aria-labelledby="legal-toc-heading"
@@ -70,7 +79,7 @@ export function LegalToc({ sections, className }: LegalTocProps) {
             <li key={section.id}>
               <a
                 href={`#${section.id}`}
-                onClick={smoothJump}
+                onClick={(event) => smoothJump(event, section.id)}
                 aria-current={isCurrent ? "location" : undefined}
                 className={cn(
                   "flex items-baseline gap-2 rounded-r-sm border-l-2 py-1.5 pr-2 pl-3 transition-colors lg:py-2",

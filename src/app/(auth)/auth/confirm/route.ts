@@ -1,6 +1,8 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { safeNext } from "@/lib/safe-next";
+import { clearPkceVerifierCookies } from "@/lib/supabase/cookie-policy";
 import { createClient } from "@/lib/supabase/server";
 
 type EmailOtpType = "magiclink" | "signup" | "invite" | "recovery" | "email_change" | "email";
@@ -14,6 +16,7 @@ type EmailOtpType = "magiclink" | "signup" | "invite" | "recovery" | "email_chan
  * The Strava login handoff does NOT pass through here: the callback verifies
  * the minted OTP server-side so no bearer token ever rides a URL.
  * Cookie writes are allowed here because this is a Route Handler.
+ * After a sign-in the PKCE verifier cookies are deleted (/terms#cookies).
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -32,6 +35,9 @@ export async function GET(request: Request) {
     const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
     verified = !error;
   }
+
+  // Signed in: the PKCE verifiers (email login links) have done their job.
+  if (verified) clearPkceVerifierCookies(await cookies());
 
   redirect(verified ? next : "/login?error=confirm");
 }

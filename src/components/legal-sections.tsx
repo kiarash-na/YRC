@@ -21,11 +21,12 @@ export function legalHref(id: LegalSectionId): string {
   return `/terms#${id}`;
 }
 
-/** Footer row (Footer's `legal` prop). */
+/** Footer row (Footer's `legal` prop) and the legal row of the member pages ((auth) layout). */
 export const LEGAL_LINKS = [
   { name: "Legal notice", href: legalHref("legal-notice") },
   { name: "Privacy", href: legalHref("privacy") },
   { name: "Terms", href: legalHref("community-terms") },
+  { name: "Cookies", href: legalHref("cookies") },
 ];
 
 const EYEBROW = "text-caption font-bold tracking-[0.3em] text-muted-foreground uppercase";
@@ -99,6 +100,26 @@ export function LegalBasis({ children }: { children: React.ReactNode }) {
   return (
     <p className="mt-4 border-l-2 border-yrc-accent pl-4 text-body-small text-muted-foreground">
       <span className="font-semibold text-foreground">Legal basis:</span> {children}
+    </p>
+  );
+}
+
+/** A highlighted paragraph with a bold lead-in (e.g. the right to object). */
+export function LegalCallout({
+  id,
+  label,
+  children,
+}: {
+  id?: string;
+  label: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <p
+      id={id}
+      className="mt-6 scroll-mt-16 rounded-r-lg border-l-2 border-yrc-accent bg-muted/50 py-3.5 pr-4 pl-4 text-body-small text-muted-foreground sm:pr-5 md:text-body"
+    >
+      <span className="font-semibold text-foreground">{label}</span> {children}
     </p>
   );
 }

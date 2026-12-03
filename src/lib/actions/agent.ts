@@ -5,7 +5,7 @@ import { createGateway, type LanguageModel, type ModelMessage } from "ai";
 import { requireAdmin } from "@/lib/admin";
 import { agentConfigured, gatewayApiKey } from "@/lib/agent/config";
 import { runAgentTurn, type LoopTool, type PendingCall, type TurnResult } from "@/lib/agent/loop";
-import { DEFAULT_AGENT_MODEL, isAgentModel } from "@/lib/agent/models";
+import { DEFAULT_AGENT_MODEL, agentModelGateway, isAgentModel } from "@/lib/agent/models";
 import { agentLoopTools, ToolInputError } from "@/lib/agent/tools";
 import { isE2ERequest } from "@/lib/e2e";
 import { NewsletterError } from "@/lib/newsletter";
@@ -88,5 +88,7 @@ export async function agentTurn(
     history,
     approvals,
     isExpectedToolError: (error) => error instanceof ToolInputError || error instanceof NewsletterError,
+    // E.g. DeepSeek only through providers outside China (src/lib/agent/models.ts).
+    gateway: agentModelGateway(id),
   });
 }

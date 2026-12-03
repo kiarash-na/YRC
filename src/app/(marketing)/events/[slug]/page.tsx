@@ -104,7 +104,11 @@ export default async function EventPage({
         <div className="container">
           <div className="mx-auto flex max-w-6xl flex-col gap-16">
             <div className="relative flex flex-col justify-between gap-10 lg:flex-row lg:gap-16">
-              <aside className="yrc-hero-in top-10 h-fit flex-shrink-0 lg:sticky lg:w-[300px] xl:w-[400px]">
+              {/* data-cookie-notice-avoid: at lg+ the cookie note sits right of this sticky aside. */}
+              <aside
+                data-cookie-notice-avoid
+                className="yrc-hero-in top-10 h-fit flex-shrink-0 lg:sticky lg:w-[300px] xl:w-[400px]"
+              >
                 <Link
                   className="mb-7 flex w-fit items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-primary"
                   href="/events/all"

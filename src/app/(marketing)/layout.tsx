@@ -1,8 +1,13 @@
-import Script from "next/script";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
+import { CookieNotice } from "@/components/cookie-notice";
+import { TallyOnDemand } from "@/components/tally-on-demand";
 
-/** The public website chrome — header, footer, Tally embed. */
+/**
+ * The public website chrome — header, footer, on-demand Tally loader (the
+ * Join form's script loads on the first click, not with the page) and the
+ * cookie notice (last in the DOM, so it is also the last tab stop).
+ */
 export default function MarketingLayout({
   children,
 }: {
@@ -10,10 +15,7 @@ export default function MarketingLayout({
 }) {
   return (
     <>
-      <Script
-        src="https://tally.so/widgets/embed.js"
-        strategy="afterInteractive"
-      />
+      <TallyOnDemand />
       {/* First tab stop: lets keyboard users jump past the navigation. */}
       <a
         href="#main"
@@ -24,6 +26,7 @@ export default function MarketingLayout({
       <Navbar />
       {children}
       <Footer />
+      <CookieNotice />
     </>
   );
 }

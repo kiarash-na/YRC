@@ -11,6 +11,8 @@ import {
   type ToolSet,
 } from "ai";
 
+import type { AgentGatewayOptions } from "@/lib/agent/models";
+
 /**
  * The admin Agent's tool loop, provider-neutral (any AI SDK language model:
  * the AI Gateway in production, a scripted mock in tests).
@@ -57,6 +59,8 @@ export interface TurnOptions {
   maxSteps?: number;
   /** Errors a tool may throw that are the model's fault (shown to it, not logged). */
   isExpectedToolError?: (error: unknown) => boolean;
+  /** AI Gateway routing (providerOptions.gateway), e.g. which providers may serve the model. */
+  gateway?: AgentGatewayOptions;
 }
 
 export const DECLINED = "Declined by the admin.";
@@ -195,6 +199,7 @@ export async function runAgentTurn({
   approvals,
   maxSteps = 12,
   isExpectedToolError = () => false,
+  gateway,
 }: TurnOptions): Promise<TurnResult> {
   const messages = [...history];
 
@@ -230,6 +235,7 @@ export async function runAgentTurn({
         tools: toolSet,
         maxOutputTokens: 8000,
         maxRetries: 2,
+        ...(gateway ? { providerOptions: { gateway } } : {}),
       });
       messages.push(...response.response.messages);
 

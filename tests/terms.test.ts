@@ -51,6 +51,26 @@ describe("legal page", () => {
     expect(html).not.toContain("mailto:[");
   });
 
+  it("lists every cookie and storage key the site sets, and no consent banner claim", () => {
+    for (const key of [
+      "sb-…-auth-token",
+      "sb-…-auth-token-code-verifier",
+      "sb-…-flow-…-code-verifier",
+      "sb-…-flows-code-verifier",
+      "strava_oauth_state",
+      "strava_oauth_next",
+      "strava_link_user",
+      "_vcrcs",
+      "yrc-cookie-notice",
+      "yrc-agent-model",
+    ]) {
+      expect(html, key).toContain(`>${key}</code>`);
+    }
+    expect(html).not.toContain("unpkg");
+    expect(html).not.toContain("cookie banner to click away");
+    expect(html).toContain('id="right-to-object"');
+  });
+
   it("has its own title, description and canonical URL", () => {
     expect(metadata.title).toBe("Legal notice, privacy & terms — YRC");
     expect(metadata.description).toBeTruthy();
@@ -66,6 +86,7 @@ describe("links to the legal page", () => {
       "/terms#legal-notice",
       "/terms#privacy",
       "/terms#community-terms",
+      "/terms#cookies",
     ]);
     for (const { href } of LEGAL_LINKS) {
       expect(html).toContain(`id="${href.split("#")[1]}"`);

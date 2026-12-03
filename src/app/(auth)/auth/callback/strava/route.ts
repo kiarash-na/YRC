@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { stravaSessionEmail, syntheticStravaEmail } from "@/lib/member-account";
 import { awardOneTimeAction } from "@/lib/points";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { clearPkceVerifierCookies } from "@/lib/supabase/cookie-policy";
 import { createClient } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/safe-next";
 
@@ -227,6 +228,8 @@ export async function GET(request: Request) {
   if (verifyError) {
     redirect("/login?error=session");
   }
+  // Signed in: drop any PKCE verifiers left by an unused email login link.
+  clearPkceVerifierCookies(cookieStore);
 
   redirect(next);
 }

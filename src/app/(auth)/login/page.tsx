@@ -101,12 +101,15 @@ export default async function LoginPage({
             By signing in you accept our{" "}
             <Link href={legalHref("community-terms")} className="underline underline-offset-4 hover:text-foreground">
               community terms
-            </Link>{" "}
-            and{" "}
+            </Link>
+            . How we handle your data:{" "}
             <Link href={legalHref("privacy")} className="underline underline-offset-4 hover:text-foreground">
               privacy policy
+            </Link>{" "}
+            ·{" "}
+            <Link href={legalHref("cookies")} className="underline underline-offset-4 hover:text-foreground">
+              cookies
             </Link>
-            .
           </p>
         </CardContent>
       </Card>

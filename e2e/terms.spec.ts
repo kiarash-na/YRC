@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The public legal page (/terms) and the links to it — read-only, no admin
- * cookie. Third-party requests (the Tally embed script, ImageKit media) are
- * answered locally with empty bodies, so the run never leaves the machine and
- * an offline sandbox can't produce console noise.
+ * cookie. Third-party requests (ImageKit media, map tiles) are answered
+ * locally with empty bodies, so the run never leaves the machine and an
+ * offline sandbox can't produce console noise. The cookie note is seeded as
+ * closed (e2e/cookie-notice.spec.ts covers it).
  */
 
 const SECTIONS = [
@@ -27,6 +28,13 @@ test.beforeEach(async ({ page, baseURL }) => {
         body: "",
       }),
   );
+  // The cookie note was closed today, so it never overlaps footer clicks.
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "yrc-cookie-notice",
+      JSON.stringify({ v: 1, at: new Date().toISOString().slice(0, 10) }),
+    );
+  });
   consoleErrors = [];
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -90,6 +98,7 @@ test("footer links go to the legal page sections", async ({ page }) => {
     ["Legal notice", "/terms#legal-notice"],
     ["Privacy", "/terms#privacy"],
     ["Terms", "/terms#community-terms"],
+    ["Cookies", "/terms#cookies"],
   ] as const;
   for (const [name, href] of expected) {
     await expect(footer.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
@@ -100,12 +109,25 @@ test("footer links go to the legal page sections", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 2, name: "Community terms" })).toBeInViewport();
 });
 
-test("the login page links to the terms and the privacy policy", async ({ page }) => {
+test("the login page links to the terms, the privacy policy and the cookies", async ({ page }) => {
   await page.goto("/login");
   const terms = page.getByRole("link", { name: "community terms" });
   const privacy = page.getByRole("link", { name: "privacy policy" });
+  const cookies = page.getByRole("main").getByRole("link", { name: "cookies", exact: true });
   await expect(terms).toHaveAttribute("href", "/terms#community-terms");
   await expect(privacy).toHaveAttribute("href", "/terms#privacy");
+  await expect(cookies).toHaveAttribute("href", "/terms#cookies");
+
+  // The member pages keep a permanent legal row under the card.
+  const legal = page.getByRole("navigation", { name: "Legal" });
+  for (const [name, href] of [
+    ["Legal notice", "/terms#legal-notice"],
+    ["Privacy", "/terms#privacy"],
+    ["Terms", "/terms#community-terms"],
+    ["Cookies", "/terms#cookies"],
+  ]) {
+    await expect(legal.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+  }
 
   await privacy.click();
   await expect(page).toHaveURL(/\/terms#privacy$/);
