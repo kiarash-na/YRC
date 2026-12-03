@@ -1,9 +1,21 @@
 import { revalidatePath } from "next/cache";
 
+import { dbErrorMessage, type ActionResult } from "@/lib/action-result";
+import {
+  adminCancelRegistration,
+  adminCheckIn,
+  adminRegisterMember,
+  adminSetRegistrationStatus,
+  adminUndoCheckIn,
+} from "@/lib/actions/participants-admin";
+import { getAuthEmails } from "@/lib/admin-users";
 import { EVENT_CATEGORIES, normalizeEventGallery } from "@/lib/content-shared";
+import { notifyPromotions } from "@/lib/event-emails";
 import * as newsletter from "@/lib/newsletter";
 import { renderNewsletterHtml, withoutUnsubscribePlaceholder } from "@/lib/newsletter-template";
 import type { LoopTool } from "@/lib/agent/loop";
+import { eventPeople, matchMembers, memberHit, memberSearchWords, type MemberRow } from "@/lib/agent/people";
+import { buildParticipants, displayName, type AttendanceInput, type RegistrationInput } from "@/lib/participants";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
 
@@ -28,14 +40,16 @@ export interface ToolDefinition {
 export interface AgentTool {
   definition: ToolDefinition;
   mutates: boolean;
-  /** One line shown on the approval card. */
-  summarize: (input: Input) => string;
+  /** One line shown on the approval card (may look up names for ids). */
+  summarize: (input: Input) => string | Promise<string>;
   run: (input: Input, ctx: ToolContext) => Promise<unknown>;
 }
 
 export interface ToolContext {
   /** The calling admin's seat (for "don't remove yourself"). */
   seatId: string;
+  /** The calling admin's user id, recorded in the audit columns. */
+  userId: string;
 }
 
 export class ToolInputError extends Error {}
@@ -65,6 +79,125 @@ function num(input: Input, key: string): number | undefined {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SLUG_RE = /^[a-z0-9-]+$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Ledger-only score action for manual adjustments (0014): each entry carries
+ * its own points, so its menu row (points, active flag) means nothing.
+ */
+const ADMIN_ADJUSTMENT = "admin_adjustment";
+
+/** Log a Supabase error; the model gets a human sentence, never the raw one. */
+function dbFailure(what: string, error: { code?: string | null; message?: string | null }): never {
+  console.error(`agent ${what} failed:`, error.code, error.message);
+  throw new ToolInputError(dbErrorMessage(error));
+}
+
+/** `member_id` from find_members (profile id = auth user id). */
+function memberIdOf(input: Input): string {
+  const id = str(input, "member_id", 100, true)!;
+  if (!UUID_RE.test(id)) throw new ToolInputError('"member_id" must be a member id from find_members.');
+  return id;
+}
+
+/** Spots on an event: a whole number 1–10000, or null = unlimited. */
+function capacityOf(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  if (!Number.isInteger(n) || n < 1 || n > 10_000) {
+    throw new ToolInputError("capacity must be a whole number from 1 to 10000, or null for unlimited.");
+  }
+  return n;
+}
+
+/** A manual point adjustment: a non-zero whole number, at most ±10000. */
+function adjustmentPointsOf(input: Input): number {
+  const n = num(input, "points");
+  if (n == null || !Number.isInteger(n) || n === 0 || Math.abs(n) > 10_000) {
+    throw new ToolInputError("points must be a whole number from -10000 to 10000, and not 0.");
+  }
+  return n;
+}
+
+/** The reason the member sees next to a manual adjustment (1–300 characters). */
+function adjustmentReasonOf(input: Input): string {
+  const reason = str(input, "reason", 2000, true)!;
+  if (!reason) throw new ToolInputError('"reason" is required.');
+  if (reason.length > 300) {
+    throw new ToolInputError(`reason must be at most 300 characters (it has ${reason.length}).`);
+  }
+  return reason;
+}
+
+/** Approval-card label for a member id: their name, so the admin can check it. */
+async function memberLabel(id: unknown): Promise<string> {
+  if (typeof id !== "string" || !UUID_RE.test(id)) return `member "${String(id ?? "")}"`;
+  const { data } = await createAdminClient()
+    .from("profiles")
+    .select("first_name, last_name")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) return `unknown member ${id}`;
+  return data.first_name || data.last_name ? displayName(data) : `${displayName(data)} (${id.slice(0, 8)})`;
+}
+
+/** Approval-card label for an event slug: its title and date. */
+async function eventLabel(slug: unknown): Promise<string> {
+  if (typeof slug !== "string" || !slug) return "an unknown event";
+  const { data } = await createAdminClient()
+    .from("events")
+    .select("title, event_date")
+    .eq("slug", slug)
+    .maybeSingle();
+  return data ? `“${data.title}” (${data.event_date})` : `unknown event ${slug}`;
+}
+
+/** Event + member of a participant tool call, validated and resolved. */
+async function participantTarget(input: Input): Promise<{ eventId: string; memberId: string }> {
+  const memberId = memberIdOf(input);
+  const { id } = await eventIdBySlug(str(input, "slug", 200, true)!);
+  return { eventId: id, memberId };
+}
+
+/**
+ * The participant tools run the admin server actions
+ * (src/lib/actions/participants-admin.ts): same rules, wording, revalidation
+ * and promotion emails as the event page. Each re-checks requireAdmin() (the
+ * same request as the Agent's own check) and records that admin in the
+ * audit columns. A refusal goes back to the model as a readable error.
+ */
+function actionOutcome(result: ActionResult): { done: string } {
+  if (!result.ok) throw new ToolInputError(result.error);
+  return { done: result.message ?? "Done." };
+}
+
+/**
+ * After an event's capacity may have grown: move waitlisted members into
+ * free spots and email the ones who got in. Returns how many moved up.
+ */
+async function promoteWaitlists(eventIds: readonly string[]): Promise<number> {
+  const admin = createAdminClient();
+  let total = 0;
+  for (const id of eventIds) {
+    const { data, error } = await admin.rpc("promote_waitlist", { p_event_id: id });
+    if (error) {
+      console.error("agent promote_waitlist failed:", error.code, error.message);
+      continue;
+    }
+    const moved = Number(data ?? 0);
+    if (moved > 0) {
+      total += moved;
+      await notifyPromotions(id);
+    }
+  }
+  return total;
+}
+
+function revalidateMemberPaths(memberId: string) {
+  for (const path of ["/admin/members", `/admin/members/${memberId}`, "/admin", "/", "/community"]) {
+    revalidatePath(path);
+  }
+}
 
 function revalidateEventPaths(slug?: string) {
   for (const path of ["/", "/events", "/events/all", "/events/past", "/admin/events"]) {
@@ -101,6 +234,11 @@ const EVENT_FIELD_SCHEMA = {
   duration_minutes: { type: ["integer", "null"] },
   meeting_point: { type: ["string", "null"] },
   finish_point: { type: ["string", "null"] },
+  capacity: {
+    type: ["integer", "null"],
+    description:
+      "Confirmed spots, 1–10000; null = unlimited. When full, new sign-ups join the waitlist; raising it moves the first people on the waitlist up (they're emailed).",
+  },
   distance_km: { type: ["number", "null"] },
   elevation_gain_m: { type: ["integer", "null"] },
   route_notes: { type: ["string", "null"] },
@@ -168,6 +306,7 @@ function eventFields(input: Input): Record<string, unknown> {
       out[key] = n == null ? null : Math.round(n);
     }
   }
+  if (has("capacity")) out.capacity = capacityOf(input.capacity);
   if (has("distance_km")) {
     const n = num(input, "distance_km");
     if (n != null && n <= 0) throw new ToolInputError("distance_km must be > 0.");
@@ -205,7 +344,8 @@ const tools: AgentTool[] = [
     mutates: false,
     definition: {
       name: "list_events",
-      description: "List events (newest first for past, soonest first otherwise) with slug, title, dates, city, category and recurrence.",
+      description:
+        "List events (newest first for past, soonest first otherwise) with slug, title, dates, city, category, recurrence, capacity (\"unlimited\" or a number of spots) and how many are confirmed / waitlisted.",
       input_schema: obj({
         scope: { type: "string", enum: ["upcoming", "past", "all"], description: "Default upcoming" },
         limit: { type: "integer", description: "Max rows, default 25" },
@@ -214,15 +354,34 @@ const tools: AgentTool[] = [
     summarize: () => "List events",
     run: async (input) => {
       const scope = input.scope === "past" || input.scope === "all" ? input.scope : "upcoming";
-      let query = createAdminClient()
+      const admin = createAdminClient();
+      let query = admin
         .from("events")
-        .select("slug, title, event_date, end_date, start_time, city, category, is_past, recurrence, registration_url")
+        .select("id, slug, title, event_date, end_date, start_time, city, category, is_past, recurrence, registration_url, capacity")
         .order("event_date", { ascending: scope !== "past" })
         .limit(Math.min(Number(input.limit) || 25, 100));
       if (scope !== "all") query = query.eq("is_past", scope === "past");
       const { data, error } = await query;
       if (error) throw new Error(error.message);
-      return data;
+      const rows = data ?? [];
+      const counts = new Map<string, { registered: number; waitlisted: number }>();
+      if (rows.length) {
+        const { data: countRows, error: countError } = await admin
+          .from("event_participant_counts")
+          .select("event_id, registered, waitlisted")
+          .in(
+            "event_id",
+            rows.map((e) => e.id),
+          );
+        if (countError) console.error("agent list_events counts failed:", countError.code, countError.message);
+        for (const c of countRows ?? []) counts.set(c.event_id, c);
+      }
+      return rows.map(({ id, capacity, ...event }) => ({
+        ...event,
+        capacity: capacity ?? "unlimited",
+        confirmed: counts.get(id)?.registered ?? 0,
+        waitlisted: counts.get(id)?.waitlisted ?? 0,
+      }));
     },
   },
   {
@@ -245,27 +404,43 @@ const tools: AgentTool[] = [
     mutates: false,
     definition: {
       name: "list_event_people",
-      description: "Who registered for an event and who checked in (first/last names), with counts.",
+      description:
+        "Participants of one event: capacity and counts, `confirmed` (has a spot), `waitlisted` (in order, with position), `checked_in` (registered and showed up; manual = checked in by an admin, else QR) and `walk_ins` (checked in without registering). Each person has a member_id for the participant tools. Times are Berlin.",
       input_schema: obj({ slug: { type: "string" } }, ["slug"]),
     },
     summarize: (i) => `List people for ${i.slug}`,
     run: async (input) => {
-      const { id } = await eventIdBySlug(str(input, "slug", 200, true)!);
+      const slug = str(input, "slug", 200, true)!;
       const admin = createAdminClient();
+      const { data: event, error } = await admin
+        .from("events")
+        .select("id, slug, title, event_date, is_past, capacity")
+        .eq("slug", slug)
+        .maybeSingle();
+      if (error) dbFailure("list_event_people", error);
+      if (!event) throw new ToolInputError(`No event with slug "${slug}". Use list_events to find it.`);
+      const profile = "profiles(id, first_name, last_name, avatar_url)";
       const [reg, att] = await Promise.all([
-        admin.from("event_registrations").select("created_at, profiles(first_name, last_name)").eq("event_id", id),
-        admin.from("event_attendance").select("checked_in_at, profiles(first_name, last_name)").eq("event_id", id),
+        admin
+          .from("event_registrations")
+          .select(`profile_id, created_at, status, added_by, ${profile}`)
+          .eq("event_id", event.id)
+          .order("created_at")
+          .order("id"),
+        admin
+          .from("event_attendance")
+          .select(`profile_id, checked_in_at, checked_in_by, ${profile}`)
+          .eq("event_id", event.id)
+          .order("checked_in_at"),
       ]);
-      if (reg.error) throw new Error(reg.error.message);
-      if (att.error) throw new Error(att.error.message);
-      const name = (p: unknown) => {
-        const profile = (Array.isArray(p) ? p[0] : p) as { first_name?: string; last_name?: string } | null;
-        return [profile?.first_name, profile?.last_name].filter(Boolean).join(" ") || "(no name)";
-      };
-      return {
-        registered: reg.data.map((r) => ({ name: name(r.profiles), at: r.created_at })),
-        checked_in: att.data.map((a) => ({ name: name(a.profiles), at: a.checked_in_at })),
-      };
+      if (reg.error) dbFailure("list_event_people registrations", reg.error);
+      if (att.error) dbFailure("list_event_people attendance", att.error);
+      const registrations = (reg.data ?? []) as RegistrationInput[];
+      const attendance = (att.data ?? []) as AttendanceInput[];
+      const emails = await getAuthEmails(admin, [
+        ...new Set([...registrations, ...attendance].map((r) => r.profile_id)),
+      ]);
+      return eventPeople(event, buildParticipants(registrations, attendance, emails));
     },
   },
 
@@ -294,7 +469,8 @@ const tools: AgentTool[] = [
     mutates: true,
     definition: {
       name: "update_event",
-      description: "Change fields of an existing event. Pass only the fields to change (`changes`). Use get_event first to see current values.",
+      description:
+        "Change fields of an existing event. Pass only the fields to change (`changes`). Use get_event first to see current values. Raising `capacity` moves people up from the waitlist automatically (they're emailed); lowering it never removes anyone.",
       input_schema: obj(
         {
           slug: { type: "string", description: "Current slug of the event" },
@@ -320,12 +496,26 @@ const tools: AgentTool[] = [
       if (error) throw new Error(error.message);
       const following = input.apply_to_following_weeks === false ? [] : await applyToFollowingWeeks(id);
       if (fields.recurrence === "weekly") await openWeeklyDates();
+      // More spots → the waitlist moves up. The following weeks take this
+      // week's capacity whenever they're updated, so check them too.
+      let movedUp = 0;
+      if ("capacity" in fields || following.length) {
+        const { data: weeks, error: weeksError } = following.length
+          ? await createAdminClient().from("events").select("id").in("slug", following)
+          : { data: [] as { id: string }[], error: null };
+        if (weeksError) console.error("agent update_event weeks lookup failed:", weeksError.message);
+        movedUp = await promoteWaitlists([
+          ...("capacity" in fields ? [id] : []),
+          ...(weeks ?? []).map((w) => w.id),
+        ]);
+      }
       revalidateEventPaths(slug);
       if (fields.slug && fields.slug !== slug) revalidateEventPaths(fields.slug as string);
       return {
         updated: (fields.slug as string) ?? slug,
         fields: Object.keys(fields),
         ...(following.length ? { alsoUpdatedWeeks: following } : {}),
+        ...(movedUp ? { movedUpFromWaitlist: movedUp } : {}),
       };
     },
   },
@@ -396,12 +586,124 @@ const tools: AgentTool[] = [
     },
   },
 
+  // ----- event participants (write) -----
+  {
+    mutates: true,
+    definition: {
+      name: "register_member",
+      description:
+        "Register a member for an upcoming event (event slug + member_id from find_members). If the event is full they join the end of the waitlist. Set confirm_over_capacity only when the admin explicitly asks to give them a confirmed spot beyond the capacity.",
+      input_schema: obj(
+        {
+          slug: { type: "string", description: "Event slug" },
+          member_id: { type: "string", description: "id from find_members" },
+          confirm_over_capacity: { type: "boolean", description: "Default false" },
+        },
+        ["slug", "member_id"],
+      ),
+    },
+    summarize: async (i) =>
+      `Register ${await memberLabel(i.member_id)} for ${await eventLabel(i.slug)}${
+        i.confirm_over_capacity === true ? " — confirmed even if full" : ""
+      }`,
+    run: async (input) => {
+      const { eventId, memberId } = await participantTarget(input);
+      const result = await adminRegisterMember(eventId, memberId, {
+        confirm: input.confirm_over_capacity === true,
+      });
+      // Registering first moves free spots to people already waiting; tell
+      // them (only emails promotions that weren't announced yet).
+      if (result.ok) await notifyPromotions(eventId);
+      return actionOutcome(result);
+    },
+  },
+  {
+    mutates: true,
+    definition: {
+      name: "cancel_registration",
+      description:
+        "Remove a member's registration (confirmed or waitlisted) from an event. A freed confirmed spot on an upcoming event goes to the first person on the waitlist, who is emailed.",
+      input_schema: obj(
+        { slug: { type: "string", description: "Event slug" }, member_id: { type: "string" } },
+        ["slug", "member_id"],
+      ),
+    },
+    summarize: async (i) => `Remove ${await memberLabel(i.member_id)} from ${await eventLabel(i.slug)}`,
+    run: async (input) => {
+      const { eventId, memberId } = await participantTarget(input);
+      return actionOutcome(await adminCancelRegistration(eventId, memberId));
+    },
+  },
+  {
+    mutates: true,
+    definition: {
+      name: "set_registration_status",
+      description:
+        "Move a registered member between a confirmed spot and the waitlist by hand. Overrides the capacity (confirming may go over it) and doesn't move anyone else; a member who gets confirmed is emailed.",
+      input_schema: obj(
+        {
+          slug: { type: "string", description: "Event slug" },
+          member_id: { type: "string" },
+          status: { type: "string", enum: ["confirmed", "waitlisted"] },
+        },
+        ["slug", "member_id", "status"],
+      ),
+    },
+    summarize: async (i) =>
+      `${i.status === "waitlisted" ? "Move to the waitlist" : "Give a confirmed spot to"} ${await memberLabel(
+        i.member_id,
+      )} at ${await eventLabel(i.slug)}`,
+    run: async (input) => {
+      const status = input.status;
+      if (status !== "confirmed" && status !== "waitlisted") {
+        throw new ToolInputError('status must be "confirmed" or "waitlisted".');
+      }
+      const { eventId, memberId } = await participantTarget(input);
+      return actionOutcome(await adminSetRegistrationStatus(eventId, memberId, status));
+    },
+  },
+  {
+    mutates: true,
+    definition: {
+      name: "check_in_member",
+      description:
+        "Check a member in by hand (from the event day on; also after the event, to fix a forgotten check-in). Awards the usual attendance points. Works without a registration (they count as a walk-in).",
+      input_schema: obj(
+        { slug: { type: "string", description: "Event slug" }, member_id: { type: "string" } },
+        ["slug", "member_id"],
+      ),
+    },
+    summarize: async (i) => `Check in ${await memberLabel(i.member_id)} at ${await eventLabel(i.slug)}`,
+    run: async (input) => {
+      const { eventId, memberId } = await participantTarget(input);
+      return actionOutcome(await adminCheckIn(eventId, memberId));
+    },
+  },
+  {
+    mutates: true,
+    definition: {
+      name: "undo_check_in",
+      description: "Undo a member's check-in at an event (QR or manual) and remove the attendance points it earned.",
+      input_schema: obj(
+        { slug: { type: "string", description: "Event slug" }, member_id: { type: "string" } },
+        ["slug", "member_id"],
+      ),
+    },
+    summarize: async (i) =>
+      `Undo the check-in of ${await memberLabel(i.member_id)} at ${await eventLabel(i.slug)} (removes its points)`,
+    run: async (input) => {
+      const { eventId, memberId } = await participantTarget(input);
+      return actionOutcome(await adminUndoCheckIn(eventId, memberId));
+    },
+  },
+
   // ----- members & scoring -----
   {
     mutates: false,
     definition: {
       name: "list_members",
-      description: "Members with name, city, Strava link status, total points and leaderboard opt-out. Optional name search.",
+      description:
+        "Browse members (newest first) with id, name, city, Strava link status, total points and leaderboard opt-out. Optional name search. To look someone up by name, email or city, use find_members.",
       input_schema: obj({
         search: { type: "string", description: "Matches first or last name" },
         limit: { type: "integer", description: "Default 50" },
@@ -415,7 +717,8 @@ const tools: AgentTool[] = [
         .select("id, first_name, last_name, city, country, strava_athlete_id, leaderboard_opt_out, created_at")
         .order("created_at", { ascending: false })
         .limit(Math.min(Number(input.limit) || 50, 200));
-      const search = str(input, "search", 60)?.replace(/[%,()]/g, "");
+      // Strip PostgREST filter syntax before building the .or() string.
+      const search = str(input, "search", 60)?.replace(/[%,().*\\:"']/g, "").trim();
       if (search) query = query.or(`first_name.ilike.%${search}%,last_name.ilike.%${search}%`);
       const [{ data, error }, scores] = await Promise.all([
         query,
@@ -424,6 +727,7 @@ const tools: AgentTool[] = [
       if (error) throw new Error(error.message);
       const points = new Map((scores.data ?? []).map((s) => [s.profile_id, s.total_points]));
       return data.map((p) => ({
+        id: p.id,
         name: [p.first_name, p.last_name].filter(Boolean).join(" ") || "(no name)",
         city: p.city,
         country: p.country,
@@ -432,6 +736,86 @@ const tools: AgentTool[] = [
         hidden_from_leaderboard: p.leaderboard_opt_out,
         joined: p.created_at,
       }));
+    },
+  },
+  {
+    mutates: false,
+    definition: {
+      name: "find_members",
+      description:
+        "Find members by name, email or city (every word must match; at least 2 letters). Returns up to 20 with id (needed by the participant and points tools), name, email (null for Strava-only accounts), city, points, registrations, check-ins, is_admin and blocked. If several match, ask the admin which one.",
+      input_schema: obj({ query: { type: "string", description: 'e.g. "Sara", "sara kim", "Berlin"' } }, ["query"]),
+    },
+    summarize: (i) => `Find members "${i.query}"`,
+    run: async (input) => {
+      const words = memberSearchWords(str(input, "query", 200, true)!);
+      if (words.length === 0) throw new ToolInputError("query needs at least 2 letters.");
+      // Filter by the longest word in the database, by every word here.
+      const term = words.reduce((a, b) => (b.length > a.length ? b : a));
+      const { data, error } = await createAdminClient()
+        .rpc("admin_members")
+        .or(["first_name", "last_name", "email", "city"].map((c) => `${c}.ilike.*${term}*`).join(","))
+        .order("first_name")
+        .limit(200);
+      if (error) dbFailure("find_members", error);
+      const hits = matchMembers((data ?? []) as MemberRow[], words);
+      return {
+        members: hits.slice(0, 20).map((row) => memberHit(row)),
+        ...(hits.length > 20 ? { note: `${hits.length} match — showing 20. Narrow the query.` } : {}),
+      };
+    },
+  },
+  {
+    mutates: true,
+    definition: {
+      name: "adjust_points",
+      description:
+        "Award (positive points) or deduct (negative points) for a member by hand, with a reason. The member sees the reason in their points history, so write it for them in plain words (e.g. \"Thanks for pacing the Sunday long run\"). Whole number, not 0, at most ±10000; reason up to 300 characters. Ask the admin for the reason if they didn't give one.",
+      input_schema: obj(
+        {
+          member_id: { type: "string", description: "id from find_members" },
+          points: { type: "integer", description: "e.g. 50 or -20" },
+          reason: { type: "string", description: "Shown to the member; max 300 characters" },
+        },
+        ["member_id", "points", "reason"],
+      ),
+    },
+    summarize: async (i) => {
+      const points = Number(i.points);
+      const who = await memberLabel(i.member_id);
+      const what = points < 0 ? `Deduct ${-points} pts from ${who}` : `Award +${points} pts to ${who}`;
+      return `${what}: “${String(i.reason ?? "").trim()}”`;
+    },
+    run: async (input, ctx) => {
+      const memberId = memberIdOf(input);
+      const points = adjustmentPointsOf(input);
+      const reason = adjustmentReasonOf(input);
+      const admin = createAdminClient();
+      const { data, error } = await admin.rpc("admin_adjust_points", {
+        p_profile_id: memberId,
+        p_points: points,
+        p_note: reason,
+        p_admin_id: ctx.userId,
+      });
+      if (error) dbFailure("adjust_points", error);
+      switch ((data as { status?: string } | null)?.status) {
+        case "adjusted":
+          break;
+        case "no_profile":
+          throw new ToolInputError("No member with that id. Use find_members.");
+        case "invalid_points":
+          throw new ToolInputError("points must be a whole number from -10000 to 10000, and not 0.");
+        case "invalid_note":
+          throw new ToolInputError("A reason of at most 300 characters is required.");
+        default:
+          throw new ToolInputError("The points couldn't be changed. Try again in a minute.");
+      }
+      revalidateMemberPaths(memberId);
+      const name = await memberLabel(memberId);
+      return {
+        done: points > 0 ? `Awarded +${points} pts to ${name}` : `Deducted ${-points} pts from ${name}`,
+        reason,
+      };
     },
   },
   {
@@ -455,12 +839,17 @@ const tools: AgentTool[] = [
     mutates: false,
     definition: {
       name: "list_score_actions",
-      description: "The points menu: each action key, points, description, active flag.",
+      description:
+        "The points menu: each action key, points, description, active flag. (Manual awards/deductions aren't on the menu: use adjust_points.)",
       input_schema: obj({}),
     },
     summarize: () => "List score actions",
     run: async () => {
-      const { data, error } = await createAdminClient().from("score_actions").select("*").order("key");
+      const { data, error } = await createAdminClient()
+        .from("score_actions")
+        .select("*")
+        .neq("key", ADMIN_ADJUSTMENT)
+        .order("key");
       if (error) throw new Error(error.message);
       return data;
     },
@@ -491,6 +880,9 @@ const tools: AgentTool[] = [
     run: async (input) => {
       const key = str(input, "key", 60, true)!;
       if (!/^[a-z0-9_]+$/.test(key)) throw new ToolInputError("key must be snake_case.");
+      if (key === ADMIN_ADJUSTMENT) {
+        throw new ToolInputError(`${ADMIN_ADJUSTMENT} isn't on the points menu: its points are set per entry with adjust_points.`);
+      }
       const row: Record<string, unknown> = { key, updated_at: new Date().toISOString() };
       const points = num(input, "points");
       if (points != null) {
