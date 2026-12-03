@@ -2,7 +2,8 @@ import { realEmail } from "@/lib/participants";
 
 /*
  * Member self-service (/profile/settings): pure helpers for the Strava
- * sign-in email, the "download my data" export and account deletion.
+ * sign-in email and profile fields, the "download my data" export and
+ * account deletion.
  * Unit-tested in tests/member-account.test.ts; callers do the I/O.
  */
 
@@ -24,6 +25,53 @@ export function stravaSessionEmail(
 ): string | null {
   if (existing === null) return syntheticStravaEmail(athleteId);
   return existing.email?.trim() || null;
+}
+
+/** What a Strava athlete brings to a profile. */
+export interface StravaProfileSource {
+  firstname?: string | null;
+  lastname?: string | null;
+  profile?: string | null;
+  profile_medium?: string | null;
+  city?: string | null;
+  country?: string | null;
+}
+
+/** The profile columns a Strava login or link writes. */
+export interface StravaProfileFields {
+  first_name: string;
+  last_name: string;
+  avatar_url: string | null;
+  city: string | null;
+  country: string | null;
+}
+
+function filled(value: string | null | undefined): string | null {
+  return value?.trim() ? value : null;
+}
+
+/**
+ * The profile fields to write when a member signs in with Strava or links
+ * it. Strava only fills blanks: a name or place the member (settings) or an
+ * admin (member page) set is kept. The photo follows Strava when it has one
+ * — members can't upload one, and an old Strava photo URL stops working once
+ * they change it there — unless `keepPhoto` (linking keeps the photo they
+ * already have).
+ */
+export function stravaProfileFields(
+  current: Partial<StravaProfileFields> | null,
+  athlete: StravaProfileSource,
+  { keepPhoto = false }: { keepPhoto?: boolean } = {},
+): StravaProfileFields {
+  const stravaPhoto = filled(athlete.profile) ?? filled(athlete.profile_medium);
+  const currentPhoto = filled(current?.avatar_url);
+  return {
+    first_name: filled(current?.first_name) ?? filled(athlete.firstname) ?? "",
+    last_name: filled(current?.last_name) ?? filled(athlete.lastname) ?? "",
+    avatar_url: keepPhoto ? (currentPhoto ?? stravaPhoto) : (stravaPhoto ?? currentPhoto),
+    city: filled(current?.city) ?? filled(athlete.city),
+    country: filled(current?.country) ?? filled(athlete.country),
+  };
 }
 
 export interface AdminSeatRow {

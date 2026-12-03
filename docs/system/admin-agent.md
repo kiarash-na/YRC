@@ -1,0 +1,22 @@
+# Admin Agent (`/admin/agent`): the chat that runs admin tasks through tools
+
+- **Tools**: the chat runs admin tasks through tools in `src/lib/agent/tools.ts`, covering events, registrations, members/points, score actions, admin seats and the newsletter.
+- **Models** go through the **Vercel AI Gateway** (AI SDK `ai`).
+  - Key: `VERCEL_AI_GATEWAY` or `AI_GATEWAY_API_KEY`; on Vercel the OIDC token also works.
+  - The admin picks Claude Haiku / Gemini Flash / DeepSeek in the chat header, from the server-side allowlist in `src/lib/agent/models.ts`.
+  - DeepSeek is routed only to providers headquartered outside China (`headquarters: ["!CN"]`).
+- **The loop**: the provider-neutral loop is `src/lib/agent/loop.ts`.
+  - Tools are declared without `execute`.
+  - Read tools run immediately; any `mutates: true` call pauses for the admin to confirm.
+  - The server action is `src/lib/actions/agent.ts`.
+- **Adding capabilities**: add them as tools; validate inputs and revalidate the affected paths.
+- **Participant and member tools**:
+  - `find_members`.
+  - `list_event_people`: confirmed, the waitlist with positions, checked in, walk-ins, capacity.
+  - `register_member`, `cancel_registration`, `set_registration_status`, `check_in_member`, `undo_check_in`. These reuse the `participants-admin` actions; `set_registration_status` follows the waitlist rules in [admin](admin.md).
+  - `adjust_points`.
+- **Events** take `capacity`; raising it promotes the waitlist.
+- **Approval cards** name the member/event (a tool's `summarize` may be async). `ToolContext.userId` is the acting admin.
+- **Uploads**: the composer's image button uploads to ImageKit and inserts the path.
+- **Privacy**: messages, including member names and email addresses, go to the chosen model provider. `/terms` says so ([SEO and legal](seo-and-legal.md)).
+- **Tests**: e2e runs the Agent in token-free test mode, with a scripted model and in-memory tools ([testing](testing.md)).

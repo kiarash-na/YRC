@@ -126,8 +126,8 @@ export default async function ProfileSettingsPage({
         <CardHeader>
           <CardTitle className="text-h3">Strava connection</CardTitle>
           <CardDescription>
-            Link Strava to sync your runs, points and profile — and to log in
-            with one tap.
+            Link Strava to log in with one tap; your name and photo then come
+            from Strava. Linking also earns a point.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">

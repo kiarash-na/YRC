@@ -681,7 +681,7 @@
    is at least a 44 px target (WCAG 2.5.5, Apple HIG), whatever compact size
    the desktop layout uses. min-height/min-width only grow a control, so
    desktop sizing (h-7, size-8 …) stays as it is for mouse users. The public
-   site sizes its controls for touch itself. See AGENTS.md "Mobile". */
+   site sizes its controls for touch itself. See docs/system/mobile.md. */
 @media (pointer: coarse) {
   :is(.yrc-admin, .yrc-member) :is([data-slot="button"], [data-slot="input"], [data-slot="dropdown-menu-item"], select) {
     min-height: 2.75rem;

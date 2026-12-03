@@ -5,6 +5,7 @@ import {
   buildMemberExport,
   exportFileName,
   holdsAdminSeat,
+  stravaProfileFields,
   stravaSessionEmail,
   syntheticStravaEmail,
   upcomingConfirmedEvents,
@@ -27,6 +28,61 @@ describe("Strava sign-in email", () => {
     expect(stravaSessionEmail(4242, { email: null })).toBeNull();
     expect(stravaSessionEmail(4242, { email: "  " })).toBeNull();
     expect(stravaSessionEmail(4242, {})).toBeNull();
+  });
+});
+
+describe("stravaProfileFields", () => {
+  const athlete = {
+    firstname: "Sam",
+    lastname: "Runner",
+    profile: "https://cdn.example/large.jpg",
+    profile_medium: "https://cdn.example/medium.jpg",
+    city: "Munich",
+    country: "Germany",
+  };
+
+  it("fills a blank profile from Strava", () => {
+    expect(stravaProfileFields(null, athlete)).toEqual({
+      first_name: "Sam",
+      last_name: "Runner",
+      avatar_url: "https://cdn.example/large.jpg",
+      city: "Munich",
+      country: "Germany",
+    });
+  });
+
+  it("keeps a name and place the member or an admin set", () => {
+    const current = { first_name: "Samira", last_name: "R.", city: "Berlin", country: "DE", avatar_url: null };
+    expect(stravaProfileFields(current, athlete)).toMatchObject({
+      first_name: "Samira",
+      last_name: "R.",
+      city: "Berlin",
+      country: "DE",
+    });
+  });
+
+  it("treats empty and whitespace-only values as blank", () => {
+    const current = { first_name: "  ", last_name: "", city: "", country: null, avatar_url: "" };
+    expect(stravaProfileFields(current, athlete)).toMatchObject({ first_name: "Sam", last_name: "Runner", city: "Munich" });
+  });
+
+  it("refreshes the photo from Strava at login, keeps it when linking", () => {
+    const current = { avatar_url: "https://cdn.example/old.jpg" };
+    expect(stravaProfileFields(current, athlete).avatar_url).toBe("https://cdn.example/large.jpg");
+    expect(stravaProfileFields(current, athlete, { keepPhoto: true }).avatar_url).toBe("https://cdn.example/old.jpg");
+    expect(stravaProfileFields(current, { ...athlete, profile: null, profile_medium: null }).avatar_url).toBe(
+      "https://cdn.example/old.jpg",
+    );
+  });
+
+  it("falls back to empty names, as before", () => {
+    expect(stravaProfileFields(null, {})).toEqual({
+      first_name: "",
+      last_name: "",
+      avatar_url: null,
+      city: null,
+      country: null,
+    });
   });
 });
 

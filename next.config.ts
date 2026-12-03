@@ -33,8 +33,17 @@ const nextConfig: NextConfig = {
     },
   },
   redirects() {
-    // Renamed events keep their old links working (shared before the rename).
     return [
+      // yasrise.run is the one canonical domain (src/lib/site.ts). The www
+      // host is meant to be redirected by Vercel's domain settings; this
+      // catches it if www is ever attached to the project without that.
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.yasrise.run" }],
+        destination: "https://yasrise.run/:path*",
+        permanent: true,
+      },
+      // Renamed events keep their old links working (shared before the rename).
       {
         source: "/events/run-balance-coffee-20261128",
         destination: "/events/run-technique-coffee-20261128",

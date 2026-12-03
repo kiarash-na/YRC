@@ -73,7 +73,7 @@ const WithoutBorders = ({ className, media }: WithoutBordersProps) => {
                 </div>
               ))}
               {/* Parked: a fourth row for the Tehran sister community goes here
-                  once the copy arrives (tracked in docs/active/roadmap-10d.md). */}
+                  once the copy arrives (tracked in docs/backlog/09-about-page-copy.md). */}
             </div>
           </div>
         </div>

@@ -47,7 +47,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
  *  - Every batch carries an Idempotency-Key (kind + event + date + payload
  *    hash): if a run is repeated after Resend accepted but before the rows
  *    were marked, Resend answers from its 24-hour key cache instead of
- *    sending twice.
+ *    sending twice. Two runs at the same moment (the cron and an admin
+ *    action) see the same rows, build the same payload and so share a key.
+ *    Sending is at-least-once on purpose: rows are marked after the send,
+ *    not claimed before it, so a run that dies mid-send never swallows a
+ *    "you're in" email — the worst case is a rare duplicate.
  *  - Nothing here throws into its caller; without RESEND_API_KEY nothing is
  *    sent and the functions say so.
  */

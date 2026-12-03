@@ -12,7 +12,7 @@ pnpm typecheck      # next typegen && tsc --noEmit
 pnpm test:e2e       # end-to-end (Playwright), builds the app first (~1–3 min)
 E2E_SKIP_BUILD=1 pnpm test:e2e   # reuse the existing .next build
 pnpm test:e2e e2e/smoke.spec.ts  # one spec
-pnpm test:all       # lint + typecheck + unit + e2e (what CI runs, in one go)
+pnpm test:all       # lint + docs links + typecheck + unit + e2e (what CI runs, in one go)
 pnpm test:db        # database tests on the linked Supabase project (rolled back)
 ```
 
@@ -167,7 +167,7 @@ only requires ≥ 22), pnpm from `packageManager`, pnpm store cached.
 
 | Job | Steps | Secrets |
 |---|---|---|
-| `check` | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test` | none |
+| `check` | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm docs:check`, `pnpm typecheck`, `pnpm test` | none |
 | `build` | `pnpm build` with no env at all (the data loaders return nothing; this proves the app compiles) | none |
 | `e2e` | Playwright install, `pnpm test:e2e` (build + all specs in test mode), report uploaded on failure | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`; optional `NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT` |
 | `db` | `node scripts/test-db.mjs` — manual runs only | `SUPABASE_ACCESS_TOKEN`; optional variable `SUPABASE_PROJECT_REF` |

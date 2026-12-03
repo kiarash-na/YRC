@@ -1,0 +1,16 @@
+# Database: Supabase tables, RPC-only writes, migrations and DB tests
+
+- **Supabase** holds all data. The tables, the setup steps and the edge function are in [supabase/README.md](../../supabase/README.md).
+- Events, journal posts (`posts`) and page copy (`content_blocks`) all live in the DB; the old MDX/data files are retired.
+- **Migrations**:
+  - 0001–0008 were applied by hand in the SQL editor, so the remote history starts at 0009. That's expected.
+  - 0014–0019 are applied. 0016 drops the legacy direct insert into registrations. 0019 makes waitlist moves fair and re-arms reminders when an event's date changes.
+  - A new migration gets a DB test first: `pnpm test:db -- --dry-run-migration <file>` runs it inside a rolled-back transaction.
+- **Writes go through RPCs, never direct table writes**:
+  - Registration: `register_for_event` / `cancel_registration`, with the member's own session ([events](events.md)).
+  - Check-ins: `check_in_with_token` only.
+  - Admin participant work goes through service-role-only RPCs that record the acting admin (`added_by`, `checked_in_by`, `score_entries.created_by/note`). The RPCs: `admin_register_member`, `admin_cancel_registration`, `admin_set_registration_status`, `admin_check_in`, `admin_undo_check_in`, `admin_adjust_points` and `admin_members()`.
+  - Counts per event come from the service-role view `event_participant_counts`.
+- **Points** are an append-only ledger (`score_entries`) priced by the admin-editable `score_actions` table. `admin_adjustment` is a ledger-only score action (`isLedgerOnlyAction`, DB constraint 0018): never priced, and hidden from "how to earn".
+- **Cron**: the pg_cron job `yrc-event-lifecycle` ([events](events.md), Lifecycle).
+- **DB tests**: `pnpm test:db` runs `supabase/tests/*.sql` against the live project, always rolled back ([testing](testing.md)).

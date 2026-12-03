@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { stravaSessionEmail, syntheticStravaEmail } from "@/lib/member-account";
+import { stravaProfileFields, stravaSessionEmail, syntheticStravaEmail } from "@/lib/member-account";
 import { awardOneTimeAction } from "@/lib/points";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { clearPkceVerifierCookies } from "@/lib/supabase/cookie-policy";
@@ -107,11 +107,7 @@ export async function GET(request: Request) {
       .update({
         strava_athlete_id: athlete.id,
         // fill blanks from Strava; never overwrite what the member set
-        first_name: current?.first_name || athlete.firstname || "",
-        last_name: current?.last_name || athlete.lastname || "",
-        avatar_url: current?.avatar_url ?? athlete.profile ?? athlete.profile_medium ?? null,
-        city: current?.city ?? athlete.city ?? null,
-        country: current?.country ?? athlete.country ?? null,
+        ...stravaProfileFields(current, athlete, { keepPhoto: true }),
       })
       .eq("id", user.id);
 
@@ -176,15 +172,18 @@ export async function GET(request: Request) {
     redirect("/login?error=account");
   }
 
-  // --- Upsert profile (fresh Strava data at every login) + token vault --
+  // --- Upsert profile + token vault ------------------------------------
+  // Strava fills blanks and refreshes the photo; a name or place the member
+  // or an admin edited stays as they set it.
+  const { data: currentProfile } = await admin
+    .from("profiles")
+    .select("first_name, last_name, avatar_url, city, country")
+    .eq("id", userId)
+    .maybeSingle();
   const { error: profileError } = await admin.from("profiles").upsert({
     id: userId,
     strava_athlete_id: athlete.id,
-    first_name: athlete.firstname ?? "",
-    last_name: athlete.lastname ?? "",
-    avatar_url: athlete.profile ?? athlete.profile_medium ?? null,
-    city: athlete.city ?? null,
-    country: athlete.country ?? null,
+    ...stravaProfileFields(currentProfile, athlete),
   });
 
   const { error: tokenError } = await admin.from("strava_tokens").upsert({

@@ -103,6 +103,8 @@ test.describe("public pages", () => {
   test("an unknown page is a 404", async ({ page }) => {
     const response = await page.goto("/this-page-does-not-exist-e2e");
     expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/isn.t here/);
+    await expect(page.getByRole("link", { name: "See upcoming events" })).toHaveAttribute("href", "/events");
   });
 
   test("no page scrolls sideways on a 390 px phone", async ({ page }) => {

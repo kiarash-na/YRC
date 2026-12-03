@@ -1,36 +1,29 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# YRC — Yas Rise
 
-## Getting Started
+The website of Yas Rise, a running community: https://yasrise.run. It has a public site (events, weekly runs, journal, community), a member area (Strava or email login, registration, check-in, points) and an admin panel to run events from a phone.
 
-First, run the development server:
+Built with Next.js 16 (App Router), Supabase, ImageKit and Resend, and deployed on Vercel from `main`.
+
+## Run it
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```bash
+pnpm dev:https
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+This serves https://localhost:3001. It needs a self-signed cert in `certificates/` and a `.env.local` filled from `.env.example`; see [dev environment](docs/system/dev-environment.md).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm test:all
+```
 
-## Learn More
+That runs lint, the docs link check, typecheck, unit tests and e2e ([testing](docs/system/testing.md)).
 
-To learn more about Next.js, take a look at the following resources:
+## Find your way
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [AGENTS.md](AGENTS.md): the map of the project, for people and coding agents alike.
+- [docs/](docs/CONTEXT.md): how each part works (`docs/system/`) plus open and finished work.
+- [supabase/README.md](supabase/README.md): database setup, auth emails, cron.

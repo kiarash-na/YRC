@@ -1,6 +1,7 @@
 # CI — see e2e/README.md ("CI") for what runs where and which secrets to add.
 #
-#   check  lint, typecheck, unit tests      every push / PR, no secrets
+#   check  lint, docs links, typecheck,     every push / PR, no secrets
+#          unit tests
 #   build  `next build` with no env at all  every push / PR, no secrets
 #   e2e    Playwright (smoke, Agent, uploads) in token-free test mode;
 #          runs only when the Supabase secrets are set (skips otherwise)
@@ -42,6 +43,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - name: Docs links (every relative Markdown link resolves)
+        run: pnpm docs:check
       - name: Typecheck (next typegen + tsc --noEmit)
         run: pnpm typecheck
       - run: pnpm test
