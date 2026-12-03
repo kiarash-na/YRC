@@ -348,6 +348,18 @@ begin
   v_log := v_log || format(E'\n%s two events a member attended can both be deleted', case when v_ok then 'ok  ' else 'FAIL' end);
   v_fail := v_fail + (not v_ok)::int;
 
+  -- The ledger-only action can't be priced (0018).
+  if exists (select 1 from pg_constraint where conname = 'score_actions_admin_adjustment_unpriced') then
+    begin
+      update public.score_actions set points = 5 where key = 'admin_adjustment';
+      v_ok := false;
+    exception when check_violation then
+      v_ok := true;
+    end;
+    v_log := v_log || format(E'\n%s admin_adjustment cannot be given a price', case when v_ok then 'ok  ' else 'FAIL' end);
+    v_fail := v_fail + (not v_ok)::int;
+  end if;
+
   -- Weekly copies carry the capacity.
   update public.events
   set recurrence = 'weekly', capacity = 12
