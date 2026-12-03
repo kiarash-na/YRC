@@ -14,7 +14,7 @@ YRC is the Yas Rise running-community website: Next.js (App Router) with shadcn/
 
 - Hosting is **Vercel only**. The Dokploy preview at yrc-dev.kiarash.online was retired in Dec 2026: no Dockerfile, no `output: "standalone"`.
 - Pushing `main` deploys production on Vercel through GitHub; it's live about a minute later. Work on a branch (the owner's is `Devp`). Vercel's Build Command stays the default (`pnpm run build`), so the MapLibre worker gets vendored.
-- **https://yasrise.run** is the one canonical origin (`src/lib/site.ts`). `www.yasrise.run` should answer with a 308 to it: Vercel → Domains holds that redirect, and DNS for the zone is on Cloudflare. `next.config.ts` redirects the www host as well, as a safety net. Open item: [www domain](../backlog/04-www-domain.md).
+- **https://yasrise.run** is the one canonical origin (`src/lib/site.ts`). `www.yasrise.run` redirects to it: Vercel → Domains holds that redirect (307 today), and DNS for the zone is on Cloudflare. `next.config.ts` redirects the www host as well (308), as a safety net. Open item: [www domain](../backlog/04-www-domain.md).
 
 ## Env vars and secrets
 
