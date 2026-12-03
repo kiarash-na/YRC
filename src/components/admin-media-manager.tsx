@@ -375,34 +375,41 @@ function ItemEditor({
         className="h-8 text-xs"
       />
       {isVideo && (
-        <div className="grid grid-cols-[1fr_auto_auto] gap-1.5">
+        <div className="grid grid-cols-2 items-end gap-1.5 sm:grid-cols-[1fr_auto_auto]">
           <Input
             aria-label={`${label}: still image path`}
             value={item.poster ? readable(item.poster) : ""}
             onChange={(e) => onChange({ poster: encoded(e.target.value) })}
             placeholder="Still image path (optional)"
-            className="h-8 font-mono text-[11px]"
+            className="col-span-2 h-8 font-mono text-[11px] sm:col-span-1"
           />
-          <Input
-            aria-label={`${label}: start second`}
-            type="number"
-            min={0}
-            step={0.1}
-            value={item.start ?? ""}
-            onChange={(e) => onChange({ start: e.target.value === "" ? undefined : Number(e.target.value) })}
-            placeholder="from s"
-            className="h-8 w-16 text-xs"
-          />
-          <Input
-            aria-label={`${label}: end second`}
-            type="number"
-            min={0}
-            step={0.1}
-            value={item.end ?? ""}
-            onChange={(e) => onChange({ end: e.target.value === "" ? undefined : Number(e.target.value) })}
-            placeholder="to s"
-            className="h-8 w-16 text-xs"
-          />
+          {/* Visible labels: once filled, "0" and "4" alone don't say what they are. */}
+          <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+            From (s)
+            <Input
+              aria-label={`${label}: start second`}
+              type="number"
+              min={0}
+              step={0.1}
+              value={item.start ?? ""}
+              onChange={(e) => onChange({ start: e.target.value === "" ? undefined : Number(e.target.value) })}
+              placeholder="0"
+              className="h-8 w-full text-xs sm:w-16"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+            To (s)
+            <Input
+              aria-label={`${label}: end second`}
+              type="number"
+              min={0}
+              step={0.1}
+              value={item.end ?? ""}
+              onChange={(e) => onChange({ end: e.target.value === "" ? undefined : Number(e.target.value) })}
+              placeholder="end"
+              className="h-8 w-full text-xs sm:w-16"
+            />
+          </label>
         </div>
       )}
     </li>

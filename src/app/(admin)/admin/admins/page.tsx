@@ -37,7 +37,7 @@ export default async function AdminSeatsPage() {
               <div key={seat.id} className="flex flex-col gap-3 py-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-body-small truncate font-medium">{seat.email}</p>
+                    <p className="text-body-small font-medium [overflow-wrap:anywhere]">{seat.email}</p>
                     <p className="text-caption text-muted-foreground">
                       {linked ? `Strava athlete #${seat.strava_athlete_id}` : "Access via matching login email"}
                     </p>

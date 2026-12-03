@@ -37,22 +37,22 @@ export default async function AdminScoringPage() {
             <ActionForm
               key={action.key}
               action={updateScoreAction.bind(null, action.key)}
-              className="flex items-center justify-between gap-4 py-4"
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
             >
               <div className="min-w-0">
-                <p className="text-body-small font-medium">{action.key}</p>
+                <p className="text-body-small font-medium [overflow-wrap:anywhere]">{action.key}</p>
                 {action.description && (
                   <p className="text-caption text-muted-foreground">{action.description}</p>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex items-center gap-2 sm:shrink-0">
                 <Input
                   name="points"
                   type="number"
                   min={0}
                   step={1}
                   defaultValue={action.points}
-                  className="w-24 text-right"
+                  className="flex-1 text-right sm:w-24 sm:flex-none"
                   aria-label={`Points for ${action.key}`}
                 />
                 <SubmitButton variant="outline" size="sm">
@@ -62,9 +62,9 @@ export default async function AdminScoringPage() {
             </ActionForm>
           ))}
           {ledgerOnly.map((action) => (
-            <div key={action.key} className="flex items-center justify-between gap-4 py-4">
+            <div key={action.key} className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="min-w-0">
-                <p className="text-body-small font-medium">{action.key}</p>
+                <p className="text-body-small font-medium [overflow-wrap:anywhere]">{action.key}</p>
                 <p className="text-caption text-muted-foreground">
                   {actionLabel(action.key)} by an admin on a member&apos;s page, with a reason the
                   member sees. Not a way to earn points.
@@ -86,7 +86,7 @@ export default async function AdminScoringPage() {
         </CardHeader>
         <CardContent>
           <ActionForm action={createScoreAction} resetOnSuccess className="flex flex-wrap items-end gap-3">
-            <div className="flex min-w-40 flex-col gap-1.5">
+            <div className="flex w-full min-w-40 flex-col gap-1.5 sm:w-auto">
               <label htmlFor="key" className="text-caption font-medium">Key</label>
               <Input id="key" name="key" placeholder="challenge_completed" required />
             </div>
@@ -94,7 +94,7 @@ export default async function AdminScoringPage() {
               <label htmlFor="points" className="text-caption font-medium">Points</label>
               <Input id="points" name="points" type="number" min={0} step={1} defaultValue={10} required />
             </div>
-            <div className="flex min-w-48 flex-1 flex-col gap-1.5">
+            <div className="flex w-full min-w-48 flex-1 flex-col gap-1.5 sm:w-auto">
               <label htmlFor="description" className="text-caption font-medium">Description</label>
               <Input id="description" name="description" placeholder="Finishing a monthly challenge" />
             </div>
