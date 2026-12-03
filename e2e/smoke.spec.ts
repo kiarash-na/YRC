@@ -96,9 +96,7 @@ test.describe("public pages", () => {
     await expectPageRenders(page, href!, baseURL!);
   });
 
-  test("/terms renders once it exists", async ({ page, baseURL }) => {
-    const probe = await page.request.get("/terms", { maxRedirects: 0 });
-    test.skip(probe.status() === 404, "no /terms page yet");
+  test("/terms (legal notice, privacy, terms, cookies) renders", async ({ page, baseURL }) => {
     await expectPageRenders(page, "/terms", baseURL!);
   });
 
