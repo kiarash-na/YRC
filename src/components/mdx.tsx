@@ -16,41 +16,56 @@ type PluggableList = NonNullable<MdxOptions["remarkPlugins"]>;
 
 export const markdownOnly: { format: "md"; remarkPlugins: PluggableList } = {
   format: "md",
-  remarkPlugins: [remarkNoIndentedCode, remarkDropMdxComments],
+  remarkPlugins: [remarkNoIndentedCode],
 };
 
 /*
  * Parity with the MDX parsing bodies had before the Markdown-only switch:
  * MDX doesn't treat 4-space-indented lines as code (they stay paragraphs),
- * and silently removed `{/* comments *\/}`. Raw JSX/HTML and `{expressions}`
- * stay off (that was the stored-XSS sink); `<!-- comments -->` also hide text.
+ * and silently removed `{/* comments *\/}` (pass the source through
+ * stripMdxComments). Raw JSX/HTML and `{expressions}` stay off (that was the
+ * stored-XSS sink); `<!-- comments -->` also hide text.
  */
-type MdNode = { type: string; value?: string; children?: MdNode[] };
-
 function remarkNoIndentedCode(this: { data(): unknown }) {
   const data = this.data() as { micromarkExtensions?: unknown[] };
   (data.micromarkExtensions ??= []).push({ disable: { null: ["codeIndented"] } });
 }
 
 const MDX_COMMENT = /\{\/\*[\s\S]*?\*\/\}/g;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-function remarkDropMdxComments() {
-  const clean = (node: MdNode): boolean => {
-    if (node.type === "text" && typeof node.value === "string" && node.value.includes("{/*")) {
-      node.value = node.value.replace(MDX_COMMENT, "");
-    }
-    if (node.children) {
-      node.children = node.children.filter(clean);
-      // A paragraph that only held a comment disappears entirely.
-      if (node.type === "paragraph" && node.children.every((c) => c.type === "text" && !c.value?.trim())) {
-        return false;
+/**
+ * Removes MDX `{/* comments *\/}` from a body before it is parsed — anywhere
+ * outside fenced code blocks, also when the comment holds Markdown or blank
+ * lines (as MDX did). Fenced code keeps them verbatim.
+ */
+export function stripMdxComments(source: string): string {
+  if (!source.includes("{/*")) return source;
+  const out: string[] = [];
+  let prose: string[] = [];
+  let fence: string | null = null;
+  const flush = () => {
+    if (prose.length) out.push(prose.join("\n").replace(MDX_COMMENT, ""));
+    prose = [];
+  };
+  for (const line of source.split("\n")) {
+    const marker = FENCE.exec(line)?.[1];
+    if (fence === null) {
+      if (marker) {
+        flush();
+        fence = marker;
+        out.push(line);
+      } else {
+        prose.push(line);
       }
+    } else {
+      out.push(line);
+      // A fence closes with the same character, at least as long.
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
     }
-    return true;
-  };
-  return (tree: MdNode) => {
-    clean(tree);
-  };
+  }
+  flush();
+  return out.join("\n");
 }
 
 /**

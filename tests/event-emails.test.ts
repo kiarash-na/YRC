@@ -352,18 +352,21 @@ describe("sendEventReminders", () => {
   it("sends in batches of 100 and retries only what failed", async () => {
     const eventId = addEvent({ event_date: "2026-03-29" });
     const members = Array.from({ length: 230 }, (_, i) => addMember(eventId, `runner${i}@example.com`));
-    // The second batch fails outright.
+    // The second batch fails outright, on its retry too.
     let call = 0;
-    send.mockImplementation(async (payload: BatchEmail[]) =>
-      call++ === 1
+    send.mockImplementation(async (payload: BatchEmail[]) => {
+      const n = call++;
+      return n === 1 || n === 2
         ? { data: null, error: { name: "rate_limit_exceeded", message: "Too many requests" } }
-        : { data: { data: payload.map((_, i) => ({ id: `e${i}` })), errors: [] }, error: null },
-    );
+        : { data: { data: payload.map((_, i) => ({ id: `e${i}` })), errors: [] }, error: null };
+    });
 
     const run = await sendEventReminders(now);
-    expect(send.mock.calls.map(([payload]) => (payload as BatchEmail[]).length)).toEqual([100, 100, 30]);
+    expect(send.mock.calls.map(([payload]) => (payload as BatchEmail[]).length)).toEqual([100, 100, 100, 30]);
     expect(run.events[0]).toMatchObject({ sent: 130, failed: 100, skipped: 0 });
     const keys = send.mock.calls.map(([, options]) => (options as BatchOptions).idempotencyKey);
+    // The retry reuses its batch's key (Resend dedupes if the first try went through).
+    expect(keys[1]).toBe(keys[2]);
     expect(new Set(keys).size).toBe(3);
 
     const unmarked = members.filter((m) => !reg(m.regId).reminder_sent_at);
@@ -377,6 +380,37 @@ describe("sendEventReminders", () => {
     expect(sentTo().sort()).toEqual(unmarked.map((m) => db.users.find((u) => u.id === m.profileId)!.email).sort());
     expect(messages().map((m) => m.recipients)).toEqual([130, 100]);
   }, 15_000);
+
+  it("retries a batch that failed as a whole once, with the same key", async () => {
+    const eventId = addEvent({ event_date: "2026-03-29" });
+    const members = Array.from({ length: 3 }, (_, i) => addMember(eventId, `again${i}@example.com`));
+    let call = 0;
+    send.mockImplementation(async (payload: BatchEmail[]) => {
+      if (call++ === 0) throw new Error("socket hang up");
+      return { data: { data: payload.map((_, i) => ({ id: `e${i}` })), errors: [] }, error: null };
+    });
+
+    const run = await sendEventReminders(now);
+    expect(send).toHaveBeenCalledTimes(2);
+    const [[, first], [, second]] = send.mock.calls as [unknown, BatchOptions][];
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(run.events[0]).toMatchObject({ sent: 3, failed: 0 });
+    expect(members.every((m) => reg(m.regId).reminder_sent_at)).toBe(true);
+  });
+
+  it("leaves members unmarked when their Auth record can't be loaded", async () => {
+    const eventId = addEvent({ event_date: "2026-03-29" });
+    const known = addMember(eventId, "known@example.com");
+    const lost = addMember(eventId, "lost@example.com");
+    db.users = db.users.filter((u) => u.id !== lost.profileId); // the lookup misses them
+    acceptAll();
+
+    const run = await sendEventReminders(now);
+    expect(sentTo()).toEqual(["known@example.com"]);
+    expect(run.events[0]).toMatchObject({ sent: 1, skipped: 0, failed: 1 });
+    expect(reg(known.regId).reminder_sent_at).not.toBeNull();
+    expect(reg(lost.regId).reminder_sent_at).toBeNull();
+  });
 
   it("reports and sends nothing without RESEND_API_KEY", async () => {
     vi.stubEnv("RESEND_API_KEY", "");

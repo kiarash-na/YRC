@@ -28,9 +28,11 @@ function str(formData: FormData, key: string, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function revalidateMemberPaths(profileId: string) {
+function revalidateMemberPaths(profileId: string | null) {
   revalidatePath("/admin/members");
-  revalidatePath(`/admin/members/${profileId}`);
+  // null after a delete: re-rendering the deleted member's own page (the one
+  // the admin is on) would flash a 404 before the client moves to the list.
+  if (profileId) revalidatePath(`/admin/members/${profileId}`);
   // Names and points show on the public leaderboards and the member's profile.
   revalidatePath("/");
   revalidatePath("/community");
@@ -300,7 +302,7 @@ export async function deleteMember(
   }
   if (freed.length) revalidatePath("/admin/events");
 
-  revalidateMemberPaths(profileId);
+  revalidateMemberPaths(null);
   return {
     ok: true,
     message: expected === "DELETE" ? "Member deleted" : `Deleted ${expected}`,

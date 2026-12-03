@@ -11,7 +11,7 @@ import { Reveal } from "@/components/reveal";
 import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { Image } from "@/components/imagekit";
 import { NewsletterSignup } from "@/components/newsletter-signup";
-import { markdownOnly, mdxComponents } from "@/components/mdx";
+import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx";
 import { PostCard } from "@/components/post-card";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/content-shared";
@@ -67,7 +67,7 @@ export default async function JournalPostPage({
   }
 
   const { content } = await compileMDX({
-    source: post.content,
+    source: stripMdxComments(post.content),
     components: mdxComponents,
     options: { mdxOptions: markdownOnly },
   });

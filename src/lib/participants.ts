@@ -334,24 +334,25 @@ export interface ParticipantActions {
   undoCheckIn: boolean;
   /** Waitlist → confirmed spot (upcoming events only). */
   confirm: boolean;
-  /** Confirmed → waitlist (upcoming events only). */
+  /** Confirmed → back of the waitlist (upcoming events with a capacity only). */
   waitlist: boolean;
   remove: boolean;
 }
 
 /**
  * What an admin can do with one row. `canCheckIn`: the Berlin event day has
- * begun; `isOver`: the event is over (no more waitlist moves).
+ * begun; `isOver`: the event is over (no more waitlist moves); `hasCapacity`:
+ * the event has a capacity (without one there is no waitlist to move to).
  */
 export function participantActions(
   p: Participant,
-  { canCheckIn, isOver }: { canCheckIn: boolean; isOver: boolean },
+  { canCheckIn, isOver, hasCapacity = true }: { canCheckIn: boolean; isOver: boolean; hasCapacity?: boolean },
 ): ParticipantActions {
   return {
     checkIn: canCheckIn && !p.checkedInAt,
     undoCheckIn: Boolean(p.checkedInAt),
     confirm: !isOver && p.registrationStatus === "waitlisted",
-    waitlist: !isOver && p.registrationStatus === "confirmed",
+    waitlist: !isOver && hasCapacity && p.registrationStatus === "confirmed",
     remove: p.registrationStatus !== null,
   };
 }

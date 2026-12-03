@@ -637,7 +637,7 @@ const tools: AgentTool[] = [
     definition: {
       name: "set_registration_status",
       description:
-        "Move a registered member between a confirmed spot and the waitlist by hand. Overrides the capacity (confirming may go over it) and doesn't move anyone else; a member who gets confirmed is emailed.",
+        "Move a registered member between a confirmed spot and the waitlist by hand. Confirming overrides the capacity (may go over it) and emails them. Moving to the waitlist puts them at the back of the queue, only works on a full event with a capacity, and gives the freed spot to whoever waited longest (emailed).",
       input_schema: obj(
         {
           slug: { type: "string", description: "Event slug" },
@@ -648,7 +648,7 @@ const tools: AgentTool[] = [
       ),
     },
     summarize: async (i) =>
-      `${i.status === "waitlisted" ? "Move to the waitlist" : "Give a confirmed spot to"} ${await memberLabel(
+      `${i.status === "waitlisted" ? "Move to the back of the waitlist:" : "Give a confirmed spot to"} ${await memberLabel(
         i.member_id,
       )} at ${await eventLabel(i.slug)}`,
     run: async (input) => {

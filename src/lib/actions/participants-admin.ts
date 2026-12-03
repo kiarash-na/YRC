@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { GENERIC_ERROR, type ActionResult } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { notifyPromotions } from "@/lib/event-emails";
+import { memberSearchOr, memberSearchWords } from "@/lib/members";
 import { displayName, type RegistrationStatus } from "@/lib/participants";
 
 /**
@@ -153,14 +154,28 @@ export async function adminSetRegistrationStatus(
     p_status: status,
   });
   if (!result) return { ok: false, error: GENERIC_ERROR };
+  // 0019: a waitlist move only makes sense when the event is full.
+  if (result.status === "unlimited") {
+    return { ok: false, error: "This event has no capacity, so there's no waitlist. Set a capacity first, or remove them." };
+  }
+  if (result.status === "has_room") {
+    return { ok: false, error: "There's a free spot for them, so they'd move straight back. Lower the capacity first, or remove them." };
+  }
   if (result.status !== "updated") return { ok: false, error: "They aren't registered for this event." };
 
-  if (status === "confirmed") await notifyPromotions(eventId);
+  // Confirming emails them; moving someone back can promote the next in line.
+  const promoted = result.promoted ?? 0;
+  if (status === "confirmed" || promoted > 0) await notifyPromotions(eventId);
   await revalidateParticipantPaths(admin, eventId, profileId);
   const name = await memberName(admin, profileId);
   return {
     ok: true,
-    message: status === "confirmed" ? `${name} has a confirmed spot` : `${name} moved to the waitlist`,
+    message:
+      status === "confirmed"
+        ? `${name} has a confirmed spot`
+        : promoted
+          ? `${name} moved to the back of the waitlist — ${promoted} moved up`
+          : `${name} moved to the back of the waitlist`,
   };
 }
 
@@ -230,17 +245,14 @@ export interface MemberSearchHit {
  */
 export async function searchMembers(query: string, eventId?: string): Promise<MemberSearchHit[]> {
   const { admin } = await requireAdmin();
-  // Strip PostgREST filter syntax before building the .or() string.
-  const term = String(query ?? "").replace(/[%,().*\\:"']/g, " ").trim().slice(0, 60);
-  if (term.length < 2) return [];
+  // Word by word, like the members list: "Anna Smith" and a pasted
+  // "anna@gmail.com" both match (every word in a name, email or city).
+  const words = memberSearchWords(String(query ?? "").slice(0, 60));
+  if (words.join("").length < 2) return [];
 
-  const { data, error } = await admin
-    .rpc("admin_members")
-    .or(
-      ["first_name", "last_name", "email", "city"].map((c) => `${c}.ilike.*${term}*`).join(","),
-    )
-    .order("first_name")
-    .limit(10);
+  let search = admin.rpc("admin_members");
+  for (const or of memberSearchOr(words)) search = search.or(or);
+  const { data, error } = await search.order("first_name").limit(10);
   if (error) {
     console.error("searchMembers failed:", error.code, error.message);
     return [];

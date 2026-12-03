@@ -293,6 +293,12 @@ describe("participantActions", () => {
     expect(participantActions(waitlisted, opts)).toMatchObject({ confirm: true, waitlist: false });
   });
 
+  it("offers no waitlist move on an event without a capacity", () => {
+    const opts = { canCheckIn: false, isOver: false, hasCapacity: false };
+    expect(participantActions(confirmed, opts)).toMatchObject({ waitlist: false, remove: true });
+    expect(participantActions(waitlisted, opts)).toMatchObject({ confirm: true });
+  });
+
   it("on the event day: check in, undo", () => {
     const opts = { canCheckIn: true, isOver: false };
     expect(participantActions(confirmed, opts).checkIn).toBe(true);

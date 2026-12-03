@@ -33,7 +33,9 @@ export default async function AdminEventsPage({
     admin
       .from("events")
       .select("id, title, event_date, end_date, city, category, is_past, recurrence")
-      .order("event_date", { ascending: true }),
+      // Newest first, as before: past the API's 1000-row cap the oldest past
+      // events drop out, never the upcoming ones.
+      .order("event_date", { ascending: false }),
     admin.from("event_participant_counts").select("event_id, capacity, registered, waitlisted, checked_in"),
   ]);
   if (error) console.error("admin events list failed:", error.message);
@@ -49,8 +51,8 @@ export default async function AdminEventsPage({
   const today = berlinToday();
   const rows = (events ?? []) as EventRow[];
   // Upcoming: soonest first. Past: newest first.
-  const upcoming = rows.filter((e) => !isEventOver(e, today));
-  const past = rows.filter((e) => isEventOver(e, today)).reverse();
+  const upcoming = rows.filter((e) => !isEventOver(e, today)).reverse();
+  const past = rows.filter((e) => isEventOver(e, today));
 
   const list = (items: EventRow[], empty: string) => (
     <Card>

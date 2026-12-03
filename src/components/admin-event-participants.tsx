@@ -265,7 +265,14 @@ export function AdminEventParticipants({
         ) : (
           <ul className="flex flex-col divide-y divide-border" aria-label="Participants">
             {visible.map((p) => (
-              <ParticipantRow key={p.profileId} eventId={eventId} participant={p} isOver={isOver} canCheckIn={canCheckIn} />
+              <ParticipantRow
+                key={p.profileId}
+                eventId={eventId}
+                participant={p}
+                isOver={isOver}
+                canCheckIn={canCheckIn}
+                hasCapacity={capacity !== null}
+              />
             ))}
           </ul>
         )}
@@ -287,16 +294,18 @@ function ParticipantRow({
   participant: p,
   isOver,
   canCheckIn,
+  hasCapacity,
 }: {
   eventId: string;
   participant: Participant;
   isOver: boolean;
   canCheckIn: boolean;
+  hasCapacity: boolean;
 }) {
   const run = useRunAction();
   const [pending, startTransition] = useTransition();
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const actions = participantActions(p, { canCheckIn, isOver });
+  const actions = participantActions(p, { canCheckIn, isOver, hasCapacity });
 
   function act(call: () => Promise<ActionResult>) {
     startTransition(async () => {
@@ -343,7 +352,8 @@ function ParticipantRow({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {p.registeredAt && (
               <span className="text-caption text-muted-foreground">
-                Registered {formatBerlinDateTime(p.registeredAt)}
+                {p.registrationStatus === "waitlisted" ? "On the waitlist since" : "Registered"}{" "}
+                {formatBerlinDateTime(p.registeredAt)}
               </span>
             )}
             {p.addedByAdmin && <AuditBadge>Added by admin</AuditBadge>}

@@ -39,7 +39,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
  *  - Only real addresses are emailed (Strava placeholders never).
  *  - Bookkeeping columns (promotion_notified_at, reminder_sent_at) are set
  *    only for the emails Resend accepted — plus members we can't email at
- *    all, so they aren't picked up again. A failed send is retried next run.
+ *    all, so they aren't picked up again. A batch that fails as a whole is
+ *    retried once at once; whatever still failed (or whose address couldn't
+ *    be looked up) stays unmarked: promotions go out on the next run, a
+ *    reminder only while the event is still ahead ("Send reminder now"
+ *    works until the event day ends). Failures show in the cron summary.
  *  - Every batch carries an Idempotency-Key (kind + event + date + payload
  *    hash): if a run is repeated after Resend accepted but before the rows
  *    were marked, Resend answers from its 24-hour key cache instead of
@@ -99,6 +103,31 @@ export function batchIdempotencyKey(base: string, payload: unknown): string {
   return `yrc/${base}/${hash}`;
 }
 
+type BatchPayload = Parameters<Resend["batch"]["send"]>[0];
+type BatchOptions = Parameters<Resend["batch"]["send"]>[1];
+/** Per-email refusals of a permissive batch (index into the payload). */
+type BatchRefusals = { errors?: { index: number; message: string }[] };
+
+/** One batch call; null when it failed as a whole (logged). */
+async function trySend(
+  resend: Resend,
+  payload: BatchPayload,
+  options: BatchOptions,
+  category: string,
+): Promise<BatchRefusals | null> {
+  try {
+    const res = await resend.batch.send(payload, options);
+    if (res.error || !res.data) {
+      console.error(`Event email batch (${category}) failed:`, res.error?.name, res.error?.message);
+      return null;
+    }
+    return res.data as BatchRefusals;
+  } catch (error) {
+    console.error(`Event email batch (${category}) threw:`, error);
+    return null;
+  }
+}
+
 /**
  * Send through Resend's batch API, ≤100 per call. Permissive validation, so
  * one bad address doesn't sink the rest: its index comes back in `errors`.
@@ -127,27 +156,28 @@ async function sendAll(
       idempotencyKey: batchIdempotencyKey(keyBase, payload),
       batchValidation: "permissive" as const,
     };
-    try {
-      const res = await resend.batch.send(payload, options);
-      if (res.error || !res.data) {
-        failed += group.length;
-        console.error(`Event email batch (${category}) failed:`, res.error?.name, res.error?.message);
-        continue;
-      }
-      const rejected = new Set((res.data.errors ?? []).map((e) => e.index));
-      group.forEach((email, index) => {
-        if (rejected.has(index)) failed += 1;
-        else accepted.push(email.ref);
-      });
-      if (rejected.size) {
-        console.error(
-          `Event email batch (${category}): ${rejected.size} rejected:`,
-          res.data.errors.map((e) => e.message).join("; "),
-        );
-      }
-    } catch (error) {
+    // One retry for a whole-batch failure (rate limit, 5xx, network). Same
+    // idempotency key: if the first try did go through, Resend answers from
+    // its key cache instead of sending again.
+    let res = await trySend(resend, payload, options, category);
+    if (!res) {
+      await pause(BATCH_PAUSE_MS * 2);
+      res = await trySend(resend, payload, options, category);
+    }
+    if (!res) {
       failed += group.length;
-      console.error(`Event email batch (${category}) threw:`, error);
+      continue;
+    }
+    const rejected = new Set((res.errors ?? []).map((e) => e.index));
+    group.forEach((email, index) => {
+      if (rejected.has(index)) failed += 1;
+      else accepted.push(email.ref);
+    });
+    if (rejected.size) {
+      console.error(
+        `Event email batch (${category}): ${rejected.size} rejected:`,
+        (res.errors ?? []).map((e) => e.message).join("; "),
+      );
     }
   }
   return { accepted, failed };
@@ -268,7 +298,8 @@ export async function notifyPromotions(eventId?: string): Promise<number> {
       const rows = regs.filter((r) => r.event_id === event.id);
       if (rows.length === 0) continue;
 
-      const { reachable, unreachable } = splitByEmail(rows, emails);
+      const { reachable, unreachable, unknown } = splitByEmail(rows, emails);
+      if (unknown.length) console.error(`notifyPromotions: no Auth record found for ${unknown.length} member(s); retried next run.`);
       const outgoing = reachable.map((row) => {
         const content = buildPromotionEmail(event, names.get(row.profile_id) ?? null, { siteUrl: SITE_URL });
         return {
@@ -347,7 +378,8 @@ async function remindEvent(
 
   const profileIds = rows.map((r) => r.profile_id);
   const [emails, names] = await Promise.all([getAuthEmails(admin, profileIds), firstNames(admin, profileIds)]);
-  const { reachable, unreachable } = splitByEmail(rows, emails);
+  const { reachable, unreachable, unknown } = splitByEmail(rows, emails);
+  if (unknown.length) console.error(`Reminders: no Auth record found for ${unknown.length} member(s); retried next run.`);
   const links = { siteUrl: SITE_URL, routeUrl: routeUrl(event) };
   const today = berlinToday(now);
   const { replyTo } = eventEmailSettings();
@@ -381,7 +413,7 @@ async function remindEvent(
       sent_by: sentBy,
     });
   }
-  return { ...outcome, sent: accepted.length, skipped: unreachable.length, failed };
+  return { ...outcome, sent: accepted.length, skipped: unreachable.length, failed: failed + unknown.length };
 }
 
 export interface ReminderRun {
@@ -553,6 +585,8 @@ export async function sendEventMessage(
       emails,
     );
     if (reachable.length === 0) {
+      // Nobody found at all: the Auth lookup failed, not "no email addresses".
+      if (unreachable.length === 0) return { ok: false, error: GENERIC };
       return {
         ok: false,
         error: `None of the ${profileIds.length} in “${label}” has an email address we can write to (Strava sign-ins don't share one).`,

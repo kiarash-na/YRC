@@ -18,6 +18,8 @@ declare
   ev_today uuid;
   ev_past uuid;
   v_ev2 uuid;
+  ev3 uuid;
+  ev4 uuid;
   r json;
   n integer;
   t text;
@@ -215,6 +217,56 @@ begin
   n := public.promote_waitlist(ev);
   v_ok := n = 1 and not exists (select 1 from public.event_registrations where event_id = ev and status = 'waitlisted');
   v_log := v_log || format(E'\n%s raising capacity + promote_waitlist moves C up (%s moved)', case when v_ok then 'ok  ' else 'FAIL' end, n);
+  v_fail := v_fail + (not v_ok)::int;
+
+  -- 0019: "Move to waitlist" = back of the queue, freed spot to the next in
+  -- line, refused when it would be undone at once.
+  insert into public.events (slug, title, excerpt, cover, event_date, location, city, category, capacity)
+  values ('zz-db-test-moves', 'DB test moves', 'x', '/x.jpg',
+          (now() at time zone 'Europe/Berlin')::date + 12, 'L', 'C', 'training', 1)
+  returning id into ev3;
+  perform public.admin_register_member(ev3, a, v_admin, false);
+  perform public.admin_register_member(ev3, b, v_admin, true);  -- over capacity by hand
+  perform public.admin_register_member(ev3, c, v_admin, false); -- waitlist #1
+  r := public.admin_set_registration_status(ev3, a, 'waitlisted');
+  v_ok := r->>'status' = 'updated' and (r->>'promoted')::int = 0
+    and (select public.waitlist_position(x) from public.event_registrations x where x.event_id = ev3 and x.profile_id = a) = 2
+    and (select public.waitlist_position(x) from public.event_registrations x where x.event_id = ev3 and x.profile_id = c) = 1;
+  v_log := v_log || format(E'\n%s moving A (signed up first) to the waitlist puts A behind C %s', case when v_ok then 'ok  ' else 'FAIL' end, r);
+  v_fail := v_fail + (not v_ok)::int;
+
+  r := public.admin_set_registration_status(ev3, b, 'waitlisted');
+  v_ok := r->>'status' = 'updated' and (r->>'promoted')::int = 1
+    and exists (select 1 from public.event_registrations where event_id = ev3 and profile_id = c and status = 'confirmed' and promoted_at is not null)
+    and (select public.waitlist_position(x) from public.event_registrations x where x.event_id = ev3 and x.profile_id = b) = 2;
+  v_log := v_log || format(E'\n%s moving B frees the spot for C (waited longest), B queues last %s', case when v_ok then 'ok  ' else 'FAIL' end, r);
+  v_fail := v_fail + (not v_ok)::int;
+
+  update public.events set capacity = 5 where id = ev3;
+  r := public.admin_set_registration_status(ev3, c, 'waitlisted');
+  v_ok := r->>'status' = 'has_room'
+    and exists (select 1 from public.event_registrations where event_id = ev3 and profile_id = c and status = 'confirmed');
+  v_log := v_log || format(E'\n%s a move that would be undone at once is refused -> %s', case when v_ok then 'ok  ' else 'FAIL' end, r);
+  v_fail := v_fail + (not v_ok)::int;
+
+  insert into public.events (slug, title, excerpt, cover, event_date, location, city, category)
+  values ('zz-db-test-unlimited', 'DB test unlimited', 'x', '/x.jpg',
+          (now() at time zone 'Europe/Berlin')::date + 12, 'L', 'C', 'training')
+  returning id into ev4;
+  perform public.admin_register_member(ev4, a, v_admin, false);
+  r := public.admin_set_registration_status(ev4, a, 'waitlisted');
+  v_ok := r->>'status' = 'unlimited'
+    and exists (select 1 from public.event_registrations where event_id = ev4 and profile_id = a and status = 'confirmed');
+  v_log := v_log || format(E'\n%s no waitlist moves on an event without a capacity -> %s', case when v_ok then 'ok  ' else 'FAIL' end, r);
+  v_fail := v_fail + (not v_ok)::int;
+
+  -- 0019: a new date re-arms the day-before reminder; other edits don't.
+  update public.event_registrations set reminder_sent_at = now() where event_id = ev3;
+  update public.events set title = 'DB test moves (renamed)' where id = ev3;
+  select count(*) into n from public.event_registrations where event_id = ev3 and reminder_sent_at is not null;
+  update public.events set event_date = event_date + 7 where id = ev3;
+  v_ok := n = 3 and not exists (select 1 from public.event_registrations where event_id = ev3 and reminder_sent_at is not null);
+  v_log := v_log || format(E'\n%s rescheduling clears reminder_sent_at (kept on a rename: %s of 3)', case when v_ok then 'ok  ' else 'FAIL' end, n);
   v_fail := v_fail + (not v_ok)::int;
 
   r := public.admin_register_member(ev_past, a, v_admin, true);

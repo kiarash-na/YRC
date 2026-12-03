@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { EventDetailsBody, EventOverviewText } from "@/components/event-body";
+import { stripMdxComments } from "@/components/mdx";
 import { mediaTypeOf, normalizeEventGallery } from "@/lib/content-shared";
 
 /**
@@ -158,7 +159,32 @@ describe("Markdown parity with the old MDX parsing", () => {
       expect(html).not.toContain("hidden note");
       expect(html).not.toContain("inline");
     });
+
+    it(`hides comments holding Markdown or blank lines in the ${name}`, async () => {
+      const html = renderToStaticMarkup(
+        await renderBody("Start.\n\n{/* swap *this* `IMG_1` photo\n\nsecond line */}\n\nEnd."),
+      );
+      expect(html).toContain("Start.");
+      expect(html).toContain("End.");
+      expect(html).not.toMatch(/swap|second line|IMG_1|\{\/\*|\*\/\}/);
+    });
+
+    it(`keeps paragraphs that never held a comment in the ${name}`, async () => {
+      const html = renderToStaticMarkup(await renderBody("One.\n\n&nbsp;\n\nTwo."));
+      expect((html.match(/<p/g) ?? []).length).toBe(3);
+    });
   }
+});
+
+describe("stripMdxComments", () => {
+  it("leaves fenced code alone", () => {
+    const source = "a {/* x */}b\n```\nkeep {/* this */}\n```\nc{/* y */}";
+    expect(stripMdxComments(source)).toBe("a b\n```\nkeep {/* this */}\n```\nc");
+  });
+
+  it("returns bodies without comments unchanged", () => {
+    expect(stripMdxComments("Plain *text*.")).toBe("Plain *text*.");
+  });
 });
 
 describe("normalizeEventGallery", () => {

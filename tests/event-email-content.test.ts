@@ -120,12 +120,21 @@ describe("audiences", () => {
       ["b", "strava-42@strava.yasrise.run"],
       ["c", null],
     ]);
-    const { reachable, unreachable } = splitByEmail(
+    const { reachable, unreachable, unknown } = splitByEmail(
       [{ profile_id: "a" }, { profile_id: "b" }, { profile_id: "c" }, { profile_id: "d" }, { profile_id: "a" }],
       emails,
     );
     expect(reachable).toEqual([{ profile_id: "a", email: "runner@example.com" }]);
-    expect(unreachable.map((r) => r.profile_id)).toEqual(["b", "c", "d"]);
+    expect(unreachable.map((r) => r.profile_id)).toEqual(["b", "c"]);
+    // Missing from the lookup (it failed): neither emailed nor marked, retried next run.
+    expect(unknown.map((r) => r.profile_id)).toEqual(["d"]);
+  });
+
+  it("puts everyone in unknown when the Auth lookup returned nothing", () => {
+    const { reachable, unreachable, unknown } = splitByEmail([{ profile_id: "a" }, { profile_id: "b" }], new Map());
+    expect(reachable).toEqual([]);
+    expect(unreachable).toEqual([]);
+    expect(unknown.map((r) => r.profile_id)).toEqual(["a", "b"]);
   });
 
   it("chunks into batches of at most 100", () => {

@@ -47,6 +47,11 @@ export default async function AdminMembersPage({
     redirect(membersHref(query, { page: Math.max(1, Math.ceil((all ?? 0) / MEMBERS_PER_PAGE)) }));
   }
   if (error) console.error("admin members list failed:", error.code, error.message);
+  // Exactly one page past the end (offset == total) doesn't raise PGRST103:
+  // it answers with no rows and the full count.
+  if (!error && rows.length === 0 && query.page > 1 && (count ?? 0) > 0) {
+    redirect(membersHref(query, { page: Math.max(1, Math.ceil((count ?? 0) / MEMBERS_PER_PAGE)) }));
+  }
 
   const total = count ?? 0;
   const pages = Math.max(1, Math.ceil(total / MEMBERS_PER_PAGE));

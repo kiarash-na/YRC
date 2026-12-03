@@ -137,23 +137,31 @@ export function audienceCounts(
 
 /**
  * Split rows (one per member) into those we can email and those we can't:
- * no auth email, or a Strava placeholder (never emailed). Each profile once.
+ * no auth email, or a Strava placeholder (never emailed). Members missing
+ * from `emails` go to `unknown`: every registration has an auth user, so a
+ * missing one means the Auth lookup failed — callers must not mark them as
+ * done, so the next run retries. Each profile once.
  */
 export function splitByEmail<T extends { profile_id: string }>(
   rows: readonly T[],
   emails: ReadonlyMap<string, string | null>,
-): { reachable: (T & { email: string })[]; unreachable: T[] } {
+): { reachable: (T & { email: string })[]; unreachable: T[]; unknown: T[] } {
   const reachable: (T & { email: string })[] = [];
   const unreachable: T[] = [];
+  const unknown: T[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     if (seen.has(row.profile_id)) continue;
     seen.add(row.profile_id);
+    if (!emails.has(row.profile_id)) {
+      unknown.push(row);
+      continue;
+    }
     const email = realEmail(emails.get(row.profile_id));
     if (email) reachable.push({ ...row, email });
     else unreachable.push(row);
   }
-  return { reachable, unreachable };
+  return { reachable, unreachable, unknown };
 }
 
 export function chunk<T>(items: readonly T[], size: number = BATCH_SIZE): T[][] {
