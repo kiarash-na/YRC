@@ -30,6 +30,11 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: "off",
     screenshot: "only-on-failure",
+    // Machines with a pre-installed Chromium of another revision than this
+    // Playwright release expects (no `playwright install`) point at it here.
+    launchOptions: process.env.PW_CHROMIUM_PATH
+      ? { executablePath: process.env.PW_CHROMIUM_PATH }
+      : undefined,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
