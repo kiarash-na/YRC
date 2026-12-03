@@ -27,8 +27,11 @@ export interface LoopTool {
   description: string;
   inputSchema: Record<string, unknown>;
   mutates: boolean;
-  /** One line for the approval card. */
-  summarize: (input: Record<string, unknown>) => string;
+  /**
+   * One line for the approval card. May look things up (e.g. a member's
+   * name for an id), so the admin confirms what will really change.
+   */
+  summarize: (input: Record<string, unknown>) => string | Promise<string>;
   run: (input: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -143,19 +146,30 @@ function pushToolResults(messages: ModelMessage[], results: ToolResultPart[]) {
   }
 }
 
-export function pendingFor(calls: ToolCallPart[], tools: ReadonlyMap<string, LoopTool>): PendingCall[] {
-  return calls
-    .filter((c) => tools.get(c.toolName)?.mutates ?? true)
-    .map((c) => {
-      const input = asInput(c.input);
-      const t = tools.get(c.toolName);
-      return {
-        id: c.toolCallId,
-        name: c.toolName,
-        input,
-        summary: t ? t.summarize(input) : `Unknown tool ${c.toolName}`,
-      };
-    });
+const toolLabel = (name: string) => name.replaceAll("_", " ");
+
+export async function pendingFor(
+  calls: ToolCallPart[],
+  tools: ReadonlyMap<string, LoopTool>,
+): Promise<PendingCall[]> {
+  return Promise.all(
+    calls
+      .filter((c) => tools.get(c.toolName)?.mutates ?? true)
+      .map(async (c) => {
+        const input = asInput(c.input);
+        const t = tools.get(c.toolName);
+        let summary = `Unknown tool ${c.toolName}`;
+        if (t) {
+          try {
+            summary = await t.summarize(input);
+          } catch (error) {
+            console.error(`agent summary for ${c.toolName} failed:`, error);
+            summary = toolLabel(c.toolName);
+          }
+        }
+        return { id: c.toolCallId, name: c.toolName, input, summary };
+      }),
+  );
 }
 
 function describeError(error: unknown): string {
@@ -226,7 +240,7 @@ export async function runAgentTurn({
         return { ok: true, messages, pending: [] };
       }
 
-      const pending = pendingFor(calls, tools);
+      const pending = await pendingFor(calls, tools);
       if (pending.length > 0) return { ok: true, messages, pending };
 
       const results: ToolResultPart[] = [];
