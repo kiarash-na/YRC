@@ -8,6 +8,7 @@ import { normalizeEventGallery } from "@/lib/content-shared";
 import { notifyPromotions } from "@/lib/event-emails";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
 import { lineLengthKm, parseGpx, simplifyLine } from "@/lib/gpx";
+import { isLedgerOnlyAction } from "@/lib/points-ledger";
 
 /**
  * Admin server actions. Every action re-verifies the caller via
@@ -331,6 +332,11 @@ const pointsLabel = (points: number) => `${points} point${points === 1 ? "" : "s
 
 export async function updateScoreAction(key: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
+  // Ledger-only keys (admin_adjustment) are priced per entry on the member
+  // page; a price here would never apply, and must stay 0.
+  if (isLedgerOnlyAction(key)) {
+    return { ok: false, error: "Manual adjustments have no fixed price. Set the points per entry on a member's page." };
+  }
   const points = Number(formData.get("points"));
   if (!Number.isInteger(points) || points < 0) {
     return { ok: false, error: "Points must be a whole number of 0 or more." };

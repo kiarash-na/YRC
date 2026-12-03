@@ -7,7 +7,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatDate } from "@/lib/content-shared";
+import { ledgerEntryView, type LedgerEntryInput } from "@/lib/points-ledger";
 import { createClient } from "@/lib/supabase/server";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "My Profile — YRC",
@@ -25,7 +27,7 @@ export default async function ProfilePage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login?next=/profile");
 
-  const [{ data: profile }, { data: scoreRow }, { data: attendance }] = await Promise.all([
+  const [{ data: profile }, { data: scoreRow }, { data: attendance }, { data: ledger }] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).single(),
     supabase.from("profile_scores").select("total_points").eq("profile_id", user.id).maybeSingle(),
     supabase
@@ -33,12 +35,20 @@ export default async function ProfilePage() {
       .select("checked_in_at, events(title, slug, event_date, city)")
       .eq("profile_id", user.id)
       .order("checked_in_at", { ascending: false }),
+    // Own ledger rows only (RLS score_entries_select_own), newest first.
+    supabase
+      .from("score_entries")
+      .select("id, action_key, points, note, created_at, events(title)")
+      .eq("profile_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20),
   ]);
 
   if (!profile) redirect("/login?error=profile");
 
   const totalPoints = scoreRow?.total_points ?? 0;
   const visits = (attendance ?? []) as unknown as AttendanceRow[];
+  const pointsHistory = ((ledger ?? []) as LedgerEntryInput[]).map((entry) => ledgerEntryView(entry));
   const fullName = [profile.first_name, profile.last_name].filter(Boolean).join(" ") || "YRC Member";
   const initials = [profile.first_name, profile.last_name]
     .filter(Boolean)
@@ -118,6 +128,42 @@ export default async function ProfilePage() {
                   >
                     View
                   </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="pt-6">
+          <h2 className="text-body-small mb-4 font-semibold">Points history</h2>
+          {pointsHistory.length === 0 ? (
+            <p className="text-caption text-muted-foreground">
+              No points yet. Check in at a YRC event to earn your first ones.
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border">
+              {pointsHistory.map((entry) => (
+                <li key={entry.id} className="flex items-start justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-body-small truncate font-medium">
+                      {entry.label}
+                      {entry.eventTitle && (
+                        <span className="font-normal text-muted-foreground"> · {entry.eventTitle}</span>
+                      )}
+                    </p>
+                    {entry.note && <p className="text-caption break-words">{entry.note}</p>}
+                    <p className="text-caption text-muted-foreground">{entry.date}</p>
+                  </div>
+                  <p
+                    className={cn(
+                      "text-body-small shrink-0 font-semibold tabular-nums",
+                      entry.negative ? "text-destructive" : "text-yrc-accent",
+                    )}
+                  >
+                    {entry.points}
+                  </p>
                 </li>
               ))}
             </ul>

@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { getLeaderboard } from "@/lib/leaderboard";
+import { ADMIN_ADJUSTMENT } from "@/lib/points-ledger";
 import { createPublicClient } from "@/lib/supabase/public";
 import { Reveal } from "@/components/reveal";
 import { CountUp } from "@/components/count-up";
@@ -20,6 +21,7 @@ interface EarnRule {
   icon: React.ComponentType<{ className?: string }>;
 }
 
+/** Ways to earn points. Never list admin_adjustment here (ledger-only, 0 pts). */
 const earnRules: EarnRule[] = [
   { key: "event_attendance", label: "Check in at an event", icon: CalendarCheck },
   { key: "newsletter_subscribe", label: "Subscribe to the newsletter", icon: MailPlus },
@@ -41,10 +43,13 @@ async function getEarnPoints(): Promise<Map<string, number> | null> {
     return null;
   }
   try {
+    // Ledger-only keys (admin_adjustment) can't be earned, so they never
+    // get a "+N strides" card.
     const { data, error } = await createPublicClient()
       .from("score_actions")
       .select("key, points")
-      .eq("is_active", true);
+      .eq("is_active", true)
+      .neq("key", ADMIN_ADJUSTMENT);
     if (error) {
       console.error("Failed to load score actions:", error.message);
       return null;
