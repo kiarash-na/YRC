@@ -1,6 +1,7 @@
 import { ArrowUpRight, CalendarPlus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { WhatsAppButton } from "@/components/whatsapp-community";
 import { cn } from "@/lib/utils";
 
 interface EventSecondaryActionsProps {
@@ -8,6 +9,8 @@ interface EventSecondaryActionsProps {
   /** The event on Strava (club group event), shown for upcoming events only. */
   registrationUrl?: string;
   isPast?: boolean;
+  /** "Contact organiser" (the WhatsApp community): the event page only, not cards. */
+  contactOrganiser?: boolean;
   /** Short labels so all buttons fit one line in narrow cards. */
   compact?: boolean;
   className?: string;
@@ -22,6 +25,7 @@ export function EventSecondaryActions({
   slug,
   registrationUrl,
   isPast = false,
+  contactOrganiser = false,
   compact = false,
   className,
 }: EventSecondaryActionsProps) {
@@ -40,6 +44,11 @@ export function EventSecondaryActions({
           <CalendarPlus aria-hidden="true" />
           {compact ? "Calendar" : "Add to calendar"}
         </Button>
+      )}
+      {contactOrganiser && (
+        <WhatsAppButton size="sm" variant="outline">
+          Contact organiser
+        </WhatsAppButton>
       )}
       {!isPast && registrationUrl && (
         <Button

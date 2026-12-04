@@ -2,10 +2,12 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
-import { JoinYrcButton } from "@/components/join-yrc-button";
+import { JOIN_YRC_HREF, JoinYrcButton } from "@/components/join-yrc-button";
 import { LEGAL_LINKS } from "@/components/legal-sections";
 import { Button } from "@/components/ui/button";
-import { TALLY_POPUP_HASH } from "@/lib/tally";
+import { YRC_STRAVA_CLUB_URL } from "@/lib/strava";
+import { WHATSAPP_COMMUNITY_URL } from "@/lib/whatsapp";
+
 interface NavItem {
   name: string;
   href: string;
@@ -37,11 +39,12 @@ const Footer = ({
     { name: "Community", href: "/community" },
     { name: "About", href: "/about" },
     { name: "Journal", href: "/journal" },
-    { name: "JOIN YRC", href: TALLY_POPUP_HASH },
+    { name: "JOIN YRC", href: JOIN_YRC_HREF },
   ],
   social = [
     { name: "Instagram", href: "https://instagram.com/yrc_munich/" },
-    { name: "Strava", href: "https://www.strava.com/clubs/YRCMunich" },
+    { name: "Strava", href: YRC_STRAVA_CLUB_URL },
+    { name: "WhatsApp", href: WHATSAPP_COMMUNITY_URL },
   ],
   legal = LEGAL_LINKS,
   brandName = "YASRISE",

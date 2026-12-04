@@ -4,7 +4,7 @@ import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
 import { Image } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
-import { TALLY_POPUP_HASH } from "@/lib/tally";
+import { WhatsAppButton } from "@/components/whatsapp-community";
 
 interface CollageImage {
   className: string;
@@ -76,15 +76,9 @@ const InternationalEvents = ({ className, media }: InternationalEventsProps) => 
                 See Upcoming Events
                 <ArrowRight className="size-4" />
               </Button>
-              <Button
-                size="lg"
-                variant="ghost"
-                className="uppercase"
-                render={<a href={TALLY_POPUP_HASH} />}
-                nativeButton={false}
-              >
+              <WhatsAppButton variant="ghost" className="uppercase">
                 Join the Community
-              </Button>
+              </WhatsAppButton>
             </div>
           </div>
 

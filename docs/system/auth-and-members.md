@@ -4,6 +4,7 @@
 
 - **Strava OAuth** (scope `read`) is the primary login: `/auth/strava` → `/auth/callback/strava` → `/auth/confirm`.
   - With `?mode=link`, the same flow links a Strava athlete to the account that is already signed in (from `/profile/settings`) instead of creating a new one. If the athlete belongs to another member, the link is refused (`error=strava_taken`).
+- **Joining is signing up**: every "Join YRC" CTA (navbar, footer, home and events sections) links to `/login` (`JOIN_YRC_HREF` in `src/components/join-yrc-button.tsx`), where a signed-in member goes straight on to `/profile`. There is no separate join form (the old Tally form was removed in Dec 2026).
 - **Email magic link** (`signInWithOtp`, PKCE) is the secondary method. Both paths land on `/auth/confirm`, which handles both the `code` exchange and `token_hash` verify.
 - **Strava never returns an email.**
   - Strava auth users get a synthetic `strava-<athlete_id>@strava.yasrise.run` email (`syntheticStravaEmail()`, `src/lib/member-account.ts`).
@@ -35,6 +36,6 @@
   - freed spots go to the waitlist;
   - lands on `/login?deleted=1`.
 - A link to the privacy policy.
-- Members see their own points history on `/profile`.
+- Members see their own points history on `/profile`, and a card inviting them into the WhatsApp community ([privacy and cookies](privacy-and-cookies.md)).
 
 Open items: [auth hardening](../backlog/06-auth-hardening.md), [Strava profile sync](../backlog/08-strava-profile-sync.md).

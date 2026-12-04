@@ -1,9 +1,10 @@
 import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
 import { Image } from "@/components/imagekit";
-import { TALLY_POPUP_HASH } from "@/lib/tally";
+import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 
 interface TrainingElement {
   title: string;
@@ -16,25 +17,25 @@ const elements: TrainingElement[] = [
     title: "Functional Strength",
     description:
       "Strength work built around the movements that running actually demands.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
   {
     title: "Mobility & Movement",
     description:
       "Mobility sessions that keep your movement quality high through demanding training weeks.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
   {
     title: "Balanced Training",
     description:
       "Strength and mobility woven into the training week — part of the program, not an afterthought.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
   {
     title: "Preparation",
     description:
       "Arrive at sessions, races and camps feeling prepared for the challenges ahead.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
 ];
 
@@ -66,7 +67,7 @@ const StrengthMobility = ({ className, media }: StrengthMobilityProps) => {
 
           <div className="border-t border-border">
             {cards.map((element) => (
-              <a
+              <Link
                 key={element.title}
                 href={element.href}
                 className="group flex items-center gap-5 border-b border-border py-5 transition-colors hover:bg-muted/40"
@@ -90,7 +91,7 @@ const StrengthMobility = ({ className, media }: StrengthMobilityProps) => {
                 <span className="ml-auto flex size-10 shrink-0 items-center justify-center rounded-full border transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5">
                   <ArrowRight className="size-4 -rotate-45" />
                 </span>
-              </a>
+              </Link>
             ))}
           </div>
         </div>

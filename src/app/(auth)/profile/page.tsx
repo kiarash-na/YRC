@@ -6,6 +6,7 @@ import { Settings } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { WhatsAppCommunityCard } from "@/components/whatsapp-community";
 import { formatDate } from "@/lib/content-shared";
 import { ledgerEntryView, type LedgerEntryInput } from "@/lib/points-ledger";
 import { createClient } from "@/lib/supabase/server";
@@ -102,6 +103,8 @@ export default async function ProfilePage() {
           </div>
         </CardContent>
       </Card>
+
+      <WhatsAppCommunityCard />
 
       <Card>
         <CardContent className="pt-6">

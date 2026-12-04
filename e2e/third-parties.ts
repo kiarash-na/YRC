@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 /**
  * Helpers for the cookie-notice and third-party specs: every request that
- * leaves the app's origin is answered locally (nothing reaches Tally,
+ * leaves the app's origin is answered locally (nothing reaches WhatsApp,
  * Strava, CARTO or ImageKit for real), and a read-only lookup of events to
  * visit.
  */

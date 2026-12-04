@@ -1,9 +1,10 @@
 import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
 import { Image } from "@/components/imagekit";
-import { TALLY_POPUP_HASH } from "@/lib/tally";
+import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Reveal } from "@/components/reveal";
 
 interface Camp {
@@ -18,27 +19,27 @@ const camps: Camp[] = [
     title: "Endurance & Altitude Camps",
     description:
       "Focused training blocks in the mountains — building endurance, strength and routine together.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
   {
     title: "Race Preparation",
     description:
       "Structured build-up toward a shared goal race — training, pacing and race-day support side by side.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
     wide: true,
   },
   {
     title: "Trail & Outdoor Training",
     description:
       "Technical terrain, elevation and time outside — training that doubles as exploration.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
     wide: true,
   },
   {
     title: "Community Sports Trips",
     description:
       "Trips that mix training with travel, recovery and time together — the experience matters as much as the sessions.",
-    href: TALLY_POPUP_HASH,
+    href: JOIN_YRC_HREF,
   },
 ];
 
@@ -68,7 +69,7 @@ const TrainingCamps = ({ className, media }: TrainingCampsProps) => {
 
         <Reveal className="yrc-stagger mx-auto mt-14 grid max-w-6xl gap-4 md:mt-20 lg:grid-cols-3">
           {cards.map((camp) => (
-            <a
+            <Link
               key={camp.title}
               href={camp.href}
               className={cn(
@@ -103,7 +104,7 @@ const TrainingCamps = ({ className, media }: TrainingCampsProps) => {
                   />
                 </div>
               </div>
-            </a>
+            </Link>
           ))}
         </Reveal>
       </div>

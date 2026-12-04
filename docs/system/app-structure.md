@@ -3,7 +3,7 @@
 Next.js 16 App Router, React 19, TypeScript. It differs from older Next.js: read the matching guide in `node_modules/next/dist/docs/` before writing code (the block at the top of [AGENTS.md](../../AGENTS.md) says so too).
 
 - **Route groups** (`src/app/`):
-  - `(marketing)` is the public site; Navbar/Footer/Tally live in its layout.
+  - `(marketing)` is the public site; Navbar/Footer/cookie note live in its layout.
   - `(auth)` holds login, `/profile` and `/checkin/[token]`.
   - `(admin)` holds `/admin/*`.
   - The root layout keeps only html/body/font/ImageKit.

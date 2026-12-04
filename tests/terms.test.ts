@@ -45,7 +45,7 @@ describe("legal page", () => {
 
   it("names the responsible person, the update date and every placeholder", () => {
     expect(html).toContain("Kambiz Shojaei");
-    expect(html).toContain('Last updated: <time dateTime="2026-12-03">3 December 2026</time>');
+    expect(html).toContain('Last updated: <time dateTime="2026-12-04">4 December 2026</time>');
     for (const placeholder of PLACEHOLDERS) expect(html).toContain(placeholder);
     // No mailto: while the email is still a placeholder.
     expect(html).not.toContain("mailto:[");
@@ -67,6 +67,9 @@ describe("legal page", () => {
       expect(html, key).toContain(`>${key}</code>`);
     }
     expect(html).not.toContain("unpkg");
+    // The Tally join form is gone; joining is the member account.
+    expect(html).not.toContain("Tally");
+    expect(html).toContain("WhatsApp community");
     expect(html).not.toContain("cookie banner to click away");
     expect(html).toContain('id="right-to-object"');
   });

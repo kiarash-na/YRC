@@ -62,7 +62,7 @@ const RETENTION = {
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2026-12-03", label: "3 December 2026" };
+const LAST_UPDATED = { iso: "2026-12-04", label: "4 December 2026" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
@@ -257,10 +257,10 @@ function LegalNotice() {
 
       <LegalH3>Liability for links</LegalH3>
       <LegalP>
-        This website links to other websites, such as Strava, Instagram and
-        Google Maps. Their operators alone are responsible for their content. We
-        checked linked pages when we added the links and found nothing
-        unlawful; if we learn of a problem, we remove the link.
+        This website links to other websites, such as Strava, Instagram,
+        WhatsApp and Google Maps. Their operators alone are responsible for
+        their content. We checked linked pages when we added the links and
+        found nothing unlawful; if we learn of a problem, we remove the link.
       </LegalP>
     </LegalSection>
   );
@@ -420,19 +420,18 @@ function Privacy() {
         effect for the future.
       </LegalBasis>
 
-      <LegalH3>Join form</LegalH3>
+      <LegalH3>WhatsApp community</LegalH3>
       <LegalP>
-        The &ldquo;Join YRC&rdquo; button opens a form hosted by Tally (Tally
-        BV, Belgium; form data stored in the EU). Tally&apos;s script only loads
-        when you click the button; until then your browser doesn&apos;t contact
-        Tally. When the form opens, Tally receives your IP address, browser
-        information and the address of the page you opened it from. Its form
-        page also loads fonts from Google (Google LLC, USA) and uses Sentry
-        (USA) for error monitoring, so they receive your IP address too. What
-        you enter is stored by Tally on our behalf and reaches us through it;
-        we use it to welcome you to the community.
+        Our community chat runs on WhatsApp. The &ldquo;Join on
+        WhatsApp&rdquo; and &ldquo;Contact organiser&rdquo; buttons are plain
+        links: your browser only contacts WhatsApp when you click one. Joining
+        is up to you. If you join, WhatsApp (WhatsApp Ireland Limited) processes
+        your data under its own terms and privacy policy. The organisers, as
+        admins of the community, can see your phone number and WhatsApp name,
+        and other members may see them too, depending on the group and your
+        WhatsApp settings. You can leave the community in WhatsApp at any time.
       </LegalP>
-      <LegalBasis>Art. 6(1)(b) GDPR, your request to join.</LegalBasis>
+      <LegalBasis>Art. 6(1)(b) GDPR, your request to join the community chat.</LegalBasis>
 
       <LegalH3>Route maps</LegalH3>
       <LegalP>
@@ -512,10 +511,6 @@ function Privacy() {
           emails and the newsletter.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>Tally</LegalStrong> (Belgium; data stored in the EU):
-          hosts the Join form; loads only when you open it.
-        </LegalItem>
-        <LegalItem>
           <LegalStrong>CARTO</LegalStrong> (USA): the background of event route
           maps, on our behalf.
         </LegalItem>
@@ -558,15 +553,6 @@ function Privacy() {
           clauses in its data processing terms.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>Sentry</LegalStrong> (USA), Tally&apos;s error
-          monitoring in the Join form: the safeguards in Tally&apos;s data
-          processing agreement.
-        </LegalItem>
-        <LegalItem>
-          <LegalStrong>Google Fonts</LegalStrong> in the Join form (Google LLC,
-          USA): the EU-US Data Privacy Framework.
-        </LegalItem>
-        <LegalItem>
           <LegalStrong>AI model providers</LegalStrong> (mainly USA) through
           Vercel&apos;s AI Gateway: the EU-US Data Privacy Framework where the
           provider is certified under it, and otherwise the European
@@ -587,11 +573,6 @@ function Privacy() {
           after that only the unsubscribed marker, unless you ask us to delete
           it. The newsletter is separate from your account, so unsubscribe from
           it on its own.
-        </LegalItem>
-        <LegalItem>
-          <LegalStrong>Join form answers:</LegalStrong> only as long as we need
-          them to handle your request to join, or until you ask us to delete
-          them.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Event photos and videos:</LegalStrong> until you ask us
@@ -933,14 +914,6 @@ function Cookies() {
           software itself comes from our own server.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>Join form:</LegalStrong> only after you click
-          &ldquo;Join YRC&rdquo;. Your browser then loads Tally&apos;s script
-          and the form from tally.so. The form page also loads fonts from
-          Google and an error-monitoring service, Sentry. What you enter is
-          covered by the{" "}
-          <InPageLink to="privacy">&ldquo;Join form&rdquo; part of our privacy policy</InPageLink>.
-        </LegalItem>
-        <LegalItem>
           <LegalStrong>Strava sign-in:</LegalStrong> only when you choose
           &ldquo;Continue with Strava&rdquo; or connect Strava. You&apos;re then
           on strava.com, where Strava&apos;s own cookies and privacy policy
@@ -951,15 +924,14 @@ function Cookies() {
         Member photos come from our own server too. It fetches them from Strava
         or Google and keeps a copy for at most 24 hours, so your browser never
         connects to those services to show them. Our font is also served from
-        our own server. Links to Instagram, Strava or Google Maps only connect you to
-        those sites when you click them.
+        our own server. Links to Instagram, Strava, WhatsApp or Google Maps only
+        connect you to those sites when you click them.
       </LegalP>
       <LegalBasis>
         Photos, videos, places left and route maps: Art. 6(1)(f) GDPR, our
         legitimate interest in a working website with complete event
         information, through providers bound by data processing terms; § 25 (2)
-        no. 2 TDDDG as part of the page you opened. Join form: Art. 6(1)(b)
-        GDPR, your request to join.
+        no. 2 TDDDG as part of the page you opened.
       </LegalBasis>
 
       <LegalH3>Your choices</LegalH3>

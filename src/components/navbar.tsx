@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { YRC_STRAVA_CLUB_URL } from "@/lib/strava";
 import { cn } from "@/lib/utils";
+import { WHATSAPP_COMMUNITY_URL } from "@/lib/whatsapp";
 
 import { Image } from "@/components/imagekit";
+import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Button } from "@/components/ui/button";
 
 interface MenuItem {
@@ -23,7 +26,8 @@ const menuItems: MenuItem[] = [
 
 const socialLinks = [
   { label: "Instagram", href: "https://instagram.com/yrc_munich/" },
-  { label: "Strava", href: "https://www.strava.com/clubs/YRCMunich" },
+  { label: "Strava", href: YRC_STRAVA_CLUB_URL },
+  { label: "WhatsApp", href: WHATSAPP_COMMUNITY_URL },
 ];
 
 interface NavbarProps {
@@ -89,7 +93,7 @@ const Navbar = ({ className }: NavbarProps) => {
           <Button
             size="lg"
             className="tracking-wider uppercase"
-            render={<Link href="/login" />}
+            render={<Link href={JOIN_YRC_HREF} />}
             nativeButton={false}
           >
             Join YRC

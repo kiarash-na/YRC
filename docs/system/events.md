@@ -29,19 +29,20 @@
 
 This is the agreed structure; reuse it for every event.
 
-- **Aside** (sticky): category, title, excerpt (= tagline), calendar/Strava links, date, Register.
+- **Aside** (sticky): category, title, excerpt (= tagline), the small actions (Add to calendar, Contact organiser = the WhatsApp community, Join with Strava; `EventSecondaryActions` with `contactOrganiser`, never on cards), date, Register.
 - **Article**, top to bottom:
   1. Top slideshow (`EventMediaSlideshow`):
      - The cover plus the gallery, kept to the majority orientation via `getEventSlides()` in `src/lib/event-media.ts`.
      - Shown uncropped over a blurred backdrop.
      - Photos show for 3 s; clips play to their end.
      - Only one item: a plain cover.
-  2. **Overview**: the at-a-glance icon box from the brief fields, then `events.overview` (2–3 Markdown lines).
-  3. **Explore the details** (`events.body`).
-  4. Event brief cards: only if route notes / what to bring / coach tips are set.
-  5. Route map.
-  6. Full-width **Gallery** (`events.gallery`, 0011).
-  7. Newsletter.
+  2. The WhatsApp community card (`WhatsAppCommunityCard`): near the top but not next to Register; on phones the slideshow sits between them.
+  3. **Overview**: the at-a-glance icon box from the brief fields, then `events.overview` (2–3 Markdown lines).
+  4. **Explore the details** (`events.body`).
+  5. Event brief cards: only if route notes / what to bring / coach tips are set.
+  6. Route map.
+  7. Full-width **Gallery** (`events.gallery`, 0011).
+  8. Newsletter.
 - **The body** is plain Markdown. `remarkEventBody` (`src/lib/mdx-event.ts`) + `src/components/event-body.tsx` turn its patterns into designed blocks:
   - A first `### Name · Place · Date` line → title + meta kicker.
   - A list whose items all start with `**HH:MM**` → a timeline. `**06:30** · Meet 1 · **Place:** …` adds a "Meet 1" label pill to that step; use it when there are several meet spots.

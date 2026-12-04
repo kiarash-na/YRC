@@ -159,8 +159,7 @@ export function CookieNotice() {
             <span className="[@media(max-height:30rem)]:hidden">
               {" "}
               We only store what the site needs, like your sign-in. Photos, videos and
-              maps come from providers working for us; the Join form loads only when you
-              open it.
+              maps come from providers working for us.
             </span>
           </span>
         </p>

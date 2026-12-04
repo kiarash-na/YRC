@@ -114,12 +114,12 @@ overrides it) with **test mode** on (`YRC_E2E=1` + `YRC_E2E_SECRET`; see
 | `media-upload.spec.ts` | event cover upload (signed fields sent, private key never sent, path and preview filled), non-image rejected, ImageKit error, typing a path by hand; gallery editor: upload into the list, add by path / caption / poster / reorder / remove, non-ImageKit path rejected, new events start from the template body |
 | `terms.spec.ts` | `/terms`: the four sections and their headings, table-of-contents links and jumps (mouse and keyboard), footer legal links, the login page's terms / privacy / cookies links and the member pages' legal row |
 | `cookie-notice.spec.ts` | the cookie note: hidden until the first scroll, then bottom-left; under the open menu on phones; its links; "Got it" survives a reload and other pages; keyboard dismissal moves focus to main; expired / garbage / other-version entries bring it back; never on `/terms`; at 1280 px it sits right of an event page's sticky aside and leaves Register uncovered |
-| `third-party-loads.spec.ts` | anonymous pages set no cookies and contact no Tally / Strava / Google / unpkg host before a click; member photos come from `/avatar`; Tally's script loads once, on the first Join click (hash link and button), and falls back to the form page; the route map contacts CARTO only on approach and loads its worker from `/vendor/` |
+| `third-party-loads.spec.ts` | anonymous pages set no cookies and contact no WhatsApp / Strava / Google / unpkg host before a click; member photos come from `/avatar`; the footer's Join YRC links go to `/login` and its WhatsApp link opens the community in a new tab; an upcoming event page has Contact organiser and the WhatsApp card; the route map contacts CARTO only on approach and loads its worker from `/vendor/` |
 
 The smoke spec asserts only status, landmarks and headings — page details
 belong in feature specs. Its console check ignores messages logged from other
 origins (ImageKit can 302/500 for a minute while it first builds a video
-variant; map tiles; the Tally embed) and the patterns in `KNOWN_NOISE`; add a
+variant; map tiles) and the patterns in `KNOWN_NOISE`; add a
 pattern there, with a reason, rather than loosening the check. On an empty
 database (CI without data) the event/journal detail checks skip themselves.
 

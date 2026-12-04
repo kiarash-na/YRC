@@ -1,10 +1,11 @@
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
 import { Image } from "@/components/imagekit";
+import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
-import { TALLY_POPUP_HASH } from "@/lib/tally";
 
 interface Experience {
   number: string;
@@ -103,7 +104,7 @@ const Experiences = ({ className, media }: ExperiencesProps) => {
           <Button
             size="lg"
             className="h-12 w-full px-7 tracking-wider sm:w-auto"
-            render={<a href={TALLY_POPUP_HASH} />}
+            render={<Link href={JOIN_YRC_HREF} />}
             nativeButton={false}
           >
             START YOUR JOURNEY

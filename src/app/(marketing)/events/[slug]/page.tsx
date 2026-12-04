@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { WeeklyBadge } from "@/components/weekly-badges";
 import { WeeklyRegister } from "@/components/weekly-register";
+import { WhatsAppCommunityCard } from "@/components/whatsapp-community";
 import { EVENT_CATEGORY_LABELS, formatDate, formatShortDate, weekLabel } from "@/lib/content-shared";
 import { getEventAvailability } from "@/lib/event-availability";
 import { getAllEvents, getEventBySlug, getSeriesDates } from "@/lib/events-db";
@@ -134,6 +135,7 @@ export default async function EventPage({
                   slug={event.slug}
                   registrationUrl={event.registrationUrl}
                   isPast={event.isPast}
+                  contactOrganiser
                   className="pt-5 pb-8"
                 />
                 <div className="flex flex-col gap-2 border-t border-border pt-6">
@@ -205,6 +207,10 @@ export default async function EventPage({
                     </div>
                   )}
                 </ViewTransition>
+
+                {/* The WhatsApp community, near the top but away from Register
+                    (on phones the slideshow sits between them). */}
+                <WhatsAppCommunityCard className="mb-12" />
 
                 {/* Overview: the at-a-glance icon box, then the short lead. */}
                 <section aria-labelledby="event-overview-heading">

@@ -7,6 +7,7 @@ import { CommunityPhilosophy } from "@/components/community-philosophy";
 import { NewsletterSignup } from "@/components/newsletter-signup";
 import { StravaClub } from "@/components/strava-club";
 import { StridesLeaderboard } from "@/components/strides-leaderboard";
+import { WhatsAppCommunitySection } from "@/components/whatsapp-community";
 import { WhoIsYrcFor } from "@/components/who-is-yrc-for";
 import { Reveal } from "@/components/reveal";
 import { getSlotsMedia } from "@/lib/site-media-db";
@@ -40,6 +41,9 @@ export default async function CommunityPage() {
       </Reveal>
       <Reveal>
         <CommunityGallery photos={media["community.gallery"]} />
+      </Reveal>
+      <Reveal>
+        <WhatsAppCommunitySection />
       </Reveal>
       <Reveal>
         <StravaClub />

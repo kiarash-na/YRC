@@ -4,15 +4,16 @@ import { findEvents, stubThirdParties, type EventsToVisit } from "./third-partie
 
 /**
  * What an anonymous visitor's browser stores and contacts (/terms#cookies):
- * no cookies, no Tally/Strava/Google/unpkg request before a click, member
- * photos through /avatar, the Join form's script only on the first click,
- * and the route map's basemap only when the map comes near. Read-only; every
- * third party is answered locally.
+ * no cookies, no WhatsApp/Strava/Google/unpkg request before a click, member
+ * photos through /avatar, "Join YRC" and the WhatsApp community as plain
+ * links, and the route map's basemap only when the map comes near.
+ * Read-only; every third party is answered locally.
  */
 
 /** Hosts an anonymous visitor must never contact without clicking something. */
 const NEVER_BEFORE_A_CLICK = [
-  "tally.so",
+  "whatsapp.com",
+  "whatsapp.net",
   "unpkg.com",
   "dgalywyr863hv.cloudfront.net",
   "googleusercontent.com",
@@ -81,51 +82,36 @@ test("anonymous pages set no cookies and contact no third party before a click",
   for (const src of avatarSrcs) expect(src, "member photo source").toMatch(/^\/avatar\?u=/);
 });
 
-test("the Join form's script loads on the first click only, once", async ({ page }) => {
-  const urls = recordRequests(page);
-  // A stand-in for Tally's embed.js: a global with openPopup and the same
-  // delegated click handling (data-tally-open buttons, #tally-open= links).
-  await page.route("https://tally.so/widgets/embed.js", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `
-        window.__tallyOpened = [];
-        window.Tally = { openPopup: function (id, options) { window.__tallyOpened.push(id); } };
-        document.addEventListener("click", function (e) {
-          var button = e.target.closest("[data-tally-open]");
-          if (button) { e.preventDefault(); window.Tally.openPopup(button.dataset.tallyOpen, {}); return; }
-          var link = e.target.closest("a");
-          if (link && link.href.indexOf("#") < link.href.indexOf("tally-open")) {
-            e.preventDefault();
-            window.Tally.openPopup(new URLSearchParams(link.href.split("#")[1]).get("tally-open"), {});
-          }
-        });
-      `,
-    }),
-  );
-  const opened = () => page.evaluate(() => (window as unknown as { __tallyOpened?: string[] }).__tallyOpened ?? []);
+const WHATSAPP_INVITE = /^https:\/\/chat\.whatsapp\.com\/\w+$/;
 
+// Buttons that are links render as <a role="button">, so these find anchors
+// by their text rather than by the link role.
+test("Join YRC goes to the member sign-up; WhatsApp opens the community in a new tab", async ({ page }) => {
   await page.goto("/");
-  await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
-  expect(hits(urls, "tally.so"), "no Tally request on load").toEqual([]);
-
   const footer = page.getByRole("contentinfo");
-  // The hash-link variant first (footer nav), then the data-tally-* button.
-  await footer.getByRole("link", { name: "JOIN YRC" }).click();
-  await expect.poll(opened).toEqual(["44Zrzb"]);
-  await footer.getByRole("button", { name: "JOIN YRC" }).click();
-  await expect.poll(opened).toEqual(["44Zrzb", "44Zrzb"]);
+  // The footer's nav link and its CTA button both lead to the member area.
+  const joins = footer.locator("a", { hasText: "JOIN YRC" });
+  await expect(joins).toHaveCount(2);
+  for (const join of await joins.all()) await expect(join).toHaveAttribute("href", "/login");
 
-  expect(urls.filter((url) => url === "https://tally.so/widgets/embed.js"), "one script request").toHaveLength(1);
-  expect(new URL(page.url()).pathname).toBe("/");
+  const whatsapp = footer.locator("a", { hasText: "WhatsApp" });
+  await expect(whatsapp).toHaveAttribute("href", WHATSAPP_INVITE);
+  await expect(whatsapp).toHaveAttribute("target", "_blank");
+
+  await joins.first().click();
+  await expect(page).toHaveURL(/\/login$/);
 });
 
-test("if Tally's script can't load, the button goes to the form page", async ({ page }) => {
-  await page.route("https://tally.so/widgets/embed.js", (route) => route.abort());
-  await page.goto("/");
-  await page.waitForLoadState("load");
-  await page.getByRole("contentinfo").getByRole("button", { name: "JOIN YRC" }).click();
-  await expect(page).toHaveURL("https://tally.so/r/44Zrzb");
+test("an event page offers Contact organiser and the WhatsApp community card", async ({ page }) => {
+  test.skip(!events.upcoming, "no upcoming event");
+  await page.goto(`/events/${events.upcoming}`);
+  const main = page.getByRole("main");
+  const contact = main.locator("a", { hasText: "Contact organiser" });
+  await expect(contact).toHaveAttribute("href", WHATSAPP_INVITE);
+  await expect(contact).toHaveAttribute("target", "_blank");
+  await expect(main.getByText("Join our WhatsApp community")).toBeVisible();
+  const join = main.locator("a", { hasText: /^Join \(opens WhatsApp in a new tab\)$/ });
+  await expect(join).toHaveAttribute("href", WHATSAPP_INVITE);
 });
 
 test("the route map loads CARTO only on approach, and its worker from our origin", async ({ page }) => {

@@ -52,7 +52,7 @@ test("renders the four sections with their ids and headings", async ({ page }) =
   await page.goto("/terms");
   await expect(page).toHaveTitle("Legal notice, privacy & terms — YRC");
   await expect(page.getByRole("heading", { level: 1, name: "Legal notice, privacy & terms" })).toBeVisible();
-  await expect(page.getByText("Last updated: 3 December 2026")).toBeVisible();
+  await expect(page.getByText("Last updated: 4 December 2026")).toBeVisible();
 
   for (const { id, heading } of SECTIONS) {
     const section = page.locator(`section#${id}`);
