@@ -1,3 +1,7 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import nodePath from "node:path";
+
 import { expect, mockImageKit, PNG, test } from "./fixtures";
 
 /** Event cover upload: signed token from the server, file straight to ImageKit (intercepted). */
@@ -36,7 +40,7 @@ test("shows an error when ImageKit refuses the upload", async ({ page }) => {
     route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "Forbidden" }) }),
   );
   await page.getByTestId("cover-file").setInputFiles({ name: "x.png", mimeType: "image/png", buffer: PNG });
-  await expect(page.getByText("Upload failed. Check your connection and try again.")).toBeVisible();
+  await expect(page.getByText("ImageKit refused x.png: Forbidden")).toBeVisible();
   await expect(page.getByLabel("Cover image")).toHaveValue("");
 });
 
@@ -58,6 +62,22 @@ test.describe("event gallery editor", () => {
     expect(JSON.parse(await galleryJson(page))).toEqual([{ src: "/YRC/Events/Gallery/finish_e2e.png", type: "image" }]);
     expect(uploads).toHaveLength(1);
     expect(uploads[0].body).toContain("/YRC/Events/Gallery");
+  });
+
+  test("a clip over ImageKit's limit that can't be shrunk is refused with a reason", async ({ page }) => {
+    const uploads = await mockImageKit(page, "/YRC/Events/Gallery/never.mov");
+    // 101 MB that isn't a real video: too big to send as it is, and nothing to re-encode.
+    const big = nodePath.join(os.tmpdir(), `yrc-e2e-${Date.now()}.mov`);
+    const handle = await fs.open(big, "w");
+    await handle.truncate(101 * 1024 * 1024);
+    await handle.close();
+    try {
+      await page.getByTestId("gallery-files").setInputFiles(big);
+      await expect(page.getByText(/is 101 MB, over ImageKit's 100 MB limit, and couldn't be shrunk here/)).toBeVisible();
+      expect(uploads).toHaveLength(0);
+    } finally {
+      await fs.rm(big, { force: true });
+    }
   });
 
   test("adds existing paths, captions, reorders and removes", async ({ page }) => {

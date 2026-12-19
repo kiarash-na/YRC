@@ -74,7 +74,7 @@ Set the env vars (see `.env.example`) in:
 | `event_registrations` | members registered for an upcoming event (RPC writes only); `via_strava` marks a Strava join |
 | `event_rsvps` | Join-flow contact capture per event (service-role writes only) |
 | `newsletter_subscribers` | newsletter list (service-role writes only) |
-| `mail_settings` | per mailbox: where new-mail reminders go (service-role only) |
+| `mail_settings` | per mailbox: where new-mail reminders go and the optional signature (service-role only) |
 | `mail_notifications` | one row per received email reminded about, so webhook retries never double-send |
 | `studio_designs` | saved Studio designs: spec, PNG path, caption, event, Instagram state (service-role only) |
 | `instagram_connection` | the one connected Instagram account and its token (service-role only) |

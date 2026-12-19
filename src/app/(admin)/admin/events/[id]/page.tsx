@@ -269,7 +269,7 @@ function StravaJoinsCard({
           </p>
         )}
         <p className="text-caption text-muted-foreground">
-          Checked every 15 minutes.
+          Checked twice a day (06:05 and 18:05), and whenever a member with sync on opens this event.
           {status.lastRunAt
             ? ` Last run ${formatBerlinDateTime(status.lastRunAt)}: ${status.lastChecked} checked, ${status.lastChanges} ${status.lastChanges === 1 ? "change" : "changes"}.`
             : " No run yet."}

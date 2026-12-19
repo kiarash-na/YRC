@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { WHATSAPP_COMMUNITY_URL } from "./src/lib/whatsapp";
 
 // Baseline protections for every response. HSTS is production-only: browsers
 // key it per-host, so emitting it from https://localhost:3001 would force
@@ -30,6 +31,10 @@ const nextConfig: NextConfig = {
     "/admin/**": ["./src/assets/fonts/**"],
   },
   experimental: {
+    // Keep pages the browser already visited for 30 s, so going back and forth
+    // (admin sections, the profile) answers from memory. Server actions that
+    // call revalidatePath (every admin save) clear it at once. Default is 0.
+    staleTimes: { dynamic: 30 },
     serverActions: {
       // Admin event form uploads GPX routes (≤ 4 MB, the event-routes bucket
       // limit). Default is 1 MB; Vercel's request cap is ~4.5 MB.
@@ -53,6 +58,10 @@ const nextConfig: NextConfig = {
         destination: "/events/run-technique-coffee-20261128",
         permanent: true,
       },
+      // A short link to the WhatsApp community for Markdown (event bodies,
+      // journal posts), so the invite URL lives only in src/lib/whatsapp.ts.
+      // Temporary, so a new invite link takes effect at once.
+      { source: "/whatsapp", destination: WHATSAPP_COMMUNITY_URL, permanent: false },
     ];
   },
   headers() {

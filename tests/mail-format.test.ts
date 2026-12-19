@@ -2,17 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   AddressError,
+  defaultSignature,
   emailDocument,
+  emailHtml,
   forwardSubject,
   hasRemoteImages,
   htmlToText,
   parseAddressList,
+  quoteOf,
   replySubject,
+  signatureHtml,
   snippet,
   splitAddress,
   textToHtml,
   withoutQuotedHistory,
   withQuote,
+  withSignature,
 } from "@/lib/mail-format";
 
 describe("mail addresses", () => {
@@ -66,5 +71,43 @@ describe("mail text", () => {
     expect(hasRemoteImages(html)).toBe(true);
     expect(emailDocument(html)).toContain("img-src data: cid:;");
     expect(emailDocument(html, { showImages: true })).toContain("img-src data: cid: https:;");
+  });
+});
+
+describe("signatures", () => {
+  const sig = "Kambiz Shojaei\nCrew Lead\n\nyasrise.run · kambiz@yasrise.run";
+
+  it("goes under the text after the -- line, and not at all when empty", () => {
+    expect(withSignature("Hi Lena\n\nSee you Saturday.\n\n", sig)).toBe(`Hi Lena\n\nSee you Saturday.\n\n-- \n${sig}`);
+    expect(withSignature("Hi", null)).toBe("Hi");
+    expect(withSignature("Hi", "   ")).toBe("Hi");
+    expect(withSignature("", sig)).toBe(`-- \n${sig}`);
+  });
+
+  it("renders as an escaped block with the name bold and links", () => {
+    const html = signatureHtml("Kambiz <b>Shojaei</b>\nyasrise.run · strava.com/clubs/YRCMunich\nkambiz@yasrise.run");
+    expect(html).toContain("&lt;b&gt;Shojaei&lt;/b&gt;");
+    expect(html).not.toContain("<b>");
+    expect(html).toContain('font-weight:700');
+    expect(html).toContain('href="https://yasrise.run"');
+    expect(html).toContain('href="https://strava.com/clubs/YRCMunich"');
+    expect(html).toContain('href="mailto:kambiz@yasrise.run"');
+    expect(html).toContain("#ffcc04");
+  });
+
+  it("sits between the reply and the quote in the HTML part", () => {
+    const quote = quoteOf({ from: "Lena <l@x.de>", receivedAt: "2026-12-01T09:00:00Z", text: "Can we come?" });
+    const html = emailHtml({ body: "Yes!", signature: sig, quote });
+    const [reply, signature, quoted] = ["Yes!", "Kambiz Shojaei", "Can we come?"].map((t) => html.indexOf(t));
+    expect(reply).toBeGreaterThan(-1);
+    expect(reply).toBeLessThan(signature);
+    expect(signature).toBeLessThan(quoted);
+    expect(emailHtml({ body: "Yes!" })).toBe(textToHtml("Yes!"));
+  });
+
+  it("offers the owner a personal template and the others the club's", () => {
+    expect(defaultSignature("kambiz@yasrise.run").split("\n")[0]).toBe("Kambiz Shojaei");
+    expect(defaultSignature("info@yasrise.run").split("\n")[0]).toBe("Yas Rise Community");
+    expect(defaultSignature("info@yasrise.run")).toContain("yasrise.run");
   });
 });

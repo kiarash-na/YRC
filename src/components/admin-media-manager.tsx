@@ -281,7 +281,7 @@ function ItemEditor({
 }) {
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
-  const { uploadMedia, progress, uploading, error } = useImageKitUpload(UPLOAD_FOLDER);
+  const { uploadMedia, progress, stage, uploading, error } = useImageKitUpload(UPLOAD_FOLDER);
   const isVideo = item.type === "video" || slot.kind === "video";
   const label = slot.itemLabels?.[index] ?? `${isVideo ? "Clip" : "Photo"} ${index + 1}`;
 
@@ -327,7 +327,7 @@ function ItemEditor({
           onClick={() => fileRef.current?.click()}
         >
           {uploading ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Upload aria-hidden="true" />}
-          {uploading ? `${progress ?? 0}%` : "Upload"}
+          {uploading ? `${stage === "shrinking" ? "Shrinking " : ""}${progress ?? 0}%` : "Upload"}
         </Button>
         <input
           ref={fileRef}

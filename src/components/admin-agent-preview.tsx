@@ -556,7 +556,17 @@ function EmailCard({ preview }: { preview: EmailPreview }) {
       {preview.body ? (
         <p className="text-body-small whitespace-pre-wrap break-words border-t pt-3">{preview.body}</p>
       ) : (
-        <p className="text-caption border-t pt-3 text-muted-foreground">No message of its own: just the forwarded email.</p>
+        !preview.signature && (
+          <p className="text-caption border-t pt-3 text-muted-foreground">No message of its own: just the forwarded email.</p>
+        )
+      )}
+      {preview.signature && (
+        <p
+          className="text-caption whitespace-pre-wrap break-words border-l-2 border-yrc-accent pl-2 text-muted-foreground"
+          data-testid="email-signature"
+        >
+          {preview.signature}
+        </p>
       )}
       {preview.quoting && (
         <p className="text-caption text-muted-foreground break-words">

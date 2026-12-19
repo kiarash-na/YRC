@@ -6,6 +6,7 @@
   - 0001–0008 were applied by hand in the SQL editor, so the remote history starts at 0009. That's expected.
   - 0014–0020 are applied. 0016 drops the legacy direct insert into registrations. 0019 makes waitlist moves fair and re-arms reminders when an event's date changes. 0020 adds `mail_settings` and `mail_notifications` ([mail](mail.md)), `studio_designs` and `instagram_connection` ([studio](studio.md), [instagram](instagram.md)), all service-role only, and `posts.status` (drafts; the public reads published posts only) and `posts.event_id`.
   - 0021 adds the Strava join sync ([events](events.md), Strava club event joins): `event_registrations.via_strava`, the service-role tables `strava_join_sync`, `strava_event_joins` and `strava_join_sync_state`, `pg_net`, and the job `yrc-strava-joins`. The job's secret lives in the vault (`strava_joins_cron`), set by hand and never in the repo.
+  - 0022 runs `yrc-strava-joins` twice a day (05:05 and 17:05 UTC) and adds `mail_settings.signature` ([mail](mail.md)).
   - A new migration gets a DB test first: `pnpm test:db -- --dry-run-migration <file>` runs it inside a rolled-back transaction.
 - **Writes go through RPCs, never direct table writes**:
   - Registration: `register_for_event` / `cancel_registration`, with the member's own session ([events](events.md)).

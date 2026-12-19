@@ -1,0 +1,123 @@
+/**
+ * Large clips are shrunk in the admin's browser before they go to ImageKit.
+ *
+ * ImageKit's plan for this account takes videos up to 100 MB per upload, and
+ * phone clips (4K, or a minute of 1080p) are often bigger: the upload was
+ * refused. A clip over SHRINK_ABOVE_BYTES is re-encoded with the browser's
+ * own WebCodecs (through mediabunny, loaded only then) to H.264 MP4, at most
+ * 1080p, at a bitrate that fits the limit. Smaller files also load faster on
+ * the public pages.
+ *
+ * `shrinkPlan` is the pure part (unit-tested); `shrinkVideo` runs in the
+ * browser only.
+ */
+
+/** The most ImageKit takes in one video upload on this account's plan. */
+export const VIDEO_UPLOAD_LIMIT = 100 * 1024 * 1024;
+/** Clips above this are shrunk first. */
+export const SHRINK_ABOVE_BYTES = 40 * 1024 * 1024;
+/** The shrunk file aims for this much of the limit (container overhead, VBR). */
+const TARGET_SHARE = 0.85;
+const MAX_VIDEO_BITRATE = 6_000_000;
+const MIN_VIDEO_BITRATE = 700_000;
+export const AUDIO_BITRATE = 128_000;
+
+export type ShrinkPlan =
+  | {
+      ok: true;
+      /** The output size. */
+      width: number;
+      height: number;
+      /** What to ask the converter for: one side (the other follows the shape), or nothing to keep the size. */
+      resize: { width: number } | { height: number } | null;
+      videoBitrate: number;
+    }
+  | { ok: false; error: string };
+
+const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+
+/**
+ * How to re-encode a clip of `duration` seconds shown at `width`×`height` so
+ * it ends up under `maxBytes`: the bitrate the budget allows (≤ 6 Mbps), and
+ * a long side of 1920, 1280 or 960 px to suit it. Never upscales.
+ */
+export function shrinkPlan(input: { duration: number; width: number; height: number; maxBytes?: number }): ShrinkPlan {
+  const { duration, width, height, maxBytes = VIDEO_UPLOAD_LIMIT } = input;
+  if (!(duration > 0) || !(width > 0) || !(height > 0)) {
+    return { ok: false, error: "couldn't read the clip's length or size" };
+  }
+  const budget = (maxBytes * TARGET_SHARE * 8) / duration - AUDIO_BITRATE;
+  const videoBitrate = Math.floor(Math.min(MAX_VIDEO_BITRATE, budget));
+  if (videoBitrate < MIN_VIDEO_BITRATE) {
+    const minutes = Math.max(1, Math.floor((maxBytes * TARGET_SHARE * 8) / (MIN_VIDEO_BITRATE + AUDIO_BITRATE) / 60));
+    return { ok: false, error: `it's too long to fit; trim it to under ${minutes} minutes` };
+  }
+  const longSide = videoBitrate >= 2_500_000 ? 1920 : videoBitrate >= 1_200_000 ? 1280 : 960;
+  const landscape = width >= height;
+  const side = landscape ? width : height;
+  if (side <= longSide) return { ok: true, width: even(width), height: even(height), resize: null, videoBitrate };
+  const scale = longSide / side;
+  const out = { width: even(width * scale), height: even(height * scale) };
+  return { ok: true, ...out, resize: landscape ? { width: out.width } : { height: out.height }, videoBitrate };
+}
+
+export class ShrinkError extends Error {}
+
+/**
+ * The clip re-encoded to fit the upload limit, as an .mp4 File. Throws
+ * ShrinkError with a reason the admin can act on (unsupported browser or
+ * codec, too long). `onProgress` gets 0–100.
+ */
+export async function shrinkVideo(file: File, onProgress?: (percent: number) => void): Promise<File> {
+  if (typeof window === "undefined" || typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
+    throw new ShrinkError("this browser can't re-encode video (try a current Chrome, Edge or Safari)");
+  }
+  const mb = await import("mediabunny");
+  const input = new mb.Input({ source: new mb.BlobSource(file), formats: mb.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new ShrinkError("there's no video track in it");
+    if (!(await track.canDecode())) throw new ShrinkError("this browser can't read its video format");
+    const plan = shrinkPlan({
+      duration: await input.computeDuration(),
+      width: track.displayWidth,
+      height: track.displayHeight,
+    });
+    if (!plan.ok) throw new ShrinkError(plan.error);
+
+    const quality = new mb.Quality({ bitrate: plan.videoBitrate });
+    if (!(await mb.canEncodeVideo("avc", { width: plan.width, height: plan.height, quality }))) {
+      throw new ShrinkError("this browser can't encode H.264 video");
+    }
+    const audioCodec = (await mb.canEncodeAudio("aac")) ? "aac" : "opus";
+    const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }), target: new mb.BufferTarget() });
+    const conversion = await mb.Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      showWarnings: false,
+      video: {
+        ...plan.resize,
+        codec: "avc",
+        quality,
+        forceTranscode: true,
+      },
+      audio: { codec: audioCodec, quality: new mb.Quality({ bitrate: AUDIO_BITRATE }) },
+    });
+    if (!conversion.isValid) {
+      const reasons = conversion.discardedTracks.map((d) => d.reason).join(", ");
+      throw new ShrinkError(`it can't be converted here (${reasons || "unsupported"})`);
+    }
+    conversion.onProgress = (progress) => onProgress?.(Math.round(progress * 100));
+    await conversion.execute();
+    const buffer = output.target.buffer;
+    if (!buffer) throw new ShrinkError("the converted clip came out empty");
+    return new File([buffer], `${file.name.replace(/\.[^.]+$/, "")}.mp4`, { type: "video/mp4" });
+  } catch (error) {
+    if (error instanceof ShrinkError) throw error;
+    console.error("Shrinking the video failed:", error);
+    throw new ShrinkError("re-encoding it failed in this browser");
+  } finally {
+    input.dispose();
+  }
+}

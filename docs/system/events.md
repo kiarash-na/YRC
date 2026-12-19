@@ -22,8 +22,8 @@
   - A member who cancels here while still joined on Strava stays cancelled.
   - Over events are closed; their seen joins are dropped by the job.
 - **When it runs**:
-  - The pg_cron job `yrc-strava-joins` (every 15 min) calls `POST /api/cron/strava-joins` through `pg_net`, with the vault secret `strava_joins_cron`. It calls only while someone has the sync on and an upcoming event links a Strava club event. Without the secret it calls nothing.
-  - The sweep (`runStravaJoinSweep`) checks the members due (not checked in the last 10 minutes), least recent first. It is capped at 60 calls and stays under 60% of Strava's read limits (read from the `X-ReadRateLimit-*` headers). It holds a 4-minute lock in `strava_join_sync_state`.
+  - The pg_cron job `yrc-strava-joins` (twice a day, 05:05 and 17:05 UTC, since 0022) calls `POST /api/cron/strava-joins` through `pg_net`, with the vault secret `strava_joins_cron`. It calls only while someone has the sync on and an upcoming event links a Strava club event. Without the secret it calls nothing.
+  - The sweep (`runStravaJoinSweep`) checks the members due (not checked in the last 10 minutes), least recent first. It is capped at 100 calls a run and stays under 60% of Strava's read limits (read from the `X-ReadRateLimit-*` headers). It holds a 4-minute lock in `strava_join_sync_state`.
   - A member is also checked when they open such an event page (at most every 2 minutes) and when they turn the sync on. The page then says what changed ("You joined this on Strava, so you're registered here too.").
   - Admins can press "Check now" ([admin](admin.md)).
 - **Errors**: a revoked Strava access or a missing token is recorded on the member's row (settings shows it); a missing token removes the row.
@@ -71,6 +71,7 @@ This is the agreed structure; reuse it for every event.
   - The list under a "Pack your kit" / "Bring along" / "What to bring" heading → a checklist. An item saying "mandatory", "required" or "must" becomes a highlighted full-width "Mandatory" card.
   - A closing `> …` line → the coffee sign-off.
   - `##` sections render as h3 with dividers.
+  - Link the WhatsApp community as `[…](/whatsapp)`: a redirect in `next.config.ts` to `WHATSAPP_COMMUNITY_URL` (`src/lib/whatsapp.ts`), so the invite link is never copied into event text.
   - MDX comments (`{/* … */}`) are stripped before rendering (`stripMdxComments`, `src/components/mdx.tsx`).
 - New events start from `BODY_TEMPLATE` in `src/lib/event-template.ts` (the event form and the Agent share it).
 - **Brief fields**:

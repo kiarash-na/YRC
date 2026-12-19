@@ -19,6 +19,8 @@
 - `MediaUploadField` / `useImageKitUpload` (`src/components/admin-media-upload.tsx`) upload straight from the browser to ImageKit.
 - They use a one-time token signed by `getImageKitUploadAuth()` (`src/lib/actions/media.ts`, admin-only).
 - This needs `IMAGEKIT_PUBLIC_KEY` + `IMAGEKIT_PRIVATE_KEY` (server-only).
+- **Videos**: ImageKit takes at most 100 MB per video upload on this account's plan (images: 20 MB). A clip over 40 MB is first shrunk in the admin's browser (`src/lib/video-shrink.ts`): re-encoded with WebCodecs through `mediabunny` (loaded only then) to H.264 MP4, at most 1080p, at a bitrate that fits (`shrinkPlan`, ≤ 6 Mbps). The button shows "Shrinking … %" first. If the browser can't re-encode it, a clip under 100 MB goes up as it is; a bigger one gets a message to export it at 1080p or trim it.
+- Upload errors show ImageKit's own reason (size, format, expired token) instead of a generic "check your connection".
 - Event covers go to `/YRC/Events`.
 
 ## Media library folders

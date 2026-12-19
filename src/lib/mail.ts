@@ -7,10 +7,13 @@ import {
   AddressError,
   forwardSubject,
   parseAddressList,
+  emailHtml,
+  quoteOf,
   replySubject,
   snippet,
   textToHtml,
-  withQuote,
+  withSignature,
+  SIGNATURE_MAX,
   type MailFolder,
   type MoveFolder,
 } from "@/lib/mail-format";
@@ -99,6 +102,8 @@ export interface NewMail {
   subject: string;
   text: string;
   attachments?: OutgoingFile[];
+  /** The mailbox's signature, added under the text (null: none). */
+  signature?: string | null;
 }
 
 export interface ReplyMail {
@@ -106,6 +111,8 @@ export interface ReplyMail {
   replyAll?: boolean;
   cc?: string[];
   attachments?: OutgoingFile[];
+  /** The mailbox's signature, added under the reply and above the quote. */
+  signature?: string | null;
 }
 
 export interface ThreadQuery {
@@ -124,7 +131,7 @@ export interface MailService {
   deleteThread(address: string, threadId: string): Promise<void>;
   send(address: string, mail: NewMail): Promise<{ id: string }>;
   reply(address: string, threadId: string, emailId: string, mail: ReplyMail): Promise<{ id: string }>;
-  forward(address: string, threadId: string, emailId: string, to: string[], text: string): Promise<{ id: string }>;
+  forward(address: string, threadId: string, emailId: string, to: string[], text: string, signature?: string | null): Promise<{ id: string }>;
   attachmentUrl(emailId: string, attachmentId: string): Promise<string>;
 }
 
@@ -277,8 +284,8 @@ const resendMail: MailService = {
         ...(mail.cc?.length ? { cc: mail.cc } : {}),
         ...(mail.bcc?.length ? { bcc: mail.bcc } : {}),
         subject: mail.subject,
-        text: mail.text,
-        html: textToHtml(mail.text),
+        text: withSignature(mail.text, mail.signature),
+        html: emailHtml({ body: mail.text, signature: mail.signature }),
         ...(mail.attachments?.length ? { attachments: files(mail.attachments) } : {}),
       }),
       "Create the email",
@@ -295,13 +302,14 @@ const resendMail: MailService = {
     const resend = client();
     const original = await resend.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
     const o = original.data;
-    const text = withQuote(mail.text, o ? { from: o.from, receivedAt: o.received_at, text: o.text } : null);
+    const quote = quoteOf(o ? { from: o.from, receivedAt: o.received_at, text: o.text } : null);
+    const body = withSignature(mail.text.trim(), mail.signature);
     const res = await resend.inboxes.threads.emails.reply({
       emailAddress: address,
       threadId,
       emailId,
-      text,
-      html: textToHtml(text),
+      text: quote ? `${body}\n\n${quote}` : body,
+      html: emailHtml({ body: mail.text, signature: mail.signature, quote }),
       ...(o?.subject ? { subject: replySubject(o.subject) } : {}),
       ...(mail.replyAll ? { replyAll: true } : {}),
       ...(mail.cc?.length ? { cc: mail.cc } : {}),
@@ -310,15 +318,16 @@ const resendMail: MailService = {
     return { id: unwrap(res, "Send the reply").id };
   },
 
-  async forward(address, threadId, emailId, to, text) {
+  async forward(address, threadId, emailId, to, text, signature) {
     const resend = client();
     const original = await resend.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
+    const note = withSignature(text.trim(), signature);
     const res = await resend.inboxes.threads.emails.forward({
       emailAddress: address,
       threadId,
       emailId,
       to,
-      ...(text.trim() ? { text: text.trim(), html: textToHtml(text) } : {}),
+      ...(note.trim() ? { text: note, html: emailHtml({ body: text, signature }) } : {}),
       subject: forwardSubject(original.data?.subject),
     });
     return { id: unwrap(res, "Forward the email").id };
@@ -377,12 +386,43 @@ export function addressesOf(input: string | readonly string[] | null | undefined
 // Reminders: settings and the webhook
 // ---------------------------------------------------------------------------
 
-/** Where each inbox's new-mail reminders go (address → notify email, or null). */
-export async function getNotifySettings(): Promise<Record<string, string | null>> {
-  if (await isE2ERequest()) return { "info@yasrise.run": "owner@example.com" };
-  const { data, error } = await createAdminClient().from("mail_settings").select("inbox, notify_email");
+export interface MailboxSettings {
+  /** Where new-mail reminders go, or null. */
+  notify: string | null;
+  /** The saved signature, or null (none yet). */
+  signature: string | null;
+}
+
+/** e2e test mode keeps settings in memory, like the fixture mailbox. */
+const e2eSettings: Record<string, MailboxSettings> = {
+  "info@yasrise.run": { notify: "owner@example.com", signature: null },
+};
+
+/** Each inbox's settings (address → reminder address and signature). */
+export async function getMailSettings(): Promise<Record<string, MailboxSettings>> {
+  if (await isE2ERequest()) return structuredClone(e2eSettings);
+  const { data, error } = await createAdminClient().from("mail_settings").select("inbox, notify_email, signature");
   if (error) throw new MailError(error.message);
-  return Object.fromEntries((data ?? []).map((r) => [r.inbox, r.notify_email]));
+  return Object.fromEntries((data ?? []).map((r) => [r.inbox, { notify: r.notify_email, signature: r.signature }]));
+}
+
+/** The mailbox's saved signature, or null. */
+export async function signatureFor(inbox: string): Promise<string | null> {
+  const settings = await getMailSettings();
+  return settings[inbox]?.signature?.trim() || null;
+}
+
+export async function setSignature(inbox: string, signature: string | null, userId: string): Promise<void> {
+  const value = signature?.replace(/\r\n?/g, "\n").trim() || null;
+  if (value && value.length > SIGNATURE_MAX) throw new MailError(`A signature can be ${SIGNATURE_MAX} characters at most.`);
+  if (await isE2ERequest()) {
+    e2eSettings[inbox] = { notify: e2eSettings[inbox]?.notify ?? null, signature: value };
+    return;
+  }
+  const { error } = await createAdminClient()
+    .from("mail_settings")
+    .upsert({ inbox, signature: value, updated_at: new Date().toISOString(), updated_by: userId });
+  if (error) throw new MailError(error.message);
 }
 
 export async function setNotifyEmail(inbox: string, notify: string | null, userId: string): Promise<void> {
@@ -477,8 +517,8 @@ export async function remindAboutEmail(input: {
   const service = resendMail;
   const mailbox = (await service.listMailboxes()).find((m) => m.id === input.inboxId);
   if (!mailbox) return "skipped";
-  const settings = await getNotifySettings();
-  const notify = settings[mailbox.address];
+  const settings = await getMailSettings();
+  const notify = settings[mailbox.address]?.notify;
   if (!notify) return "skipped";
 
   const thread = await service.getThread(mailbox.address, input.threadId);

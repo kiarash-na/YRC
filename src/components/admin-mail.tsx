@@ -17,6 +17,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Signature,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   moveThreadAction,
   replyMailAction,
   saveNotifyAction,
+  saveSignatureAction,
   sendMailAction,
 } from "@/lib/actions/mail";
 import type { MailMessage, MailThread, Mailbox, ThreadSummary } from "@/lib/mail";
@@ -40,11 +42,14 @@ import {
   FOLDER_LABELS,
   MAIL_FOLDERS,
   MAX_MAIL_FILES_BYTES,
+  SIGNATURE_MAX,
   addressLabel,
+  defaultSignature,
   emailDocument,
   fileSize,
   hasRemoteImages,
   mailDate,
+  signatureHtml,
   type MailFolder,
 } from "@/lib/mail-format";
 import { cn } from "@/lib/utils";
@@ -86,6 +91,7 @@ export function AdminMail({
   threadError,
   compose,
   notify,
+  signature,
   webhook,
 }: {
   mailboxes: Mailbox[];
@@ -99,6 +105,8 @@ export function AdminMail({
   threadError: string | null;
   compose: boolean;
   notify: string | null;
+  /** The mailbox's saved signature, or null. */
+  signature: string | null;
   webhook: { connected: boolean; endpoint: string } | null;
 }) {
   const detailOpen = Boolean(thread || threadError || compose);
@@ -169,14 +177,20 @@ export function AdminMail({
             </form>
             <ThreadList address={address} folder={folder} query={query} threads={threads} openId={thread?.id ?? null} />
             {hasMore && <p className="text-caption text-muted-foreground">Showing the newest 50. Search to find older mail.</p>}
+            <SignatureSettings key={address} address={address} signature={signature} />
             <ReminderSettings address={address} notify={notify} webhook={webhook} />
           </div>
 
           <div className={cn("min-w-0", !detailOpen && "hidden lg:block")}>
             {compose ? (
-              <Compose address={address} folder={folder} fromName={mailboxes.find((m) => m.address === address)?.fromName ?? ""} />
+              <Compose
+                address={address}
+                folder={folder}
+                fromName={mailboxes.find((m) => m.address === address)?.fromName ?? ""}
+                signature={signature}
+              />
             ) : thread ? (
-              <ThreadView key={thread.id} address={address} folder={folder} thread={thread} />
+              <ThreadView key={thread.id} address={address} folder={folder} thread={thread} signature={signature} />
             ) : threadError ? (
               <Card>
                 <CardContent className="flex flex-col gap-3 text-body-small">
@@ -259,7 +273,17 @@ function BackLink({ address, folder }: { address: string; folder: MailFolder }) 
   );
 }
 
-function ThreadView({ address, folder, thread }: { address: string; folder: MailFolder; thread: MailThread }) {
+function ThreadView({
+  address,
+  folder,
+  thread,
+  signature,
+}: {
+  address: string;
+  folder: MailFolder;
+  thread: MailThread;
+  signature: string | null;
+}) {
   const router = useRouter();
   const run = useRunAction();
   const [pending, startTransition] = useTransition();
@@ -331,7 +355,7 @@ function ThreadView({ address, folder, thread }: { address: string; folder: Mail
         ))}
       </ol>
 
-      {replyTo && <ReplyBox address={address} thread={thread} message={replyTo} />}
+      {replyTo && <ReplyBox address={address} thread={thread} message={replyTo} signature={signature} />}
     </div>
   );
 }
@@ -438,7 +462,17 @@ function FilesField({ id }: { id: string }) {
   );
 }
 
-function ReplyBox({ address, thread, message }: { address: string; thread: MailThread; message: MailMessage }) {
+function ReplyBox({
+  address,
+  thread,
+  message,
+  signature,
+}: {
+  address: string;
+  thread: MailThread;
+  message: MailMessage;
+  signature: string | null;
+}) {
   const [mode, setMode] = useState<"reply" | "forward">("reply");
   const replyAll = message.to.length + message.cc.length > 1;
   return (
@@ -469,6 +503,7 @@ function ReplyBox({ address, thread, message }: { address: string; thread: MailT
               <Input id="reply-cc" name="cc" placeholder="Optional, comma separated" />
             </div>
             <FilesField id="reply-files" />
+            <SignatureToggle id="reply-signature" signature={signature} />
             <SubmitButton icon={<Send />} className="w-fit">Send reply</SubmitButton>
           </ActionForm>
         ) : (
@@ -482,6 +517,7 @@ function ReplyBox({ address, thread, message }: { address: string; thread: MailT
               <textarea id="fwd-body" name="body" rows={3} className={fieldClass} />
             </div>
             <p className="text-caption text-muted-foreground">The email and its attachments go along.</p>
+            <SignatureToggle id="fwd-signature" signature={signature} />
             <SubmitButton icon={<Forward />} className="w-fit">Forward</SubmitButton>
           </ActionForm>
         )}
@@ -490,7 +526,17 @@ function ReplyBox({ address, thread, message }: { address: string; thread: MailT
   );
 }
 
-function Compose({ address, folder, fromName }: { address: string; folder: MailFolder; fromName: string }) {
+function Compose({
+  address,
+  folder,
+  fromName,
+  signature,
+}: {
+  address: string;
+  folder: MailFolder;
+  fromName: string;
+  signature: string | null;
+}) {
   const [showCc, setShowCc] = useState(false);
   return (
     <Card>
@@ -518,6 +564,7 @@ function Compose({ address, folder, fromName }: { address: string; folder: MailF
             <textarea id="compose-body" name="body" rows={10} required className={fieldClass} />
           </div>
           <FilesField id="compose-files" />
+          <SignatureToggle id="compose-signature" signature={signature} />
           <SubmitButton icon={<Send />} className="w-fit">Send</SubmitButton>
         </ActionForm>
       </CardContent>
@@ -531,6 +578,77 @@ function Field({ id, label, ...props }: { id: string; label: ReactNode } & React
       <label htmlFor={id} className={labelClass}>{label}</label>
       <Input id={id} {...props} />
     </div>
+  );
+}
+
+/**
+ * "Add signature" under a message: ticked by default once the mailbox has a
+ * signature, so it's one click to leave it off for a single email.
+ */
+function SignatureToggle({ id, signature }: { id: string; signature: string | null }) {
+  if (!signature) {
+    return <p className="text-caption text-muted-foreground">No signature yet: set one under &ldquo;Signature&rdquo;.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="flex min-h-11 w-fit items-center gap-2 text-body-small md:min-h-0">
+        <input id={id} type="checkbox" name="signature" defaultChecked className="size-4" /> Add signature
+      </label>
+      <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
+        {signature.split("\n").filter((l) => l.trim()).slice(0, 2).join(" · ")}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The mailbox's signature: plain text, the first line is the name. Until
+ * one is saved the field offers a YRC template (defaultSignature); the
+ * preview is the HTML block recipients see (signatureHtml, all text
+ * escaped).
+ */
+function SignatureSettings({ address, signature }: { address: string; signature: string | null }) {
+  const [value, setValue] = useState(signature ?? defaultSignature(address));
+  return (
+    <details className="rounded-xl border bg-background">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-body-small font-medium md:min-h-9">
+        <Signature className="size-4" /> Signature
+        <span className="text-caption font-normal text-muted-foreground">{signature ? "on" : "not set"}</span>
+      </summary>
+      <div className="flex flex-col gap-3 border-t p-3">
+        <ActionForm action={saveSignatureAction.bind(null, address)} className="flex flex-col gap-2">
+          <label htmlFor="signature-text" className={labelClass}>
+            Added under emails from {address} when &ldquo;Add signature&rdquo; is ticked. The first line is the name.
+          </label>
+          <textarea
+            id="signature-text"
+            name="signature"
+            rows={7}
+            maxLength={SIGNATURE_MAX}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className={fieldClass}
+          />
+          {!signature && (
+            <p className="text-caption text-muted-foreground">A suggestion to start from. Edit it, then save to use it.</p>
+          )}
+          {value.trim() && (
+            <div className="overflow-x-auto rounded-lg border bg-white p-3" aria-label="Signature preview">
+              {/* signatureHtml escapes every line; only its own tags remain. */}
+              <div dangerouslySetInnerHTML={{ __html: signatureHtml(value) }} />
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <SubmitButton size="sm" className="w-fit">Save signature</SubmitButton>
+            {signature && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setValue("")}>
+                Clear
+              </Button>
+            )}
+          </div>
+        </ActionForm>
+      </div>
+    </details>
   );
 }
 

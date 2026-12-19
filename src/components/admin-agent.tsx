@@ -642,7 +642,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
             className={cn("text-caption", media.error || fileError ? "text-destructive" : "text-muted-foreground")}
           >
             {uploading
-              ? `Uploading ${queue.total > 1 ? `${queue.done + 1} of ${queue.total}: ` : ""}${queue.name}${
+              ? `${media.stage === "shrinking" ? "Shrinking" : "Uploading"} ${queue.total > 1 ? `${queue.done + 1} of ${queue.total}: ` : ""}${queue.name}${
                   media.progress !== null ? ` · ${media.progress}%` : ""
                 }`
               : [fileError, media.error].filter(Boolean).join(" · ")}

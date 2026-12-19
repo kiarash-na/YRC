@@ -30,8 +30,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * requested. Every change goes through strava_apply_join (migration 0021).
  *
  * Runs from:
- *   - /api/cron/strava-joins, which the database's pg_cron job calls every
- *     15 minutes (runStravaJoinSweep),
+ *   - /api/cron/strava-joins, which the database's pg_cron job calls twice
+ *     a day, 06:05 and 18:05 Munich time in winter (runStravaJoinSweep),
  *   - a member's own page visit and turning the switch on (checkOneMember),
  *   - the admin's "Check now" (runStravaJoinSweep with force).
  */
@@ -44,7 +44,8 @@ const TIMEOUT_MS = 8000;
 const RECHECK_MS = 10 * 60_000;
 /** The sweep's lock: a crashed run frees it after this long. */
 const LOCK_MS = 4 * 60_000;
-const DEFAULT_MAX_CALLS = 60;
+/** Calls per run: under 60% of Strava's 200 per 15 min (hasRoom checks too). */
+const DEFAULT_MAX_CALLS = 100;
 
 const ERRORS = {
   revoked: "Strava access ended. Log in with Strava again, then turn this back on.",

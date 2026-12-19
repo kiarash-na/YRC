@@ -181,6 +181,8 @@ export interface EmailPreview {
   body: string;
   /** File names attached. */
   attachments: string[];
+  /** The mailbox signature added under the text, or null (none / left off). */
+  signature?: string | null;
   /** Reply/forward: whose email it answers, "Lena <lena@example.com> · 12 Dec". */
   quoting?: string;
 }

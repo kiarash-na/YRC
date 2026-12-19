@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { MailService, MailThread, Mailbox, ThreadSummary } from "@/lib/mail";
+import { withSignature } from "@/lib/mail-format";
 
 /**
  * The in-memory mailbox for e2e test mode (src/lib/e2e.ts): two inboxes and
@@ -145,7 +146,7 @@ export function fixtureMail(): MailService {
             replyTo: [],
             subject: mail.subject,
             html: null,
-            text: mail.text,
+            text: withSignature(mail.text, mail.signature),
             attachments: (mail.attachments ?? []).map((f, i) => ({ id: `${id}-a${i}`, filename: f.filename, size: null })),
             read: true,
             receivedAt: new Date().toISOString(),
@@ -167,7 +168,7 @@ export function fixtureMail(): MailService {
         replyTo: [],
         subject: `Re: ${t.subject}`,
         html: null,
-        text: mail.text,
+        text: withSignature(mail.text, mail.signature),
         attachments: [],
         read: true,
         receivedAt: new Date().toISOString(),

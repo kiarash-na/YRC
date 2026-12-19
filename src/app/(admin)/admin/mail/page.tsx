@@ -4,7 +4,7 @@ import { requireAdmin } from "@/lib/admin";
 import { isE2ERequest } from "@/lib/e2e";
 import {
   MailError,
-  getNotifySettings,
+  getMailSettings,
   mailConfigured,
   mailService,
   resolveMailbox,
@@ -61,7 +61,7 @@ export default async function AdminMailPage({
   const [threads, thread, settings, webhook] = await Promise.all([
     address ? settle(service.listThreads(address, { folder, query, limit: 50 })) : null,
     address && threadId ? settle<MailThread>(service.getThread(address, threadId)) : null,
-    settle(getNotifySettings()),
+    settle(getMailSettings()),
     settle(webhookStatus(SITE_URL)),
   ]);
 
@@ -77,7 +77,8 @@ export default async function AdminMailPage({
       thread={thread?.data ?? null}
       threadError={thread?.error ?? null}
       compose={params.compose === "1"}
-      notify={address ? (settings.data?.[address] ?? null) : null}
+      notify={address ? (settings.data?.[address]?.notify ?? null) : null}
+      signature={address ? (settings.data?.[address]?.signature ?? null) : null}
       webhook={webhook.data}
     />
   );

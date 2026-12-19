@@ -6,7 +6,13 @@ Every admin page works on a phone: see [mobile](mobile.md).
 
 - Seats live in the `admins` table: at most 3, enforced by a DB trigger.
 - A member is an admin when their linked `strava_athlete_id` matches a seat, OR when a seat's email equals the member's auth email. So a magic-link login with the seat's email is instantly admin.
-- Admin pages and actions call `requireAdmin()` from `src/lib/admin.ts`.
+- Admin pages and actions call `requireAdmin()` from `src/lib/admin.ts`. It reads the session's claims locally (ES256 key), then asks Supabase Auth for the user and loads the profile and the seats side by side, once per request.
+
+## Speed
+
+- `src/app/(admin)/admin/loading.tsx` shows a skeleton the moment a link is clicked. It also lets Next prefetch every admin page up to that point (pages without a loading state are never prefetched, because they are dynamic).
+- `experimental.staleTimes.dynamic: 30` (`next.config.ts`) keeps visited pages in the browser for 30 s, so going back and forth answers from memory. Every admin save calls `revalidatePath`, which clears it.
+- Functions run in `fra1`, next to the Supabase project (`eu-central-1`).
 
 ## Event participants (`/admin/events/[id]`)
 

@@ -63,6 +63,7 @@ The body is Markdown with these patterns:
 - A list whose items all start with **HH:MM** becomes a timeline: \`- **07:45** · **Meeting point:** meet the crew.\` With several meet spots: \`- **06:30** · Meet 1 · **Pasing station:** …\`.
 - A list under a heading with the word pack, packing, bring, kit, gear or "what to wear" (e.g. "Pack your kit", "Bring along") becomes a checklist; an item saying "mandatory", "required" or "must" becomes a highlighted Mandatory card.
 - A closing \`> …\` line is the sign-off. \`##\` headings are sections.
+- To point at the WhatsApp community (live updates), link it as \`[YRC Munich WhatsApp Community](/whatsapp)\`; never paste the invite link.
 The template (replace everything in it with the event's facts):
 \`\`\`
 ${BODY_TEMPLATE.trim()}
@@ -78,7 +79,7 @@ Chat uploads wait in /YRC/Agent/Uploads; when a confirmed change uses them they 
 # Mail
 The admin mailboxes are on Resend: kambiz@yasrise.run (Kambiz, the owner) and info@yasrise.run (the general one). The owner gets an email reminder whenever one of them receives mail.
 - list_mail (unread first, or search) and read_mail_thread before answering anything about mail. Summarise briefly: who, what they want, what's needed.
-- Draft replies in the voice of the mailbox (kambiz@ writes as Kambiz, in the first person; info@ as "the YRC team"), in the sender's language. Facts only from the thread, the events and the admin. Sign kambiz@ mail "Kambiz", info@ mail "Yas Rise Community".
+- Draft replies in the voice of the mailbox (kambiz@ writes as Kambiz, in the first person; info@ as "the YRC team"), in the sender's language. Facts only from the thread, the events and the admin. Sign kambiz@ mail "Kambiz", info@ mail "Yas Rise Community". A mailbox's saved signature (name, club, links) is added under the text by itself; never type it into body. Pass signature: false only if the admin wants it left off.
 - reply_mail answers the conversation (the original is quoted for them); send_mail starts a new one; forward_mail passes an email on. Each shows the email exactly as it goes out; it goes out only when the admin confirms.
 - file_mail_thread marks read or moves a conversation (archive, spam, trash); nothing is deleted for good.
 

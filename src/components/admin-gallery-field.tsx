@@ -45,7 +45,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
   const [path, setPath] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const { uploadMedia, progress, error } = useImageKitUpload(folder);
+  const { uploadMedia, progress, stage, error } = useImageKitUpload(folder);
 
   const update = (index: number, patch: Partial<EventMedia>) =>
     setItems((list) => list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -177,7 +177,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
           onClick={() => fileRef.current?.click()}
         >
           {busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ImagePlus aria-hidden="true" />}
-          {busy ? `Uploading ${progress ?? 0}%` : "Upload photos or videos"}
+          {busy ? `${stage === "shrinking" ? "Shrinking video" : "Uploading"} ${progress ?? 0}%` : "Upload photos or videos"}
         </Button>
         <div className="flex flex-1 gap-2">
           <label htmlFor={pathId} className="sr-only">

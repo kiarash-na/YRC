@@ -11,6 +11,8 @@ import {
   mailService,
   resolveMailbox,
   setNotifyEmail,
+  setSignature,
+  signatureFor,
   type OutgoingFile,
 } from "@/lib/mail";
 import { MAX_MAIL_FILES_BYTES, isMoveFolder, type MoveFolder } from "@/lib/mail-format";
@@ -47,6 +49,11 @@ function text(formData: FormData, key: string, max: number): string {
   return typeof value === "string" ? value.slice(0, max) : "";
 }
 
+/** The mailbox's signature when the form's "Add signature" box is ticked. */
+async function chosenSignature(formData: FormData, address: string): Promise<string | null> {
+  return formData.get("signature") === "on" ? signatureFor(address) : null;
+}
+
 function boxPath(box: string, thread?: string, folder?: string): string {
   const params = new URLSearchParams({ box: box.split("@")[0] });
   if (folder && folder !== "inbox") params.set("folder", folder);
@@ -70,6 +77,7 @@ export async function sendMailAction(box: string, formData: FormData): Promise<A
       subject,
       text: body,
       attachments: await filesOf(formData),
+      signature: await chosenSignature(formData, mailbox.address),
     });
     revalidatePath("/admin/mail");
     return { ok: true, message: `Sent from ${mailbox.address}`, redirectTo: boxPath(mailbox.address, undefined, "sent") + `#${id}` };
@@ -90,6 +98,7 @@ export async function replyMailAction(box: string, threadId: string, emailId: st
       replyAll: formData.get("replyAll") === "on",
       cc: addressesOf(text(formData, "cc", 4000), "Cc"),
       attachments: await filesOf(formData),
+      signature: await chosenSignature(formData, mailbox.address),
     });
     revalidatePath("/admin/mail");
     return { ok: true, message: "Reply sent" };
@@ -109,6 +118,7 @@ export async function forwardMailAction(box: string, threadId: string, emailId: 
       emailId,
       addressesOf(text(formData, "to", 4000), "To", true),
       text(formData, "body", 20_000),
+      await chosenSignature(formData, mailbox.address),
     );
     revalidatePath("/admin/mail");
     return { ok: true, message: "Forwarded" };
@@ -169,6 +179,20 @@ export async function saveNotifyAction(box: string, formData: FormData): Promise
     return { ok: true, message: notify.trim() ? `Reminders for ${mailbox.address} go to ${notify.trim()}` : "Reminders off" };
   } catch (error) {
     return failure(error, "Saving the reminder address");
+  }
+}
+
+export async function saveSignatureAction(box: string, formData: FormData): Promise<ActionResult> {
+  const { user } = await requireAdmin();
+  try {
+    const service = await mailService();
+    const mailbox = await resolveMailbox(service, box);
+    const signature = text(formData, "signature", 5000);
+    await setSignature(mailbox.address, signature, user.id);
+    revalidatePath("/admin/mail");
+    return { ok: true, message: signature.trim() ? `Signature saved for ${mailbox.address}` : "Signature removed" };
+  } catch (error) {
+    return failure(error, "Saving the signature");
   }
 }
 

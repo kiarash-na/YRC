@@ -144,8 +144,16 @@ function linkify(escaped: string): string {
  * and quoted "> " lines as a grey quote.
  */
 export function textToHtml(text: string): string {
-  const blocks = text.replace(/\r\n?/g, "\n").trim().split(/\n{2,}/);
-  const html = blocks
+  return emailHtml({ body: text });
+}
+
+const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+
+function textBlocks(text: string): string {
+  const trimmed = text.replace(/\r\n?/g, "\n").trim();
+  if (!trimmed) return "";
+  return trimmed
+    .split(/\n{2,}/)
     .map((block) => {
       const lines = block.split("\n");
       if (lines.every((l) => /^\s*>/.test(l))) {
@@ -155,7 +163,78 @@ export function textToHtml(text: string): string {
       return `<p style="margin:0 0 14px">${lines.map((l) => linkify(escapeHtml(l))).join("<br>")}</p>`;
     })
     .join("\n");
-  return `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#111">${html}</div>`;
+}
+
+/**
+ * The HTML part of a personal email: the admin's text, then the mailbox's
+ * signature (if added), then the quoted message being answered (if any).
+ */
+export function emailHtml({ body, signature, quote }: { body: string; signature?: string | null; quote?: string }): string {
+  const parts = [textBlocks(body), signature?.trim() ? signatureHtml(signature) : "", quote ? textBlocks(quote) : ""];
+  return `<div style="font-family:${FONT};font-size:15px;line-height:1.55;color:#111">${parts.filter(Boolean).join("\n")}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Signatures (mail_settings.signature, migration 0022)
+// ---------------------------------------------------------------------------
+
+export const SIGNATURE_MAX = 1000;
+
+/** The usual plain-text signature separator ("-- " on its own line), which mail apps fold away. */
+const SIGNATURE_SEPARATOR = "-- ";
+
+/**
+ * A starting point for a mailbox's signature, shown until one is saved. The
+ * owner's mailbox signs with his name; the others as the club.
+ */
+export function defaultSignature(address: string): string {
+  const local = address.split("@")[0]?.toLowerCase();
+  const club = ["Yas Rise Running Club · Munich", "yasrise.run", "Instagram: instagram.com/yrc_munich", "Strava: strava.com/clubs/YRCMunich"];
+  if (local === "kambiz") {
+    return ["Kambiz Shojaei", "Crew Lead · Hybrid Endurance & Strength Coach", ...club].join("\n");
+  }
+  return ["Yas Rise Community", ...club].join("\n");
+}
+
+/** The text the admin wrote with the signature under it, after the "-- " line. */
+export function withSignature(text: string, signature: string | null | undefined): string {
+  const sig = signature?.replace(/\r\n?/g, "\n").trim();
+  if (!sig) return text;
+  const body = text.trimEnd();
+  return `${body ? `${body}\n\n` : ""}${SIGNATURE_SEPARATOR}\n${sig}`;
+}
+
+const SIGNATURE_LINK_RE =
+  /\b([\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})\b|\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:run|com|de|org|net|io|app|eu|club|co|me)(?:\/[^\s<>"']*[^\s<>"'.,;:!?)\]])?)/gi;
+
+/** Addresses, links and bare domains ("yasrise.run", "strava.com/clubs/…") in a signature line as links. */
+function linkifySignature(escaped: string): string {
+  return escaped.replace(SIGNATURE_LINK_RE, (match, email: string | undefined, url: string | undefined) => {
+    const style = "color:#111;text-decoration:underline";
+    if (email) return `<a href="mailto:${email}" style="${style}">${email}</a>`;
+    const href = /^https?:\/\//i.test(url!) ? url! : `https://${url}`;
+    return `<a href="${href}" style="${style}">${match}</a>`;
+  });
+}
+
+/**
+ * The signature as a small branded block: the first line (the name) bold,
+ * the rest in grey, a YRC-yellow rule on the left. Text only, no images, so
+ * nothing loads remotely and spam filters stay calm. Escaped: an admin's
+ * "<" stays text.
+ */
+export function signatureHtml(signature: string): string {
+  const lines = signature.replace(/\r\n?/g, "\n").trim().split("\n").slice(0, 20);
+  const rows = lines
+    .map((line, i) => {
+      if (!line.trim()) return `<div style="height:6px;line-height:6px;font-size:6px">&nbsp;</div>`;
+      const content = linkifySignature(escapeHtml(line.trim()));
+      return i === 0
+        ? `<div style="font-size:15px;font-weight:700;color:#111">${content}</div>`
+        : `<div>${content}</div>`;
+    })
+    .join("");
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 14px;border-collapse:collapse"><tr><td style="border-left:3px solid #ffcc04;padding:2px 0 2px 12px;font-family:${FONT};font-size:13px;line-height:1.5;color:#555">${rows}</td></tr></table>`;
 }
 
 function quoteDate(iso: string): string {
@@ -172,6 +251,17 @@ function quoteDate(iso: string): string {
   }).format(date);
 }
 
+/** "On <date>, <sender> wrote:" and the original as "> " lines; empty without text. */
+export function quoteOf(
+  original: { from: string; receivedAt: string; text: string | null } | null,
+  maxQuoted = 6000,
+): string {
+  if (!original?.text?.trim()) return "";
+  const quoted = original.text.trim().slice(0, maxQuoted);
+  const lines = quoted.split(/\r?\n/).map((l) => (l ? `> ${l}` : ">"));
+  return `On ${quoteDate(original.receivedAt)}, ${addressLabel(original.from)} wrote:\n${lines.join("\n")}`;
+}
+
 /** The reply text plus the quoted message it answers, the way mail apps do. */
 export function withQuote(
   reply: string,
@@ -179,10 +269,8 @@ export function withQuote(
   maxQuoted = 6000,
 ): string {
   const body = reply.trim();
-  if (!original?.text?.trim()) return body;
-  const quoted = original.text.trim().slice(0, maxQuoted);
-  const lines = quoted.split(/\r?\n/).map((l) => (l ? `> ${l}` : ">"));
-  return `${body}\n\nOn ${quoteDate(original.receivedAt)}, ${addressLabel(original.from)} wrote:\n${lines.join("\n")}`;
+  const quote = quoteOf(original, maxQuoted);
+  return quote ? `${body}\n\n${quote}` : body;
 }
 
 /** "Re: Subject", without stacking prefixes. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { upload } from "@imagekit/next";
+import { ImageKitAbortError, ImageKitInvalidRequestError, ImageKitServerError, ImageKitUploadNetworkError, upload } from "@imagekit/next";
 import { ImageUp, LoaderCircle } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
@@ -8,9 +8,25 @@ import { Image } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getImageKitUploadAuth } from "@/lib/actions/media";
+import { SHRINK_ABOVE_BYTES, ShrinkError, VIDEO_UPLOAD_LIMIT, shrinkVideo } from "@/lib/video-shrink";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+/** Bigger originals than this aren't worth reading into the browser to shrink. */
+const MAX_VIDEO_SOURCE_BYTES = 2 * 1024 * 1024 * 1024;
+
+const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+/** What went wrong, in words the admin can act on (ImageKit's own reason when it gave one). */
+function uploadErrorMessage(error: unknown, fileName: string): string {
+  if (error instanceof ImageKitInvalidRequestError || error instanceof ImageKitServerError) {
+    return `ImageKit refused ${fileName}: ${error.message}`;
+  }
+  if (error instanceof ImageKitUploadNetworkError) {
+    return `The upload of ${fileName} lost its connection. Check your connection and try again.`;
+  }
+  if (error instanceof ImageKitAbortError) return `The upload of ${fileName} was stopped.`;
+  return `Uploading ${fileName} failed. Try again.`;
+}
 
 interface MediaUploadFieldProps {
   /** Form field name that receives the ImageKit path (e.g. "cover"). */
@@ -37,6 +53,7 @@ interface MediaUploadFieldProps {
  */
 export function useImageKitUpload(folder: string) {
   const [progress, setProgress] = useState<number | null>(null);
+  const [stage, setStage] = useState<"shrinking" | "uploading" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function send(
@@ -44,6 +61,7 @@ export function useImageKitUpload(folder: string) {
     fileName = file.name,
   ): Promise<{ path: string; name: string; width?: number; height?: number } | null> {
     setProgress(0);
+    setStage("uploading");
     try {
       const auth = await getImageKitUploadAuth();
       if (!auth.ok) {
@@ -71,9 +89,41 @@ export function useImageKitUpload(folder: string) {
       };
     } catch (err) {
       console.error("ImageKit upload failed:", err);
-      setError("Upload failed. Check your connection and try again.");
+      setError(uploadErrorMessage(err, fileName));
       return null;
     } finally {
+      setProgress(null);
+      setStage(null);
+    }
+  }
+
+  /**
+   * A clip ImageKit will take: as it is when small, else shrunk in the
+   * browser (src/lib/video-shrink.ts). Null with `error` set when neither works.
+   */
+  async function uploadableVideo(file: File, fileName: string): Promise<{ file: File; fileName: string } | null> {
+    if (file.size <= SHRINK_ABOVE_BYTES) return { file, fileName };
+    if (file.size > MAX_VIDEO_SOURCE_BYTES) {
+      setError(`${file.name} is ${megabytes(file.size)}. Trim it or export it at 1080p, then try again.`);
+      return null;
+    }
+    setStage("shrinking");
+    setProgress(0);
+    try {
+      const small = await shrinkVideo(file, setProgress);
+      if (small.size >= file.size && file.size <= VIDEO_UPLOAD_LIMIT) return { file, fileName };
+      if (small.size > VIDEO_UPLOAD_LIMIT) throw new ShrinkError(`it's still ${megabytes(small.size)} after shrinking`);
+      return { file: small, fileName: fileName.replace(/\.[^.]+$/, "") + ".mp4" };
+    } catch (err) {
+      const reason = err instanceof ShrinkError ? err.message : "re-encoding it failed";
+      // Fits as it is: send the original rather than nothing.
+      if (file.size <= VIDEO_UPLOAD_LIMIT) return { file, fileName };
+      setError(
+        `${file.name} is ${megabytes(file.size)}, over ImageKit's ${megabytes(VIDEO_UPLOAD_LIMIT)} limit, and couldn't be shrunk here: ${reason}. Export it at 1080p or trim it, then try again.`,
+      );
+      return null;
+    } finally {
+      setStage(null);
       setProgress(null);
     }
   }
@@ -116,13 +166,12 @@ export function useImageKitUpload(folder: string) {
       return result && { ...result, type: "image" };
     }
     if (file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm)$/i.test(file.name)) {
-      if (file.size > MAX_VIDEO_BYTES) {
-        setError(`${file.name} is over 200 MB. Trim or compress it and try again.`);
-        return null;
-      }
-      const result = await send(file, fileName);
+      const ready = await uploadableVideo(file, fileName);
+      if (!ready) return null;
+      const result = await send(ready.file, ready.fileName);
       if (!result) return null;
-      const still = await capturePoster(file);
+      // The still comes from the clip as sent: a shrunk MP4 decodes everywhere.
+      const still = (await capturePoster(ready.file)) ?? (ready.file === file ? null : await capturePoster(file));
       const poster = still ? await send(still, fileName.replace(/\.[^.]+$/, "") + "-poster.jpg") : null;
       // The video is in; only its still is missing (the admin can add one).
       if (still && !poster) setError(`${file.name} is uploaded, but its poster image isn't. Add one by hand.`);
@@ -139,7 +188,16 @@ export function useImageKitUpload(folder: string) {
     return null;
   }
 
-  return { uploadImage, uploadMedia, progress, uploading: progress !== null, error, clearError: () => setError(null) };
+  return {
+    uploadImage,
+    uploadMedia,
+    progress,
+    /** "shrinking" while a big clip is re-encoded, "uploading" while bytes go to ImageKit. */
+    stage,
+    uploading: progress !== null,
+    error,
+    clearError: () => setError(null),
+  };
 }
 
 /**

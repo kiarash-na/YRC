@@ -23,8 +23,8 @@ async function authorized(header: string | null): Promise<boolean> {
 }
 
 /**
- * POST /api/cron/strava-joins — called every 15 minutes by the database's
- * pg_cron job `yrc-strava-joins` (migration 0021, through pg_net) while
+ * POST /api/cron/strava-joins — called twice a day by the database's
+ * pg_cron job `yrc-strava-joins` (migrations 0021/0022, through pg_net) while
  * someone has the Strava sync on and an upcoming event links a Strava club
  * event. Checks the members who are due and applies their joins
  * (src/lib/strava-sync.ts). Answers counts only.

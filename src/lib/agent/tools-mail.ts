@@ -5,7 +5,16 @@ import { revalidatePath } from "next/cache";
 import { ToolInputError } from "@/lib/agent/errors";
 import type { EmailPreview } from "@/lib/agent/event-preview";
 import type { AgentTool } from "@/lib/agent/tools";
-import { addressesOf, mailService, resolveMailbox, MailError, type Mailbox, type MailMessage, type OutgoingFile } from "@/lib/mail";
+import {
+  addressesOf,
+  mailService,
+  resolveMailbox,
+  signatureFor,
+  MailError,
+  type Mailbox,
+  type MailMessage,
+  type OutgoingFile,
+} from "@/lib/mail";
 import {
   addressLabel,
   FOLDER_LABELS,
@@ -165,6 +174,18 @@ const FILES = {
   description: "Media paths from this chat to attach, e.g. a poster (at most 10 MB together)",
 };
 
+const SIGNATURE = {
+  type: "boolean",
+  description:
+    "Add the mailbox's saved signature under the text (the default when it has one). Set false to leave it off. Never type the signature block into body yourself.",
+};
+
+/** The mailbox's saved signature, unless the call turned it off. */
+async function signatureOf(input: Input, address: string): Promise<string | null> {
+  if (input.signature === false) return null;
+  return signatureFor(address);
+}
+
 export const mailTools: AgentTool[] = [
   // ----- read -----
   {
@@ -271,6 +292,7 @@ export const mailTools: AgentTool[] = [
           subject: { type: "string" },
           body: { type: "string" },
           attachments: FILES,
+          signature: SIGNATURE,
         },
         ["from_mailbox", "to", "subject", "body"],
       ),
@@ -289,6 +311,7 @@ export const mailTools: AgentTool[] = [
         subject: str(input, "subject", 300, true)!,
         body: str(input, "body", 50_000, true)!,
         attachments: attachmentNames(input),
+        signature: await signatureOf(input, box.address),
       };
       return { summary: `Send “${preview.subject}” from ${box.address} to ${to.map(addressLabel).join(", ")}`, preview };
     },
@@ -301,6 +324,7 @@ export const mailTools: AgentTool[] = [
         subject: str(input, "subject", 300, true)!,
         text: str(input, "body", 50_000, true)!,
         attachments: await chatFiles(input),
+        signature: await signatureOf(input, box.address),
       });
       revalidateMail();
       return { sent: true, id: sent.id, from: box.address };
@@ -321,6 +345,7 @@ export const mailTools: AgentTool[] = [
           reply_all: { type: "boolean" },
           cc: { type: "array", items: { type: "string" } },
           attachments: FILES,
+          signature: SIGNATURE,
         },
         ["mailbox", "thread_id", "body"],
       ),
@@ -340,6 +365,7 @@ export const mailTools: AgentTool[] = [
         subject: replySubject(email.subject),
         body: str(input, "body", 50_000, true)!,
         attachments: attachmentNames(input),
+        signature: await signatureOf(input, box.address),
         quoting: `${addressLabel(email.from)} · ${mailDate(email.receivedAt)}`,
       };
       return { summary: `Reply to ${addressLabel(email.from)}: “${preview.subject}”`, preview };
@@ -351,6 +377,7 @@ export const mailTools: AgentTool[] = [
         replyAll: input.reply_all === true,
         cc: addresses(input, "cc"),
         attachments: await chatFiles(input),
+        signature: await signatureOf(input, box.address),
       });
       revalidateMail();
       return { sent: true, id: sent.id, to: addressLabel(email.replyTo[0] ?? email.from) };
@@ -368,6 +395,7 @@ export const mailTools: AgentTool[] = [
           email_id: { type: "string" },
           to: { type: "array", items: { type: "string" } },
           body: { type: "string", description: "Optional note above the forwarded email" },
+          signature: SIGNATURE,
         },
         ["mailbox", "thread_id", "to"],
       ),
@@ -386,13 +414,21 @@ export const mailTools: AgentTool[] = [
         subject: forwardSubject(email.subject),
         body: str(input, "body", 20_000) ?? "",
         attachments: email.attachments.map((a) => a.filename),
+        signature: await signatureOf(input, box.address),
         quoting: `${addressLabel(email.from)} · ${mailDate(email.receivedAt)}`,
       };
       return { summary: `Forward “${email.subject || "(no subject)"}” to ${to.map(addressLabel).join(", ")}`, preview };
     },
     run: async (input) => {
       const { box, thread, email } = await originalOf(input, { inboundOnly: false });
-      const sent = await (await mailService()).forward(box.address, thread.id, email.id, addresses(input, "to", true), str(input, "body", 20_000) ?? "");
+      const sent = await (await mailService()).forward(
+        box.address,
+        thread.id,
+        email.id,
+        addresses(input, "to", true),
+        str(input, "body", 20_000) ?? "",
+        await signatureOf(input, box.address),
+      );
       revalidateMail();
       return { forwarded: true, id: sent.id };
     },

@@ -33,26 +33,33 @@ export const requireAdmin = cache(async () => {
   }
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) redirect("/login?next=/admin");
+  // The session's claims, checked locally against the project's ES256 key
+  // (no network call). They name the user up front, so the lookups below
+  // run side by side instead of one after another (every admin click waits
+  // for this guard).
+  const { data: claims } = await supabase.auth.getClaims();
+  const sub = typeof claims?.claims.sub === "string" ? claims.claims.sub : null;
+  if (!sub) redirect("/login?next=/admin");
 
   const admin = createAdminClient();
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("strava_athlete_id")
-    .eq("id", user.id)
-    .single();
+  const [
+    {
+      data: { user },
+    },
+    { data: profile },
+    // At most 3 rows by design — fetch all seats and match locally instead of
+    // building an .or() filter string around user email text.
+    { data: seats },
+  ] = await Promise.all([
+    // Still asked of Supabase Auth: a signed-out or deleted user fails here.
+    supabase.auth.getUser(),
+    admin.from("profiles").select("strava_athlete_id").eq("id", sub).single(),
+    admin.from("admins").select("id, email, strava_athlete_id"),
+  ]);
+
+  if (!user || user.id !== sub) redirect("/login?next=/admin");
 
   const athleteId: number | null = profile?.strava_athlete_id ?? null;
-
-  // At most 3 rows by design — fetch all seats and match locally instead of
-  // building an .or() filter string around user email text.
-  const { data: seats } = await admin
-    .from("admins")
-    .select("id, email, strava_athlete_id");
 
   // The seat-email match needs a confirmed address and a session that did not
   // start with a password. The site never signs anyone in with a password
@@ -61,7 +68,6 @@ export const requireAdmin = cache(async () => {
   // their own password, and that password survives the owner later clicking
   // the "confirm your account" email — the email match would then hand them
   // the seat. Same rule as is_admin() (migration 0015). Fails closed.
-  const { data: claims } = await supabase.auth.getClaims();
   const passwordSession =
     !claims ||
     (claims.claims.amr ?? []).some(

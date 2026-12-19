@@ -376,8 +376,8 @@ function Privacy() {
       <LegalP>
         If you turn on Strava sync (on an event page or in {SETTINGS}), our
         server uses your Strava sign-in to check, for upcoming YRC events that
-        link a Strava club event, whether you joined them there: about every
-        15 minutes and when you open such an event page. Joining one registers
+        link a Strava club event, whether you joined them there: twice a day
+        and when you open such an event page. Joining one registers
         you for it here, marked &ldquo;via Strava&rdquo; for organisers;
         leaving it there cancels that registration. We remember which of those
         events you joined until they&apos;re over, and when we last checked. We

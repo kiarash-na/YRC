@@ -30,6 +30,7 @@
     "lucide-react": "^1.87.0",
     "mammoth": "^1.13.1",
     "maplibre-gl": "^6.20.0",
+    "mediabunny": "1.66.8",
     "next": "16.5.0",
     "next-mdx-remote": "^6.0.0",
     "qrcode.react": "^4.2.0",
