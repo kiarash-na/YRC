@@ -3,11 +3,16 @@
 import { createGateway, type LanguageModel, type ModelMessage } from "ai";
 
 import { requireAdmin } from "@/lib/admin";
+import { composeMessage, parseMessage } from "@/lib/agent/attachments";
 import { agentConfigured, gatewayApiKey } from "@/lib/agent/config";
+import { agentInstructions } from "@/lib/agent/instructions";
 import { runAgentTurn, type LoopTool, type PendingCall, type TurnResult } from "@/lib/agent/loop";
-import { DEFAULT_AGENT_MODEL, agentModelGateway, isAgentModel } from "@/lib/agent/models";
+import { DEFAULT_AGENT_MODEL, agentModelGateway, agentModelVision, isAgentModel } from "@/lib/agent/models";
 import { agentLoopTools, ToolInputError } from "@/lib/agent/tools";
+import { cachedLoader, withImageParts } from "@/lib/agent/vision";
 import { isE2ERequest } from "@/lib/e2e";
+import { storeGpxRoute } from "@/lib/event-route";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { NewsletterError } from "@/lib/newsletter";
 
 /**
@@ -16,49 +21,31 @@ import { NewsletterError } from "@/lib/newsletter";
  * AI Gateway. Read-only tools run immediately; mutating tool calls pause the
  * turn and come back as `pending` for the admin to confirm.
  * The client holds the transcript (ModelMessage[]) and sends it back.
+ * Files dropped in the chat are uploaded by the browser first and listed in
+ * the message text (src/lib/agent/attachments.ts); models that take images
+ * get the photos themselves (src/lib/agent/vision.ts).
  */
 
 export type AgentMessage = ModelMessage;
 export type { PendingCall };
 export type AgentResult = TurnResult;
 
-const SYSTEM = `You are "Agent", the operations assistant inside the admin dashboard of Yas Rise Community (YRC), a running community (website yasrise.run). The person talking to you is a signed-in YRC admin.
-
-You manage the site through tools: events (create, edit, duplicate, delete, who registered / checked in, capacity), event participants (who is confirmed or on the waitlist; register or remove a member, move them between a confirmed spot and the waitlist, check them in by hand or undo a check-in), members and points (find members, award or deduct points by hand), the scoring menu, admin seats, and the Resend newsletter (subscribers, broadcast drafts, sending, one-off emails, delivery stats).
-
-How to work:
-- Look things up with the read tools before changing anything; never guess slugs, ids or current values.
-- Members are identified by the id from find_members. Look the member up first; if several match, ask the admin which one.
-- Capacity is an event's number of confirmed spots (unlimited when not set). When it's full, new registrations join a waitlist in sign-up order; when a spot frees up or the capacity grows, the first people waiting move up automatically and are emailed. Only confirm someone beyond the capacity (confirm_over_capacity, or set_registration_status "confirmed") when the admin asks for exactly that.
-- Points adjustments need a reason, and the member sees it: ask for one if it's missing and word it for the member.
-- If required details are missing (e.g. an event's date, city, cover image path), ask the admin for them instead of inventing content.
-- Every change-making tool call is shown to the admin for confirmation before it runs. Call the tool directly when the request is clear; don't ask "shall I?" in text first. If a call comes back "Declined by the admin", don't retry it — ask what they want instead.
-- For newsletters: draft first with create_broadcast_draft and summarise it; only send when the admin explicitly asks to send.
-- Event covers are ImageKit paths like /YRC/Community/IMG_2469.JPG. Times are Europe/Berlin. Categories: race, training, social, camp.
-- Reply briefly and plainly, in the admin's language. Use short lists for multiple items. After changes, say what changed and link pages as relative paths (e.g. /events/<slug>).`;
-
-function berlinToday(): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Berlin",
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(new Date());
-}
-
 /**
  * Advance the conversation. Pass the transcript (ending with a new user
  * message, or with an assistant step awaiting approval plus `approvals`)
- * and the model id the admin picked.
+ * and the model id the admin picked. `reply`: for a step awaiting approval,
+ * the admin's message instead of a decision (the pending changes are
+ * declined and the model gets the reply).
  */
 export async function agentTurn(
   history: AgentMessage[],
   approvals?: Record<string, boolean>,
   modelId?: string,
+  reply?: string,
 ): Promise<AgentResult> {
   const { seat, user } = await requireAdmin();
   const id = isAgentModel(modelId) ? modelId : DEFAULT_AGENT_MODEL;
+  const vision = agentModelVision(id);
 
   let model: LanguageModel;
   let tools: Map<string, LoopTool>;
@@ -83,12 +70,47 @@ export async function agentTurn(
 
   return runAgentTurn({
     model,
-    instructions: `${SYSTEM}\n\nToday is ${berlinToday()} (Europe/Berlin).`,
+    instructions: agentInstructions({ vision }),
     tools,
     history,
     approvals,
+    reply: typeof reply === "string" ? capped(reply) : undefined,
+    prepareMessages: vision ? imagesFor(IMAGEKIT_URL_ENDPOINT) : undefined,
     isExpectedToolError: (error) => error instanceof ToolInputError || error instanceof NewsletterError,
     // E.g. DeepSeek only through providers outside China (src/lib/agent/models.ts).
     gateway: agentModelGateway(id),
   });
+}
+
+/** At most 50,000 characters of the admin's text; the list of attached files stays whole. */
+function capped(message: string): string {
+  const { text, attachments } = parseMessage(message);
+  return composeMessage(text.slice(0, 50_000), attachments.slice(0, 100));
+}
+
+/** Adds the attached photos to each model call, fetching each once per turn. */
+function imagesFor(endpoint: string) {
+  const load = cachedLoader();
+  return (messages: AgentMessage[]) => withImageParts(messages, { endpoint, load });
+}
+
+export type RouteUploadResult = { ok: true; path: string; km: number | null } | { ok: false; error: string };
+
+/**
+ * A GPX dropped in the Agent chat: checked, parsed and stored in the
+ * `event-routes` bucket like the event form's upload. The chat lists its
+ * path; create_event / update_event read it back (route_gpx_path).
+ */
+export async function uploadAgentRoute(formData: FormData): Promise<RouteUploadResult> {
+  const { admin } = await requireAdmin();
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a .gpx file." };
+  if (await isE2ERequest()) {
+    // Test mode never writes: a made-up path with the real checks' outcome.
+    return /\.gpx$/i.test(file.name)
+      ? { ok: true, path: "routes/00000000-0000-4000-8000-00000000e2e0.gpx", km: 12.3 }
+      : { ok: false, error: "The route must be a .gpx file of at most 4 MB." };
+  }
+  const stored = await storeGpxRoute(admin, file);
+  return stored.ok ? { ok: true, path: stored.route.path, km: stored.route.km } : stored;
 }

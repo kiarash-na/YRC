@@ -68,6 +68,8 @@ const notifyPromotions = vi.hoisted(() => vi.fn(async () => 0));
 const applyToFollowingWeeks = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
 const getAuthEmails = vi.hoisted(() => vi.fn(async () => new Map<string, string | null>()));
 const revalidatePath = vi.hoisted(() => vi.fn());
+const loadGpxRoute = vi.hoisted(() => vi.fn());
+const missingMedia = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath }));
@@ -75,8 +77,14 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/actions/participants-admin", () => actions);
 vi.mock("@/lib/event-emails", () => ({ notifyPromotions }));
 vi.mock("@/lib/admin-users", () => ({ getAuthEmails }));
-vi.mock("@/lib/event-series", () => ({ applyToFollowingWeeks, openWeeklyDates: vi.fn(async () => {}) }));
+vi.mock("@/lib/event-series", () => ({
+  applyToFollowingWeeks,
+  isSharedColumn: (column: string) => !["slug", "event_date", "end_date"].includes(column),
+  openWeeklyDates: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/agent/media-check", () => ({ missingMedia }));
 vi.mock("@/lib/newsletter", () => ({ NewsletterError: class NewsletterError extends Error {} }));
+vi.mock("@/lib/event-route", () => ({ loadGpxRoute }));
 
 import { runAgentTurn } from "@/lib/agent/loop";
 import { AGENT_TOOLS, agentLoopTools, ToolInputError } from "@/lib/agent/tools";
@@ -138,6 +146,7 @@ beforeEach(() => {
   db.setHandler(defaultHandler);
   vi.clearAllMocks();
   applyToFollowingWeeks.mockResolvedValue([]);
+  missingMedia.mockResolvedValue([]);
   getAuthEmails.mockResolvedValue(new Map());
 });
 
@@ -580,12 +589,19 @@ describe("event capacity", () => {
         return { data: id === EVENT_ID ? 2 : 0, error: null };
       }
       if (call.name === "events" && opArgs(call, "in")) return { data: [{ id: WEEK_2 }], error: null };
+      // laterWeeks: the series' upcoming weeks after this one.
+      if (call.name === "events" && opArgs(call, "gt")) return { data: [{ slug: "loop-of-love-20261219" }], error: null };
+      if (call.name === "events" && !opArgs(call, "update")) {
+        return { data: { ...EVENT, series_slug: "loop-of-love", recurrence: "weekly" }, error: null };
+      }
       return defaultHandler(call);
     });
 
     const result = await run("update_event", { slug: "loop-of-love", changes: { capacity: 30 } });
     const update = db.calls.find((c) => opArgs(c, "update"));
     expect(opArgs(update, "update")?.[0]).toMatchObject({ capacity: 30 });
+    // Only the changed field goes to the later weeks.
+    expect(applyToFollowingWeeks).toHaveBeenCalledWith(EVENT_ID, ["capacity"]);
     expect(callsTo("promote_waitlist").map((c) => c.args)).toEqual([{ p_event_id: EVENT_ID }, { p_event_id: WEEK_2 }]);
     expect(notifyPromotions).toHaveBeenCalledTimes(1);
     expect(notifyPromotions).toHaveBeenCalledWith(EVENT_ID);
@@ -721,5 +737,407 @@ describe("confirmation gating", () => {
     spy.mockRestore();
     if (!result.ok) throw new Error(result.error);
     expect(result.pending[0].summary).toBe("check in member");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// event drafts and edits: checks before the admin confirms, previews, writes
+// ---------------------------------------------------------------------------
+
+const NEW_ID = "66666666-6666-4666-8666-666666666666";
+const TRAIL = {
+  id: EVENT_ID,
+  slug: "trail-session-20270109",
+  title: "Trail Session",
+  excerpt: "Hills and coffee.",
+  cover: "/YRC/Events/trail-1.jpg",
+  event_date: "2027-01-09",
+  end_date: null,
+  location: "Isar trails",
+  city: "Munich",
+  category: "trail",
+  registration_url: null,
+  recurrence: null,
+  series_slug: null,
+  start_time: "08:30:00",
+  duration_minutes: 90,
+  meeting_point: "Thalkirchen",
+  finish_point: null,
+  capacity: null,
+  distance_km: "10.00",
+  elevation_gain_m: null,
+  route_notes: null,
+  what_to_bring: null,
+  coach_tips: null,
+  overview: "**10 km** of trail.",
+  gallery: [{ src: "/YRC/Events/trail-1.jpg", type: "image" }],
+  body: "## Meet & move\n\n- **08:00** · **Meet:** say hi.\n- **08:30** · **Go:** run.",
+  route_gpx_path: null,
+  route_line: null,
+  is_past: false,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+};
+const NEW_EVENT = {
+  title: "Sunday Long Run",
+  slug: "sunday-long-run-20270110",
+  excerpt: "Twenty easy kilometres, then coffee.",
+  cover: "/YRC/Events/IMG_1.jpg",
+  event_date: "2027-01-10",
+  location: "Tierpark",
+  city: "Munich",
+  category: "Long run",
+};
+
+type Row = Record<string, unknown>;
+/** A small events table: lookups by slug, later weeks of a series, writes recorded. */
+function eventsWorld(rows: Row[], extra: (call: Call) => Result | undefined = () => undefined) {
+  db.setHandler((call) => {
+    const special = extra(call);
+    if (special) return special;
+    if (call.kind === "from" && call.name === "events") {
+      const insert = opArgs(call, "insert")?.[0] as Row | undefined;
+      if (insert) return { data: { id: NEW_ID, slug: insert.slug }, error: null };
+      if (opArgs(call, "update")) return { data: [], error: null };
+      const eqs = call.ops.filter(([n]) => n === "eq").map(([, a]) => a as [string, unknown]);
+      const bySlug = eqs.find(([k]) => k === "slug");
+      if (bySlug) return { data: rows.find((r) => r.slug === bySlug[1]) ?? null, error: null };
+      const series = eqs.find(([k]) => k === "series_slug");
+      if (series && String(opArgs(call, "select")?.[0]).includes("recurrence")) {
+        // Newest weeks first (the delete check).
+        const weeks = rows.filter((r) => r.series_slug === series[1]);
+        weeks.sort((a, b) => String(b.event_date).localeCompare(String(a.event_date)));
+        return { data: weeks.map((r) => ({ id: r.id, recurrence: r.recurrence ?? null })), error: null };
+      }
+      if (series) {
+        const after = String(opArgs(call, "gt")?.[1] ?? "");
+        return {
+          data: rows.filter((r) => r.series_slug === series[1] && String(r.event_date) > after).map((r) => ({ slug: r.slug })),
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    }
+    if (call.name === "event_registrations" || call.name === "event_attendance") {
+      return { data: null, error: null, count: call.name === "event_registrations" ? 12 : 1 } as Result;
+    }
+    return { data: null, error: null };
+  });
+}
+const prepare = (name: string, input: Record<string, unknown>) => tool(name).prepare!(input);
+const writes = (op: "insert" | "update") =>
+  db.calls.filter((c) => c.name === "events" && opArgs(c, op)).map((c) => opArgs(c, op)?.[0] as Row);
+
+describe("create_event drafts", () => {
+  it("previews the normalized draft with its issues, writing nothing", async () => {
+    eventsWorld([TRAIL]);
+    const { summary, preview } = await prepare("create_event", { ...NEW_EVENT, start_time: "8:00", capacity: "20" });
+    expect(summary).toBe("Create event “Sunday Long Run” on Sun 10 Jan 2027 (/events/sunday-long-run-20270110)");
+    expect(preview).toMatchObject({
+      kind: "event-create",
+      dateLabel: "Sun 10 Jan 2027",
+      draft: { category: "long-run", start_time: "08:00", capacity: 20, gallery: [], body: "", recurrence: null },
+      issues: expect.arrayContaining(["No meeting point.", 'No "Explore the details" body.']),
+    });
+    expect(writes("insert")).toEqual([]);
+  });
+
+  it("refuses a taken slug before the admin sees it, suggesting a free one", async () => {
+    eventsWorld([TRAIL, { ...TRAIL, id: OTHER_ID, slug: "sunday-long-run" }]);
+    await expect(prepare("create_event", { ...NEW_EVENT, slug: "sunday-long-run" })).rejects.toThrow(
+      'The slug "sunday-long-run" is already used by another event. Use another one, e.g. "sunday-long-run-20270110".',
+    );
+    await expect(prepare("create_event", { ...NEW_EVENT, slug: "trail-session-20270109" })).rejects.toThrow(
+      /e\.g\. "trail-session-2-20270109"/,
+    );
+  });
+
+  it("refuses a weekly run that starts in the past or would join another series", async () => {
+    eventsWorld([{ ...TRAIL, recurrence: "weekly", series_slug: "trail-session" }]);
+    await expect(
+      prepare("create_event", { ...NEW_EVENT, recurrence: "weekly", event_date: "2026-01-04", slug: "sunday-long-run-20260104" }),
+    ).rejects.toThrow(/A weekly run can't start in the past \(2026-01-04\)/);
+    await expect(
+      prepare("create_event", { ...NEW_EVENT, recurrence: "weekly", slug: "trail-session-20270110" }),
+    ).rejects.toThrow(/There's already a weekly series “trail-session”/);
+    const { preview } = await prepare("create_event", { ...NEW_EVENT, recurrence: "Weekly" });
+    expect(preview).toMatchObject({ draft: { recurrence: "weekly" } });
+  });
+
+  it("creates an event that is already over as past (added for its photos)", async () => {
+    eventsWorld([]);
+    await run("create_event", { ...NEW_EVENT, event_date: "2026-01-04", slug: "sunday-long-run-20260104" });
+    await run("create_event", NEW_EVENT);
+    expect(writes("insert").map((r) => r.is_past)).toEqual([true, false]);
+  });
+
+  it("uses a GPX uploaded in the chat: route columns, and the distance when none is given", async () => {
+    eventsWorld([]);
+    const path = "routes/00000000-0000-4000-8000-000000000001.gpx";
+    loadGpxRoute.mockResolvedValue({ path, line: [[11.5, 48.1], [11.6, 48.2]], km: 14.2 });
+    const { preview } = await prepare("create_event", { ...NEW_EVENT, route_gpx_path: path });
+    expect(preview).toMatchObject({ route: { action: "set", km: 14.2, points: 2 }, draft: { distance_km: 14.2 } });
+    await run("create_event", { ...NEW_EVENT, route_gpx_path: path, distance_km: 13 });
+    expect(writes("insert")[0]).toMatchObject({ route_gpx_path: path, route_line: [[11.5, 48.1], [11.6, 48.2]], distance_km: 13 });
+
+    loadGpxRoute.mockResolvedValue(null);
+    await expect(prepare("create_event", { ...NEW_EVENT, route_gpx_path: path })).rejects.toThrow(/no readable GPX/);
+  });
+
+  it("saves with a QR token and links to the page and its admin page", async () => {
+    eventsWorld([]);
+    const result = await run("create_event", { ...NEW_EVENT, recurrence: "weekly" });
+    expect(writes("insert")[0]).toMatchObject({ category: "long-run", recurrence: "weekly", body: "" });
+    expect(callsTo("event_checkin_tokens")).toHaveLength(1);
+    expect(result).toEqual({
+      created: "sunday-long-run-20270110",
+      url: "/events/sunday-long-run-20270110",
+      admin_url: `/admin/events/${NEW_ID}`,
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/events/sunday-long-run-20270110");
+  });
+
+  it("words database refusals for the model and says when the QR token is missing", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    eventsWorld([], (call) =>
+      call.name === "events" && opArgs(call, "insert") ? { data: null, error: { code: "23505", message: "dup" } } : undefined,
+    );
+    await expect(run("create_event", NEW_EVENT)).rejects.toThrow("That slug is already taken. Choose another one.");
+    eventsWorld([], (call) =>
+      call.name === "event_checkin_tokens" ? { data: null, error: { code: "42501", message: "denied" } } : undefined,
+    );
+    expect(await run("create_event", NEW_EVENT)).toMatchObject({ warning: expect.stringMatching(/No QR check-in code/) });
+    spy.mockRestore();
+  });
+});
+
+describe("update_event proposals", () => {
+  it("shows only what really changes, before and after", async () => {
+    eventsWorld([TRAIL]);
+    const { summary, preview } = await prepare("update_event", {
+      slug: TRAIL.slug,
+      changes: {
+        start_time: "08:00",
+        city: "Munich", // unchanged
+        distance_km: 10, // "10.00" in the DB: unchanged
+        add_to_gallery: [{ src: "/YRC/Events/trail-2.jpg" }],
+      },
+    });
+    expect(summary).toBe("Update “Trail Session” (Sat 9 Jan 2027): start time, gallery");
+    expect(preview).toMatchObject({
+      kind: "event-update",
+      slug: TRAIL.slug,
+      changes: [
+        { field: "start_time", before: "08:30", after: "08:00" },
+        {
+          field: "gallery",
+          before: [{ src: "/YRC/Events/trail-1.jpg", type: "image" }],
+          after: [
+            { src: "/YRC/Events/trail-1.jpg", type: "image" },
+            { src: "/YRC/Events/trail-2.jpg", type: "image" },
+          ],
+        },
+      ],
+      following: [],
+    });
+  });
+
+  it("refuses a change that changes nothing (e.g. the time as get_event shows it)", async () => {
+    eventsWorld([TRAIL]);
+    await expect(prepare("update_event", { slug: TRAIL.slug, changes: { start_time: "08:30:00", title: " Trail Session " } })).rejects.toThrow(
+      "Nothing would change: “Trail Session” already has these values (see get_event).",
+    );
+  });
+
+  it("takes changes as a JSON string or as top-level fields", async () => {
+    eventsWorld([TRAIL]);
+    for (const input of [
+      { slug: TRAIL.slug, changes: '{"title":"Trail Club"}' },
+      { slug: TRAIL.slug, title: "Trail Club" },
+    ]) {
+      const { preview } = await prepare("update_event", input);
+      expect(preview).toMatchObject({ changes: [{ field: "title", before: "Trail Session", after: "Trail Club" }] });
+    }
+  });
+
+  it("checks dates against the event as it is", async () => {
+    eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
+    await expect(prepare("update_event", { slug: TRAIL.slug, changes: { end_date: "2027-01-08" } })).rejects.toThrow(
+      "end_date (2027-01-08) can't be before the event date (2027-01-09).",
+    );
+  });
+
+  it("moves the end date with the start date, so the event keeps its length", async () => {
+    eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
+    const earlier = await prepare("update_event", { slug: TRAIL.slug, changes: { event_date: "2027-01-02" } });
+    expect(earlier.preview).toMatchObject({
+      changes: [
+        { field: "event_date", before: "2027-01-09", after: "2027-01-02" },
+        { field: "end_date", before: "2027-01-10", after: "2027-01-03" },
+      ],
+    });
+    // Both given: the admin's end date stands.
+    const both = await prepare("update_event", { slug: TRAIL.slug, changes: { event_date: "2027-01-16", end_date: "2027-01-18" } });
+    expect(both.preview).toMatchObject({ changes: [{ field: "event_date" }, { field: "end_date", after: "2027-01-18" }] });
+  });
+
+  it("sets is_past from the new dates when an event moves (and leaves it alone otherwise)", async () => {
+    eventsWorld([{ ...TRAIL, event_date: "2026-01-03", is_past: true }]);
+    await run("update_event", { slug: TRAIL.slug, changes: { event_date: "2027-02-06" } });
+    expect(writes("update")[0]).toMatchObject({ event_date: "2027-02-06", is_past: false });
+    db.calls.length = 0;
+    await run("update_event", { slug: TRAIL.slug, changes: { title: "Trail Session (photos)" } });
+    expect(writes("update")[0]).not.toHaveProperty("is_past");
+  });
+
+  it("refuses making a one-off weekly when another weekly run has its slug's name", async () => {
+    eventsWorld([
+      { ...TRAIL, id: "copy", slug: "trail-session-20270109", recurrence: null, series_slug: null },
+      { ...TRAIL, slug: "trail-session-20270116", event_date: "2027-01-16", recurrence: "weekly", series_slug: "trail-session" },
+    ]);
+    await expect(prepare("update_event", { slug: "trail-session-20270109", changes: { recurrence: "weekly" } })).rejects.toThrow(
+      /already a weekly series “trail-session”/,
+    );
+  });
+
+  it("counts the later weeks from the week's new date", async () => {
+    const week = (date: string) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session" });
+    eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
+    const { preview } = await prepare("update_event", {
+      slug: "trail-session-20270109",
+      changes: { event_date: "2027-01-17", start_time: "08:00" },
+    });
+    expect(preview).toMatchObject({ following: ["trail-session-20270123"] });
+  });
+
+  it("names the later weeks of a weekly run that get the change too", async () => {
+    const week = (date: string) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session" });
+    eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
+    const { summary, preview } = await prepare("update_event", { slug: "trail-session-20270109", changes: { start_time: "08:00" } });
+    expect(summary).toMatch(/\(and 2 later weeks\)/);
+    expect(preview).toMatchObject({ following: ["trail-session-20270116", "trail-session-20270123"] });
+    const alone = await prepare("update_event", {
+      slug: "trail-session-20270109",
+      changes: { start_time: "08:00" },
+      apply_to_following_weeks: false,
+    });
+    expect(alone.preview).toMatchObject({ following: [] });
+  });
+
+  it("copies only the changed fields to later weeks, and keeps an edit to a week that is over on that week", async () => {
+    const week = (date: string, extra: Row = {}) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session", ...extra });
+    eventsWorld([week("2027-01-02", { is_past: true }), week("2027-01-09"), week("2027-01-16")]);
+    const photos = { add_to_gallery: ["/YRC/Events/new.jpg"] };
+    const past = await prepare("update_event", { slug: "trail-session-20270102", changes: photos });
+    expect(past.preview).toMatchObject({ following: [] });
+    const asked = await prepare("update_event", { slug: "trail-session-20270102", changes: photos, apply_to_following_weeks: "true" });
+    expect(asked.preview).toMatchObject({ following: ["trail-session-20270109", "trail-session-20270116"] });
+    // A new slug is per week: nothing to copy.
+    const renamed = await prepare("update_event", { slug: "trail-session-20270109", changes: { slug: "trail-session-x-20270109" } });
+    expect(renamed.preview).toMatchObject({ following: [] });
+
+    applyToFollowingWeeks.mockResolvedValue(["trail-session-20270116"]);
+    const result = await run("update_event", { slug: "trail-session-20270109", changes: { start_time: "08:00" } });
+    expect(applyToFollowingWeeks).toHaveBeenCalledWith("w-2027-01-09", ["start_time"]);
+    expect(result).toMatchObject({ alsoUpdatedWeeks: ["trail-session-20270116"] });
+    applyToFollowingWeeks.mockClear();
+    await run("update_event", { slug: "trail-session-20270109", changes: { start_time: "07:30" }, apply_to_following_weeks: "no" });
+    expect(applyToFollowingWeeks).not.toHaveBeenCalled();
+  });
+
+  it("refuses cover or gallery paths that aren't on ImageKit, checking only what's new", async () => {
+    eventsWorld([]);
+    missingMedia.mockResolvedValue(["/YRC/Events/IMG_1.jpg"]);
+    await expect(prepare("create_event", NEW_EVENT)).rejects.toThrow(
+      "Not found on ImageKit: /YRC/Events/IMG_1.jpg. Use only paths from the attached files or from get_event; never make one up.",
+    );
+    missingMedia.mockClear();
+    missingMedia.mockResolvedValue([]);
+    eventsWorld([TRAIL]);
+    await prepare("update_event", { slug: TRAIL.slug, changes: { add_to_gallery: ["/YRC/Events/new.jpg"], start_time: "08:00" } });
+    expect(missingMedia).toHaveBeenCalledWith(["/YRC/Events/new.jpg"]);
+  });
+
+  it("writes only the changed columns", async () => {
+    eventsWorld([TRAIL]);
+    const result = await run("update_event", {
+      slug: TRAIL.slug,
+      changes: { start_time: "08:00", city: "Munich", remove_from_gallery: ["/YRC/Events/trail-1.jpg"] },
+      apply_to_following_weeks: false,
+    });
+    const [update] = writes("update");
+    expect(Object.keys(update).sort()).toEqual(["gallery", "start_time", "updated_at"]);
+    expect(update).toMatchObject({ start_time: "08:00", gallery: [] });
+    expect(result).toEqual({ updated: TRAIL.slug, url: `/events/${TRAIL.slug}`, fields: ["start_time", "gallery"] });
+  });
+
+  it("adds and removes the route", async () => {
+    const path = "routes/00000000-0000-4000-8000-000000000001.gpx";
+    loadGpxRoute.mockResolvedValue({ path, line: [[1, 2], [3, 4]], km: 9.8 });
+    eventsWorld([TRAIL]);
+    const added = await prepare("update_event", { slug: TRAIL.slug, changes: { route_gpx_path: path } });
+    // The event has a distance already: the route doesn't overwrite it.
+    expect(added.preview).toMatchObject({ changes: [{ field: "route", before: null, after: "new GPX route (9.8 km)" }] });
+    await expect(prepare("update_event", { slug: TRAIL.slug, changes: { remove_route: true } })).rejects.toThrow(/Nothing would change/);
+    eventsWorld([{ ...TRAIL, route_gpx_path: "routes/old.gpx", route_line: [[1, 2], [3, 4]] }]);
+    await run("update_event", { slug: TRAIL.slug, changes: { remove_route: true } });
+    expect(writes("update")[0]).toMatchObject({ route_gpx_path: null, route_line: null });
+  });
+});
+
+describe("get_event, duplicate_event, delete_event", () => {
+  it("get_event gives times as HH:MM, links, later weeks and the issues to fix", async () => {
+    eventsWorld([{ ...TRAIL, gallery: [{ src: "/YRC/Events/clip.mp4", type: "video" }] }]);
+    const result = (await run("get_event", { slug: TRAIL.slug })) as Row;
+    expect(result).toMatchObject({
+      start_time: "08:30",
+      date_label: "Sat 9 Jan 2027",
+      url: `/events/${TRAIL.slug}`,
+      admin_url: `/admin/events/${EVENT_ID}`,
+      has_route: false,
+      later_weeks_in_series: [],
+      issues: ["1 gallery video has no poster image (the gallery card needs a still)."],
+    });
+    expect(result).not.toHaveProperty("route_line");
+  });
+
+  it("duplicate_event checks the new slug, previews, and copies without the old series", async () => {
+    eventsWorld([{ ...TRAIL, end_date: "2027-01-10", recurrence: "weekly", series_slug: "trail-session" }]);
+    await expect(
+      prepare("duplicate_event", { slug: TRAIL.slug, new_slug: TRAIL.slug, new_event_date: "2027-02-06" }),
+    ).rejects.toThrow(/already used/);
+    const { summary } = await prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "Trail Camp", new_event_date: "2027-02-06" });
+    expect(summary).toBe("Copy “Trail Session” to Sat 6 – Sun 7 Feb 2027 as /events/trail-camp");
+    await run("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-camp", new_event_date: "2027-02-06" });
+    const [insert] = writes("insert");
+    // A copy of a weekly run is a one-off unless asked for.
+    expect(insert).toMatchObject({ slug: "trail-camp", event_date: "2027-02-06", end_date: "2027-02-07", is_past: false, recurrence: null });
+    for (const key of ["id", "series_slug", "created_at", "updated_at"]) expect(insert).not.toHaveProperty(key);
+    const weekly = await prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-camp-20270206", new_event_date: "2027-02-06", weekly: true });
+    expect(weekly.preview).toMatchObject({ kind: "event-duplicate", to: { slug: "trail-camp-20270206", weekly: true } });
+    await expect(
+      prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-session-20270206", new_event_date: "2027-02-06", weekly: true }),
+    ).rejects.toThrow(/already a weekly series/);
+    await expect(
+      prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-camp-20260103", new_event_date: "2026-01-03", weekly: true }),
+    ).rejects.toThrow(/can't start in the past/);
+  });
+
+  it("delete_event refuses the newest week of a weekly run alone (the site would add it back)", async () => {
+    const week = (date: string, recurrence: string | null = "weekly") => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence, series_slug: "trail-session" });
+    eventsWorld([week("2027-01-09"), week("2027-01-16")]);
+    await expect(prepare("delete_event", { slug: "trail-session-20270116" })).rejects.toThrow(/newest week of its weekly run/);
+    await expect(run("delete_event", { slug: "trail-session-20270116" })).rejects.toThrow(/newest week/);
+    await expect(prepare("delete_event", { slug: "trail-session-20270109" })).resolves.toMatchObject({ preview: { kind: "event-delete" } });
+    // The run ended (the week before isn't weekly any more): it sticks.
+    eventsWorld([week("2027-01-09", null), week("2027-01-16", null)]);
+    await expect(run("delete_event", { slug: "trail-session-20270116" })).resolves.toEqual({ deleted: "trail-session-20270116" });
+  });
+
+  it("delete_event says how many registrations and check-ins go with it", async () => {
+    eventsWorld([TRAIL]);
+    const { summary, preview } = await prepare("delete_event", { slug: TRAIL.slug });
+    expect(summary).toBe("DELETE “Trail Session” (Sat 9 Jan 2027) with 12 registrations and 1 check-in. Irreversible.");
+    expect(preview).toMatchObject({ kind: "event-delete", registrations: 12, checkIns: 1 });
   });
 });

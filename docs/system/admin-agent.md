@@ -8,15 +8,28 @@
 - **The loop**: the provider-neutral loop is `src/lib/agent/loop.ts`.
   - Tools are declared without `execute`.
   - Read tools run immediately; any `mutates: true` call pauses for the admin to confirm.
-  - The server action is `src/lib/actions/agent.ts`.
+  - Before that, a tool's `prepare` checks the call the way the write will and builds the card's preview. An invalid call (bad time, taken slug, made-up photo path…) goes straight back to the model to fix, so the admin never confirms a change that can only fail.
+  - Instead of Confirm/Cancel the admin can reply: the pending changes are declined with a note (`REPLIED`, `src/lib/agent/notes.ts`) and the model revises.
+  - Guards: a step with nothing to show (no content, or reasoning only) or cut off mid tool call ends the turn with a message instead of repeating; repeated tool-call ids are renamed; a turn stops starting steps after 240 s (the route allows 300 s); a transcript with unanswered calls is repaired before the next message.
+  - The server action is `src/lib/actions/agent.ts`; the system prompt is `src/lib/agent/instructions.ts` (date calendar, event drafting and editing rules, the body template).
 - **Adding capabilities**: add them as tools; validate inputs and revalidate the affected paths.
 - **Participant and member tools**:
   - `find_members`.
   - `list_event_people`: confirmed, the waitlist with positions, checked in, walk-ins, capacity.
   - `register_member`, `cancel_registration`, `set_registration_status`, `check_in_member`, `undo_check_in`. These reuse the `participants-admin` actions; `set_registration_status` follows the waitlist rules in [admin](admin.md).
   - `adjust_points`.
-- **Events** take `capacity`; raising it promotes the waitlist.
-- **Approval cards** name the member/event (a tool's `summarize` may be async). `ToolContext.userId` is the acting admin.
-- **Uploads**: the composer's image button uploads to ImageKit and inserts the path.
-- **Privacy**: messages, including member names and email addresses, go to the chosen model provider. `/terms` says so ([SEO and legal](seo-and-legal.md)).
+- **Events: drafts and edits**.
+  - The admin drops everything at once (text, a flyer, photos, videos, a GPX, a .txt). `create_event` comes back as a draft of the event page (`EventDraftCard`, `src/components/admin-agent-preview.tsx`); `update_event` as a before/after list of only the fields that change.
+  - Input rules live in `src/lib/agent/event-input.ts` (pure, unit-tested): every column check of the `events` table before the DB, lenient formats models send (`7:45`, `"1,200"`, category labels, full ImageKit URLs, `changes` as a JSON string), and `eventIssues()`: the "Worth checking" list on cards and in `get_event`.
+  - Cover and gallery paths must exist on ImageKit (`src/lib/agent/media-check.ts`, a HEAD request; only a 404 refuses).
+  - `update_event` edits the gallery in place (`add_to_gallery`, `remove_from_gallery`) and takes a chat GPX (`route_gpx_path`) or `remove_route`.
+  - A new `event_date` moves `end_date` with it (the event keeps its length) unless the end date is given too, and a moved event's `is_past` follows its new dates (the lifecycle job only ever sets it).
+  - Weekly runs: only the changed fields go to the later upcoming weeks (`applyToFollowingWeeks(id, columns)`), counted from the week's new date; a week that is over keeps its change unless asked. A weekly run can't start in the past, and a new one (created, copied or a one-off made weekly) can't reuse another series' slug base. `duplicate_event` copies as a one-off unless `weekly: true`.
+  - `delete_event` refuses the newest week of a weekly run while the week before is weekly: the lifecycle job would add it back. The Agent ends the run first (recurrence none on the last week to keep).
+  - An event created with a date already over is saved as past.
+- **Capacity**: events take `capacity`; raising it promotes the waitlist.
+- **Approval cards** name the member/event (a tool's `summarize` may be async). `ToolContext.userId` is the acting admin. After Confirm, a lost server answer never brings the card back (the change may have run): the chat answers the call with `ANSWER_LOST` (`notes.ts`), its chip reads "May have run", and the model checks before proposing it again.
+- **Attachments** (`src/lib/agent/attachments.ts`): the browser uploads photos and videos (with a poster) to ImageKit and GPX files through `uploadAgentRoute` (the `event-routes` bucket, like the event form); text files go into the message. The message lists the paths under "Attached files:", and the chat shows them as thumbnails. The page never lets the browser open a dropped file itself (that would lose the chat), and the suggestion chips only send from an empty composer.
+- **Vision**: for models with `vision: true` (`models.ts`), the server fetches the attached pictures from ImageKit (resized JPEG, once per turn) and adds them to the model call, each after a line naming its path (`src/lib/agent/vision.ts`). A picture that can't be fetched is left out with a note; a provider refusing the request (a 4xx, also as the gateway's `GatewayError`) is retried once without pictures. The transcript itself stays text.
+- **Privacy**: messages, including member names and email addresses, and attached photos go to the chosen model provider. `/terms` says so ([SEO and legal](seo-and-legal.md)).
 - **Tests**: e2e runs the Agent in token-free test mode, with a scripted model and in-memory tools ([testing](testing.md)).

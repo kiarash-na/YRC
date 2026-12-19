@@ -10,6 +10,8 @@ export interface AgentModel {
   note: string;
   /** AI Gateway routing for this model (sent as providerOptions.gateway). */
   gateway?: AgentGatewayOptions;
+  /** Takes images: attached photos are shown to it (src/lib/agent/vision.ts). */
+  vision: boolean;
 }
 
 /**
@@ -31,23 +33,27 @@ export const AGENT_MODELS: readonly AgentModel[] = [
     id: "anthropic/claude-haiku-5.5",
     label: "Claude Haiku 5.5",
     note: "Anthropic · fast, careful with tools",
+    vision: true,
   },
   {
     id: "google/gemini-3.8-flash",
     label: "Gemini 3.8 Flash",
     note: "Google · latest Flash",
+    vision: true,
   },
   {
     id: "deepseek/deepseek-v4.1-flash",
     label: "DeepSeek V4.1 Flash",
-    note: "DeepSeek · cheapest",
+    note: "DeepSeek · cheapest, no images",
     gateway: OUTSIDE_CHINA,
+    vision: false,
   },
   {
     id: "deepseek/deepseek-v4-pro",
     label: "DeepSeek V4 Pro",
-    note: "DeepSeek · stronger reasoning",
+    note: "DeepSeek · stronger reasoning, no images",
     gateway: OUTSIDE_CHINA,
+    vision: false,
   },
 ];
 
@@ -64,4 +70,9 @@ export function agentModelLabel(id: string): string {
 /** Gateway routing options for an allowed model id, if it has any. */
 export function agentModelGateway(id: string): AgentGatewayOptions | undefined {
   return AGENT_MODELS.find((m) => m.id === id)?.gateway;
+}
+
+/** Whether an allowed model is shown the attached images. */
+export function agentModelVision(id: string): boolean {
+  return AGENT_MODELS.find((m) => m.id === id)?.vision ?? false;
 }

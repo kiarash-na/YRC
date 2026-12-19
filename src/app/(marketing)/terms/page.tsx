@@ -62,7 +62,7 @@ const RETENTION = {
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2026-12-04", label: "4 December 2026" };
+const LAST_UPDATED = { iso: "2026-12-19", label: "19 December 2026" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
@@ -469,7 +469,9 @@ function Privacy() {
         providers based outside China; requests never go to DeepSeek itself or
         to other providers in China). To carry out a task, the assistant may
         process member names, cities, email addresses, points, registration
-        details and newsletter addresses. It never acts on its own: every change needs an
+        details and newsletter addresses. Photos an organiser drops into the
+        assistant to build an event page (which may show members at a run) are
+        shown to the same provider. It never acts on its own: every change needs an
         organiser&apos;s confirmation, and members never interact with it.
       </LegalP>
       <LegalBasis>

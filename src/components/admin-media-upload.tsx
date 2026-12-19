@@ -37,7 +37,10 @@ export function useImageKitUpload(folder: string) {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function send(file: File, fileName = file.name): Promise<{ path: string; name: string } | null> {
+  async function send(
+    file: File,
+    fileName = file.name,
+  ): Promise<{ path: string; name: string; width?: number; height?: number } | null> {
     setProgress(0);
     try {
       const auth = await getImageKitUploadAuth();
@@ -59,7 +62,11 @@ export function useImageKitUpload(folder: string) {
         },
       });
       if (!result.filePath) throw new Error("ImageKit didn't return a file path.");
-      return { path: result.filePath, name: result.name ?? fileName };
+      return {
+        path: result.filePath,
+        name: result.name ?? fileName,
+        ...(result.width && result.height ? { width: result.width, height: result.height } : {}),
+      };
     } catch (err) {
       console.error("ImageKit upload failed:", err);
       setError("Upload failed. Check your connection and try again.");
@@ -82,35 +89,55 @@ export function useImageKitUpload(folder: string) {
     return send(file);
   }
 
-  /** Images or videos. Videos also get a poster frame (see capturePoster). */
+  /**
+   * Images or videos. Videos also get a poster frame (see capturePoster).
+   * `fileName` overrides the name ImageKit stores (e.g. without spaces).
+   */
   async function uploadMedia(
     file: File,
-  ): Promise<{ path: string; name: string; type: "image" | "video"; poster?: string } | null> {
+    fileName = file.name,
+  ): Promise<{
+    path: string;
+    name: string;
+    type: "image" | "video";
+    poster?: string;
+    width?: number;
+    height?: number;
+  } | null> {
     setError(null);
     if (file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name)) {
       if (file.size > MAX_IMAGE_BYTES) {
         setError(`${file.name} is over 20 MB. Export a smaller version and try again.`);
         return null;
       }
-      const result = await send(file);
+      const result = await send(file, fileName);
       return result && { ...result, type: "image" };
     }
-    if (file.type.startsWith("video/")) {
+    if (file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm)$/i.test(file.name)) {
       if (file.size > MAX_VIDEO_BYTES) {
         setError(`${file.name} is over 200 MB. Trim or compress it and try again.`);
         return null;
       }
-      const result = await send(file);
+      const result = await send(file, fileName);
       if (!result) return null;
       const still = await capturePoster(file);
-      const poster = still ? await send(still) : null;
-      return { ...result, type: "video", poster: poster?.path };
+      const poster = still ? await send(still, fileName.replace(/\.[^.]+$/, "") + "-poster.jpg") : null;
+      // The video is in; only its still is missing (the admin can add one).
+      if (still && !poster) setError(`${file.name} is uploaded, but its poster image isn't. Add one by hand.`);
+      return {
+        ...result,
+        type: "video",
+        poster: poster?.path,
+        // ImageKit may not report a clip's size; its poster has the same shape.
+        width: result.width ?? poster?.width,
+        height: result.height ?? poster?.height,
+      };
     }
     setError("Choose a photo or a video.");
     return null;
   }
 
-  return { uploadImage, uploadMedia, progress, uploading: progress !== null, error };
+  return { uploadImage, uploadMedia, progress, uploading: progress !== null, error, clearError: () => setError(null) };
 }
 
 /**

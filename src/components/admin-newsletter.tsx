@@ -522,7 +522,9 @@ function SubscribersCard({ loaded, run, pending }: { loaded: Loaded<Subscribers>
           <p className="text-body-small text-muted-foreground">No subscribers yet.</p>
         )}
         {data && data.subscribers.length > 0 && (
-          <div className="overflow-x-auto">
+          // relative: the sr-only "Actions" heading is absolutely positioned and
+          // would otherwise widen the page past the scroll box on a phone.
+          <div className="relative overflow-x-auto">
             <table className="w-full text-body-small">
               <thead className="text-left text-caption text-muted-foreground">
                 <tr className="border-b border-border">

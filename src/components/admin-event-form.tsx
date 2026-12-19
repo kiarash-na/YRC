@@ -4,6 +4,7 @@ import { MediaUploadField } from "@/components/admin-media-upload";
 import { Input } from "@/components/ui/input";
 import type { ActionResult } from "@/lib/action-result";
 import { EVENT_CATEGORIES, EVENT_CATEGORY_LABELS, routeGpxUrl } from "@/lib/content-shared";
+import { BODY_TEMPLATE } from "@/lib/event-template";
 
 interface EventFormProps {
   action: (formData: FormData) => Promise<ActionResult>;
@@ -37,43 +38,6 @@ interface EventFormProps {
     body: string;
   };
 }
-
-/**
- * Starting point for a new event's "Explore the details" body — the agreed
- * event-page structure (see the trail and technique sessions). Lists whose
- * items start with a **HH:MM** time render as a timeline; the list under a
- * "Pack your kit" / "Bring along" heading renders as a checklist; a closing
- * "> …" line is the sign-off.
- */
-const BODY_TEMPLATE = `### YRC Community Session · City · 1 January 2027
-
-Join us for **X km** of … Expect … followed by coffee and an easy catch-up.
-
-## The session
-
-We kick off with a proper warm-up, then …
-
-## Meet & move
-
-- **07:45** · **Meeting point:** meet the crew.
-- **08:00** · **Let's move:** start the session.
-- **09:15** · **Coffee time:** grab a cup and settle in together.
-
-## Is this your kind of morning?
-
-You …
-
-## Pack your kit
-
-- Running shoes and weather-appropriate layers
-- Water
-
-## The finish line? Coffee.
-
-After the session, we'll settle in for coffee at …
-
-> Come for the run. Stay for the coffee.
-`;
 
 const labelClass = "text-caption font-medium";
 const textareaClass =
@@ -225,18 +189,34 @@ export function AdminEventForm({ action, event }: EventFormProps) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="meeting_point" className={labelClass}>Meeting point</label>
-            <Input id="meeting_point" name="meeting_point" defaultValue={event?.meeting_point ?? ""} />
+            {/* One place per line (e.g. a train meet and a car meet); the brief links each. */}
+            <textarea
+              id="meeting_point"
+              name="meeting_point"
+              rows={2}
+              maxLength={500}
+              defaultValue={event?.meeting_point ?? ""}
+              className={textareaClass}
+            />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="finish_point" className={labelClass}>Finish point</label>
-            <Input id="finish_point" name="finish_point" placeholder="Same as meeting point" defaultValue={event?.finish_point ?? ""} />
+            <textarea
+              id="finish_point"
+              name="finish_point"
+              rows={1}
+              maxLength={500}
+              placeholder="Same as meeting point"
+              defaultValue={event?.finish_point ?? ""}
+              className={textareaClass}
+            />
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="distance_km" className={labelClass}>Distance (km)</label>
-            <Input id="distance_km" name="distance_km" type="number" step="0.1" min={0} defaultValue={event?.distance_km ?? ""} />
+            <Input id="distance_km" name="distance_km" type="number" step="0.01" min={0} defaultValue={event?.distance_km ?? ""} />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="elevation_gain_m" className={labelClass}>Elevation gain (m)</label>

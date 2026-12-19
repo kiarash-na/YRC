@@ -1,7 +1,11 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Content } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 
-import { DECLINED, type LoopTool } from "@/lib/agent/loop";
+import { parseMessage } from "@/lib/agent/attachments";
+import { draftFromRow, draftOf, eventIssues, normalizeEventInput, updateChangesOf } from "@/lib/agent/event-input";
+import { eventDateLabel, type FieldChange } from "@/lib/agent/event-preview";
+import type { LoopTool } from "@/lib/agent/loop";
+import { DECLINED, REPLIED } from "@/lib/agent/notes";
 
 /**
  * Deterministic stand-ins for the Agent in token-free tests:
@@ -13,6 +17,11 @@ import { DECLINED, type LoopTool } from "@/lib/agent/loop";
  * Script (latest user message → model action):
  *   "upcoming" / "list events"          → call list_events
  *   create … event called "<title>"     → call create_event {title}
+ *   "draft the event"                   → call create_event with a full draft
+ *                                         (cover = the first attached photo)
+ *   call it "<title>"                   → the same full draft, retitled
+ *   "bad draft"                         → a draft with an impossible start time
+ *   "fix the trail"                     → call update_event on the trail session
  *   "two changes"                       → call create_event twice in one step
  *   "which model"                       → reply with the model id
  *   "crash"                             → the model call fails
@@ -60,6 +69,8 @@ function summarise(prompt: Prompt): string {
     const value = typeof output.value === "string" ? output.value : JSON.stringify(output.value);
     if (output.type === "error-text" && value === DECLINED) {
       lines.push(`Okay, I didn't run ${part.toolName}.`);
+    } else if (output.type === "error-text" && value === REPLIED) {
+      lines.push("Noted your reply.");
     } else if (output.type.startsWith("error")) {
       lines.push(`${part.toolName} failed: ${value}`);
     } else if (part.toolName === "list_events") {
@@ -72,6 +83,9 @@ function summarise(prompt: Prompt): string {
     } else if (part.toolName === "create_event") {
       const created = JSON.parse(value) as { title: string; slug: string };
       lines.push(`Created **${created.title}**: /events/${created.slug}`);
+    } else if (part.toolName === "update_event") {
+      const updated = JSON.parse(value) as { slug: string };
+      lines.push(`Saved: /events/${updated.slug}`);
     } else {
       lines.push(`${part.toolName} done.`);
     }
@@ -91,6 +105,20 @@ function respond(prompt: Prompt, modelId: string): LanguageModelV4Content[] {
       text("Two drafts coming up."),
       toolCall("create_event", { title: "Alpha Run" }),
       toolCall("create_event", { title: "Beta Run" }),
+    ];
+  }
+  const cover = parseMessage(message).attachments.find((a) => a.kind === "image")?.path;
+  if (lower.includes("draft the event")) return [toolCall("create_event", fullDraft({ cover }))];
+  const retitle = message.match(/call it "([^"]+)"/i);
+  if (retitle) return [text("Got it, revising."), toolCall("create_event", fullDraft({ title: retitle[1] }))];
+  if (lower.includes("bad draft")) return [toolCall("create_event", fullDraft({ start_time: "25:00" }))];
+  if (lower.includes("fix the trail")) {
+    return [
+      text("Two fixes for the trail session."),
+      toolCall("update_event", {
+        slug: "trail-session-20270109",
+        changes: { start_time: "08:00:00", add_to_gallery: [{ src: "/YRC/Events/e2e/trail-2.jpg" }] },
+      }),
     ];
   }
   const create = message.match(/event called "([^"]+)"/i);
@@ -116,6 +144,30 @@ export function scriptedAgentModel(modelId: string): LanguageModelV4 {
   });
 }
 
+/** A complete create_event input, as a model would send it from a dump. */
+function fullDraft(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const title = String(overrides.title ?? "Sunrise Trail Morning");
+  return {
+    title,
+    slug: `${slugify(title)}-20270116`,
+    excerpt: "Fourteen kilometres of forest trail, then coffee by the lake.",
+    cover: "/YRC/Community/IMG_2469.JPG",
+    event_date: "2027-01-16",
+    location: "Kochel train station",
+    city: "Kochel am See",
+    category: "Trail run",
+    start_time: "8:15",
+    duration_minutes: 120,
+    meeting_point: "Munich Hbf, platform 27 (07:05 train)\nKochel station (08:00, by car)",
+    distance_km: 14,
+    capacity: 20,
+    overview: "**14 km** of trail on **Saturday 16 January**. **Meet at 08:00** at Kochel station.",
+    body: "### Sunrise Trail Morning · Kochel am See\n\nJoin us for **14 km** of forest trail.\n\n## Meet & move\n\n- **08:00** · **Kochel station:** meet the crew.\n- **08:15** · **Let's move:** up into the forest.\n\n> Come for the run. Stay for the coffee.",
+    gallery: [{ src: "/YRC/Events/e2e/clip.mp4", type: "video" }],
+    ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined)),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // fixture tools (in-memory; reset per server process)
 // ---------------------------------------------------------------------------
@@ -127,6 +179,27 @@ const fixtureEvents: { title: string; slug: string }[] = [
 
 const slugify = (title: string) =>
   title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "event";
+
+/** The one event the update fixture edits, as get_event would read it. */
+const trailSession: Record<string, unknown> = {
+  id: "00000000-0000-4000-8000-00000000e2e1",
+  slug: "trail-session-20270109",
+  title: "Trail Session",
+  excerpt: "Hills and coffee.",
+  cover: "/YRC/Events/e2e/trail-1.jpg",
+  event_date: "2027-01-09",
+  location: "Isar trails",
+  city: "Munich",
+  category: "trail",
+  start_time: "08:30:00",
+  meeting_point: "Thalkirchen",
+  duration_minutes: 90,
+  overview: "**10 km** of trail.",
+  body: "## Meet & move\n\n- **08:00** · **Meet:** say hi.",
+  gallery: [{ src: "/YRC/Events/e2e/trail-1.jpg", type: "image" }],
+};
+
+const E2E_TODAY = "2026-12-01";
 
 export function fixtureAgentTools(): Map<string, LoopTool> {
   const tools: LoopTool[] = [
@@ -145,17 +218,57 @@ export function fixtureAgentTools(): Map<string, LoopTool> {
         type: "object",
         properties: { title: { type: "string" } },
         required: ["title"],
-        additionalProperties: false,
+        additionalProperties: true,
       },
       mutates: true,
       summarize: (input) => `Create event "${String(input.title)}"`,
+      // A full draft goes through the real checks and preview (no database).
+      prepare: async (input) => {
+        if (Object.keys(input).length === 1) return { summary: `Create event "${String(input.title)}"` };
+        const draft = draftOf(normalizeEventInput(input, "create").fields);
+        const dateLabel = eventDateLabel(draft.event_date, draft.end_date);
+        return {
+          summary: `Create event “${draft.title}” on ${dateLabel} (/events/${draft.slug})`,
+          preview: { kind: "event-create", draft, dateLabel, issues: eventIssues(draft, { today: E2E_TODAY, isNew: true }) },
+        };
+      },
       run: async (input) => {
         const title = String(input.title ?? "").trim();
         if (!title) throw new Error('"title" is required.');
-        const event = { title, slug: slugify(title) };
+        const event = { title, slug: typeof input.slug === "string" ? input.slug : slugify(title) };
         fixtureEvents.push(event);
         return event;
       },
+    },
+    {
+      name: "update_event",
+      description: "Change an event.",
+      inputSchema: { type: "object", properties: { slug: { type: "string" } }, required: ["slug"], additionalProperties: true },
+      mutates: true,
+      summarize: (input) => `Update event ${String(input.slug)}`,
+      prepare: async (input) => {
+        const before = draftFromRow(trailSession);
+        const { fields, galleryAdd } = normalizeEventInput(updateChangesOf(input), "update");
+        if (galleryAdd) fields.gallery = [...before.gallery, ...galleryAdd];
+        const changes = Object.entries(fields)
+          .filter(([key, value]) => JSON.stringify((before as unknown as Record<string, unknown>)[key]) !== JSON.stringify(value))
+          .map(([field, after]) => ({ field, before: (before as unknown as Record<string, unknown>)[field], after }) as FieldChange);
+        const after = { ...before, ...fields };
+        return {
+          summary: `Update “${before.title}”: ${changes.map((c) => c.field).join(", ")}`,
+          preview: {
+            kind: "event-update",
+            slug: before.slug,
+            title: before.title,
+            dateLabel: eventDateLabel(before.event_date),
+            cover: before.cover,
+            changes,
+            following: [],
+            issues: eventIssues(after, { today: E2E_TODAY }),
+          },
+        };
+      },
+      run: async (input) => ({ updated: input.slug, slug: input.slug }),
     },
   ];
   return new Map(tools.map((t) => [t.name, t]));

@@ -7,8 +7,9 @@ import { finishFormAction } from "@/lib/actions/form-redirect";
 import { requireAdmin } from "@/lib/admin";
 import { normalizeEventGallery } from "@/lib/content-shared";
 import { notifyPromotions } from "@/lib/event-emails";
+import { EVENT_DB_ERRORS } from "@/lib/agent/event-input";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
-import { lineLengthKm, parseGpx, simplifyLine } from "@/lib/gpx";
+import { storeGpxRoute } from "@/lib/event-route";
 import { isLedgerOnlyAction } from "@/lib/points-ledger";
 
 /**
@@ -62,8 +63,8 @@ function eventPayload(formData: FormData) {
     recurrence: recurrence === "weekly" ? "weekly" : null,
     start_time: /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(startTime) ? startTime : null,
     duration_minutes: Number.isNaN(durationMinutes) ? null : durationMinutes,
-    meeting_point: str(formData, "meeting_point", 200) || null,
-    finish_point: str(formData, "finish_point", 200) || null,
+    meeting_point: str(formData, "meeting_point", 500).replace(/\r\n?/g, "\n") || null,
+    finish_point: str(formData, "finish_point", 500).replace(/\r\n?/g, "\n") || null,
     distance_km: Number.isNaN(distanceKm) ? null : distanceKm,
     // Only forms that show the Capacity field send it; others keep the value.
     ...(formData.has("capacity") ? { capacity: capacityField(formData) } : {}),
@@ -76,14 +77,6 @@ function eventPayload(formData: FormData) {
     body: str(formData, "body", 100_000),
   };
 }
-
-/** How an events insert/update failure reads in the toast. */
-const EVENT_DB_ERRORS = {
-  unique: "That slug is already taken. Choose another one.",
-  events_duration_minutes_check: "Duration must be between 5 minutes and 3 days.",
-  events_distance_km_check: "Distance must be more than 0 km.",
-  events_elevation_gain_m_check: "Elevation gain can't be negative.",
-};
 
 /** Spots for the event; empty = unlimited (null). */
 function capacityField(formData: FormData): number | null {
@@ -114,18 +107,15 @@ function galleryField(formData: FormData) {
   }
 }
 
-const ROUTE_BUCKET = "event-routes";
-const MAX_GPX_BYTES = 4 * 1024 * 1024; // matches the bucket's file_size_limit
-
 type AdminClient = Awaited<ReturnType<typeof requireAdmin>>["admin"];
 
 /**
  * Route columns from the form: a new GPX upload (parsed, simplified and
- * stored in the public `event-routes` bucket) or the "remove route" box.
- * `fields` is {} when the route is untouched. A bad file leaves the route
- * as it was and is reported in `error`, so the rest of the event still
- * saves. When the distance field was left blank, it is filled from the
- * track length.
+ * stored in the public `event-routes` bucket, src/lib/event-route.ts) or the
+ * "remove route" box. `fields` is {} when the route is untouched. A bad file
+ * leaves the route as it was and is reported in `error`, so the rest of the
+ * event still saves. When the distance field was left blank, it is filled
+ * from the track length.
  */
 async function routeFields(
   admin: AdminClient,
@@ -137,34 +127,13 @@ async function routeFields(
   }
   const file = formData.get("route_gpx");
   if (!(file instanceof File) || file.size === 0) return { fields: {} };
-  if (file.size > MAX_GPX_BYTES || !/\.gpx$/i.test(file.name)) {
-    console.error("route upload rejected:", file.name, file.size);
-    return { fields: {}, error: "The route must be a .gpx file of at most 4 MB." };
-  }
-
-  const xml = await file.text();
-  const line = parseGpx(xml);
-  if (line.length < 2) {
-    console.error("route upload has no track/route points:", file.name);
-    return { fields: {}, error: "That GPX file has no track or route points." };
-  }
-
-  const path = `routes/${crypto.randomUUID()}.gpx`;
-  const { error } = await admin.storage
-    .from(ROUTE_BUCKET)
-    .upload(path, xml, { contentType: "application/gpx+xml", upsert: false });
-  if (error) {
-    console.error("route upload failed:", error.message);
-    return { fields: {}, error: "The GPX file couldn't be stored. Try again." };
-  }
-
+  const stored = await storeGpxRoute(admin, file);
+  if (!stored.ok) return { fields: {}, error: stored.error };
   return {
     fields: {
-      route_gpx_path: path,
-      route_line: simplifyLine(line),
-      ...(distanceKm == null
-        ? { distance_km: Math.round(lineLengthKm(line) * 10) / 10 || null }
-        : {}),
+      route_gpx_path: stored.route.path,
+      route_line: stored.route.line,
+      ...(distanceKm == null ? { distance_km: stored.route.km } : {}),
     },
   };
 }

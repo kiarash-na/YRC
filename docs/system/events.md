@@ -50,11 +50,11 @@ This is the agreed structure; reuse it for every event.
   - A closing `> …` line → the coffee sign-off.
   - `##` sections render as h3 with dividers.
   - MDX comments (`{/* … */}`) are stripped before rendering (`stripMdxComments`, `src/components/mdx.tsx`).
-- New events start from `BODY_TEMPLATE` in `admin-event-form.tsx`.
+- New events start from `BODY_TEMPLATE` in `src/lib/event-template.ts` (the event form and the Agent share it).
 - **Brief fields**:
   - `start_time`: when the session starts moving. Meet times live in the "Meet & move" timeline and the overview.
   - `duration_minutes`: the session length.
-  - `meeting_point`: may list several places, one per line (for example a train meet and a car meet).
+  - `meeting_point`: may list several places, one per line (for example a train meet and a car meet); the form field is a textarea for that.
   - `finish_point`: links to Maps too.
 - **Gallery** (`src/components/event-gallery.tsx`): shadcnblocks gallery4, adapted.
   - An Embla carousel aligned to the page column, bleeding off to the right.

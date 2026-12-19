@@ -40,21 +40,28 @@ const SHARED_COLUMNS = [
   "capacity",
 ] as const;
 
+/** Whether a column is copied to the following weeks (dates, slugs and ids never are). */
+export const isSharedColumn = (column: string) => (SHARED_COLUMNS as readonly string[]).includes(column);
+
 /**
- * Copies a week's content to the upcoming weeks after it in its series.
+ * Copies a week's content to the upcoming weeks after it in its series:
+ * every shared column (the admin form saves the whole week), or only
+ * `columns` (the Agent's edit, so per-week tweaks elsewhere survive).
  * Returns the slugs it updated (already revalidated).
  */
-export async function applyToFollowingWeeks(eventId: string): Promise<string[]> {
+export async function applyToFollowingWeeks(eventId: string, columns?: readonly string[]): Promise<string[]> {
+  const copied = columns ? SHARED_COLUMNS.filter((column) => columns.includes(column)) : [...SHARED_COLUMNS];
+  if (copied.length === 0) return [];
   const admin = createAdminClient();
   const { data: source } = await admin
     .from("events")
-    .select(`series_slug, event_date, ${SHARED_COLUMNS.join(", ")}`)
+    .select(`series_slug, event_date, ${copied.join(", ")}`)
     .eq("id", eventId)
     .maybeSingle();
   const row = source as Record<string, unknown> | null;
   if (!row?.series_slug) return [];
 
-  const shared = Object.fromEntries(SHARED_COLUMNS.map((column) => [column, row[column]]));
+  const shared = Object.fromEntries(copied.map((column) => [column, row[column]]));
   const { data, error } = await admin
     .from("events")
     .update({ ...shared, updated_at: new Date().toISOString() })

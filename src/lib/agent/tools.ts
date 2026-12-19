@@ -9,15 +9,43 @@ import {
   adminUndoCheckIn,
 } from "@/lib/actions/participants-admin";
 import { getAuthEmails } from "@/lib/admin-users";
-import { EVENT_CATEGORIES, normalizeEventGallery } from "@/lib/content-shared";
+import { EVENT_CATEGORIES, type EventMedia } from "@/lib/content-shared";
 import { notifyPromotions } from "@/lib/event-emails";
 import * as newsletter from "@/lib/newsletter";
 import { renderNewsletterHtml, withoutUnsubscribePlaceholder } from "@/lib/newsletter-template";
+import { ToolInputError } from "@/lib/agent/errors";
+import {
+  EVENT_DB_ERRORS,
+  REQUIRED_EVENT_FIELDS,
+  draftFromRow,
+  draftOf,
+  editedGallery,
+  eventIssues,
+  normalizeEventInput,
+  normalizeTime,
+  slugify,
+  updateChangesOf,
+  validDate,
+  type EventInput,
+} from "@/lib/agent/event-input";
+import { missingMedia } from "@/lib/agent/media-check";
+import {
+  EVENT_FIELD_LABELS,
+  eventDateLabel,
+  type ChangePreview,
+  type EventDraft,
+  type EventFieldKey,
+  type FieldChange,
+  type RoutePreview,
+} from "@/lib/agent/event-preview";
 import type { LoopTool } from "@/lib/agent/loop";
 import { eventPeople, matchMembers, memberHit, memberSearchWords, type MemberRow } from "@/lib/agent/people";
-import { buildParticipants, displayName, type AttendanceInput, type RegistrationInput } from "@/lib/participants";
+import { addDays, berlinToday, buildParticipants, displayName, type AttendanceInput, type RegistrationInput } from "@/lib/participants";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
+import { applyToFollowingWeeks, isSharedColumn, openWeeklyDates } from "@/lib/event-series";
+import { loadGpxRoute } from "@/lib/event-route";
+
+export { ToolInputError };
 
 /**
  * Tools for the admin Agent. Server-only — executors use the service-role
@@ -42,6 +70,8 @@ export interface AgentTool {
   mutates: boolean;
   /** One line shown on the approval card (may look up names for ids). */
   summarize: (input: Input) => string | Promise<string>;
+  /** Mutating tools: check the call and build its approval card (see LoopTool.prepare). */
+  prepare?: (input: Input) => Promise<{ summary: string; preview?: ChangePreview }>;
   run: (input: Input, ctx: ToolContext) => Promise<unknown>;
 }
 
@@ -52,7 +82,6 @@ export interface ToolContext {
   userId: string;
 }
 
-export class ToolInputError extends Error {}
 
 // ---------------------------------------------------------------------------
 // input helpers
@@ -76,9 +105,6 @@ function num(input: Input, key: string): number | undefined {
   return n;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const SLUG_RE = /^[a-z0-9-]+$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -88,9 +114,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ADMIN_ADJUSTMENT = "admin_adjustment";
 
 /** Log a Supabase error; the model gets a human sentence, never the raw one. */
-function dbFailure(what: string, error: { code?: string | null; message?: string | null }): never {
+function dbFailure(
+  what: string,
+  error: { code?: string | null; message?: string | null },
+  overrides?: Record<string, string>,
+): never {
   console.error(`agent ${what} failed:`, error.code, error.message);
-  throw new ToolInputError(dbErrorMessage(error));
+  throw new ToolInputError(dbErrorMessage(error, overrides));
 }
 
 /** `member_id` from find_members (profile id = auth user id). */
@@ -98,16 +128,6 @@ function memberIdOf(input: Input): string {
   const id = str(input, "member_id", 100, true)!;
   if (!UUID_RE.test(id)) throw new ToolInputError('"member_id" must be a member id from find_members.');
   return id;
-}
-
-/** Spots on an event: a whole number 1–10000, or null = unlimited. */
-function capacityOf(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
-  if (!Number.isInteger(n) || n < 1 || n > 10_000) {
-    throw new ToolInputError("capacity must be a whole number from 1 to 10000, or null for unlimited.");
-  }
-  return n;
 }
 
 /** A manual point adjustment: a non-zero whole number, at most ±10000. */
@@ -203,7 +223,10 @@ function revalidateEventPaths(slug?: string) {
   for (const path of ["/", "/events", "/events/all", "/events/past", "/admin/events"]) {
     revalidatePath(path);
   }
-  if (slug) revalidatePath(`/events/${slug}`);
+  if (slug) {
+    revalidatePath(`/events/${slug}`);
+    revalidatePath(`/events/${slug}/calendar.ics`);
+  }
 }
 
 async function eventIdBySlug(slug: string): Promise<{ id: string; slug: string }> {
@@ -217,113 +240,6 @@ async function eventIdBySlug(slug: string): Promise<{ id: string; slug: string }
   return data;
 }
 
-/** Event fields shared by create/update; only keys present in input. */
-const EVENT_FIELD_SCHEMA = {
-  title: { type: "string" },
-  slug: { type: "string", description: "URL slug, lowercase a-z 0-9 and dashes" },
-  excerpt: { type: "string", description: "One or two sentence summary" },
-  cover: { type: "string", description: "ImageKit path, e.g. /YRC/Community/IMG_2469.JPG" },
-  event_date: { type: "string", description: "YYYY-MM-DD" },
-  end_date: { type: ["string", "null"], description: "YYYY-MM-DD for multi-day events" },
-  location: { type: "string" },
-  city: { type: "string" },
-  category: { type: "string", enum: [...EVENT_CATEGORIES] },
-  registration_url: { type: ["string", "null"], description: "External sign-up link, if any" },
-  recurrence: { type: ["string", "null"], enum: ["weekly", null] },
-  start_time: { type: ["string", "null"], description: "HH:MM, local time" },
-  duration_minutes: { type: ["integer", "null"] },
-  meeting_point: { type: ["string", "null"] },
-  finish_point: { type: ["string", "null"] },
-  capacity: {
-    type: ["integer", "null"],
-    description:
-      "Confirmed spots, 1–10000; null = unlimited. When full, new sign-ups join the waitlist; raising it moves the first people on the waitlist up (they're emailed).",
-  },
-  distance_km: { type: ["number", "null"] },
-  elevation_gain_m: { type: ["integer", "null"] },
-  route_notes: { type: ["string", "null"] },
-  what_to_bring: { type: ["string", "null"] },
-  coach_tips: { type: ["string", "null"] },
-  overview: {
-    type: ["string", "null"],
-    description: "2–3 short Markdown lines shown under the at-a-glance icons: what, when, how far, where to meet. **Bold** the key facts.",
-  },
-  gallery: {
-    type: "array",
-    description: "Full replacement list of gallery media (order = display order). Videos need a poster image path.",
-    items: {
-      type: "object",
-      properties: {
-        src: { type: "string", description: "ImageKit path, e.g. /YRC/Events/x/IMG_1.mov" },
-        type: { type: "string", enum: ["image", "video"] },
-        poster: { type: "string", description: "ImageKit path of a still, for videos" },
-        alt: { type: "string", description: "Short description for screen readers" },
-      },
-      required: ["src"],
-      additionalProperties: false,
-    },
-  },
-  body: {
-    type: "string",
-    description:
-      "\"Explore the details\" in Markdown: optional `### kicker` line, an intro paragraph, then `## The session`, `## Meet & move` (list items starting with **HH:MM** render as a timeline), `## Pack your kit` (list renders as a checklist) and a closing `> sign-off` line.",
-  },
-} as const;
-
-function eventFields(input: Input): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const has = (k: string) => Object.prototype.hasOwnProperty.call(input, k);
-  for (const key of ["title", "excerpt", "cover", "location", "city"]) {
-    if (has(key)) out[key] = str(input, key, key === "excerpt" ? 500 : 200, true);
-  }
-  if (has("slug")) {
-    const slug = str(input, "slug", 200, true)!;
-    if (!SLUG_RE.test(slug)) throw new ToolInputError("slug may only contain a-z, 0-9 and dashes.");
-    out.slug = slug;
-  }
-  for (const key of ["event_date", "end_date"]) {
-    if (!has(key)) continue;
-    const value = str(input, key, 10, key === "event_date") ?? null;
-    if (value && !DATE_RE.test(value)) throw new ToolInputError(`${key} must be YYYY-MM-DD.`);
-    out[key] = value;
-  }
-  if (has("category")) {
-    const category = str(input, "category", 20, true)!;
-    if (!(EVENT_CATEGORIES as readonly string[]).includes(category)) {
-      throw new ToolInputError(`category must be one of: ${EVENT_CATEGORIES.join(", ")}.`);
-    }
-    out.category = category;
-  }
-  if (has("recurrence")) out.recurrence = input.recurrence === "weekly" ? "weekly" : null;
-  if (has("start_time")) {
-    const t = str(input, "start_time", 5) ?? null;
-    if (t && !TIME_RE.test(t)) throw new ToolInputError("start_time must be HH:MM.");
-    out.start_time = t;
-  }
-  for (const key of ["duration_minutes", "elevation_gain_m"]) {
-    if (has(key)) {
-      const n = num(input, key);
-      out[key] = n == null ? null : Math.round(n);
-    }
-  }
-  if (has("capacity")) out.capacity = capacityOf(input.capacity);
-  if (has("distance_km")) {
-    const n = num(input, "distance_km");
-    if (n != null && n <= 0) throw new ToolInputError("distance_km must be > 0.");
-    out.distance_km = n ?? null;
-  }
-  for (const key of ["registration_url", "meeting_point", "finish_point", "route_notes", "what_to_bring", "coach_tips"]) {
-    if (has(key)) out[key] = str(input, key, 500) ?? null;
-  }
-  if (has("overview")) out.overview = str(input, "overview", 2000) ?? null;
-  if (has("gallery")) {
-    if (!Array.isArray(input.gallery)) throw new ToolInputError("gallery must be an array.");
-    out.gallery = normalizeEventGallery(input.gallery);
-  }
-  if (has("body")) out.body = str(input, "body", 100_000) ?? "";
-  return out;
-}
-
 const obj = (
   properties: Record<string, unknown>,
   required: string[] = [],
@@ -333,6 +249,317 @@ const obj = (
   required,
   additionalProperties: false,
 });
+
+// ---------------------------------------------------------------------------
+// events: schema, lookups, checks and previews
+// ---------------------------------------------------------------------------
+
+const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type: [type, "null"], ...extra });
+
+const GALLERY_ITEM = {
+  type: "object",
+  properties: {
+    src: { type: "string", description: "ImageKit path of the photo or video, e.g. /YRC/Events/IMG_1.jpg" },
+    type: { type: "string", enum: ["image", "video"] },
+    poster: { type: "string", description: "Videos: ImageKit path of a still (the poster from the attachment list)" },
+    alt: { type: "string", description: "Short description for screen readers" },
+  },
+  required: ["src"],
+  additionalProperties: false,
+};
+
+/** Event fields shared by create/update (see src/lib/agent/event-input.ts for the rules). */
+const EVENT_FIELD_SCHEMA = {
+  title: { type: "string", description: 'Event name as shown on the site, e.g. "Sunday Long Run"' },
+  slug: {
+    type: "string",
+    description: "URL slug: lowercase a-z, 0-9 and dashes. Weekly runs end in -YYYYMMDD of their date.",
+  },
+  excerpt: { type: "string", description: "Tagline: one sentence (under 160 characters) for cards and under the title" },
+  cover: {
+    type: "string",
+    description: "ImageKit path of a photo (not a video), e.g. /YRC/Events/IMG_1.jpg. Prefer a landscape shot.",
+  },
+  event_date: { type: "string", description: "YYYY-MM-DD (Europe/Berlin)" },
+  end_date: nullable("string", { description: "YYYY-MM-DD, only for multi-day events" }),
+  location: { type: "string", description: 'Venue or area, e.g. "Englischer Garten, Chinese Tower"' },
+  city: { type: "string" },
+  category: { type: "string", enum: [...EVENT_CATEGORIES] },
+  registration_url: nullable("string", {
+    description:
+      'The event\'s Strava club event link: adds a "Join with Strava" button next to the site\'s own Register button (which always stays). Leave it out when there is none.',
+  }),
+  // A plain string enum: some providers refuse null inside enum.
+  recurrence: {
+    type: "string",
+    enum: ["weekly", "none"],
+    description: '"weekly" for a weekly run (the site keeps the next 6 weeks open), "none" for a one-off',
+  },
+  start_time: nullable("string", { description: "HH:MM, 24-hour, Berlin time: when the session starts moving" }),
+  duration_minutes: nullable("integer", { description: "Session length in minutes (5–4320)" }),
+  meeting_point: nullable("string", {
+    description: "Where to meet. Several places: one per line (e.g. a train meet and a car meet).",
+  }),
+  finish_point: nullable("string", { description: "Only when it differs from the meeting point" }),
+  capacity: nullable("integer", {
+    description:
+      "Confirmed spots, 1–10000; null = unlimited. When full, new sign-ups join the waitlist; raising it moves the first people on the waitlist up (they're emailed).",
+  }),
+  distance_km: nullable("number"),
+  elevation_gain_m: nullable("integer"),
+  route_notes: nullable("string", { description: "Route brief card: surface, loops, hills (≤ 500 characters)" }),
+  what_to_bring: nullable("string", { description: "Kit brief card (≤ 500 characters)" }),
+  coach_tips: nullable("string", { description: "Coach tips brief card (≤ 500 characters)" }),
+  overview: nullable("string", {
+    description:
+      "2–3 short Markdown lines under the at-a-glance icons: what, when, how far, where to meet. **Bold** the key facts.",
+  }),
+  gallery: {
+    type: "array",
+    description: "The full list of gallery media (order = display order). Videos need a poster.",
+    items: GALLERY_ITEM,
+  },
+  body: {
+    type: "string",
+    description: '"Explore the details" in Markdown, following the event body template in your instructions.',
+  },
+  route_gpx_path: {
+    type: "string",
+    description: 'The "routes/<id>.gpx" path of a GPX the admin attached: shows the route map (and fills the distance if not given).',
+  },
+  remove_route: { type: "boolean", description: "true removes the event's route map" },
+} as const;
+
+type EventRow = Record<string, unknown> & { id: string; slug: string; title: string; event_date: string };
+
+async function eventRow(slug: string): Promise<EventRow> {
+  const { data, error } = await createAdminClient().from("events").select("*").eq("slug", slug).maybeSingle();
+  if (error) dbFailure("event lookup", error);
+  if (!data) throw new ToolInputError(`No event with slug "${slug}". Use list_events (with search) to find it.`);
+  return data as EventRow;
+}
+
+/** Refuses a slug another event already has, with a free suggestion. */
+async function assertSlugFree(slug: string, eventDate: string | undefined, exceptId?: string): Promise<void> {
+  const admin = createAdminClient();
+  const taken = async (s: string) => {
+    const { data, error } = await admin.from("events").select("id").eq("slug", s).maybeSingle();
+    if (error) dbFailure("slug check", error);
+    return Boolean(data && data.id !== exceptId);
+  };
+  if (!(await taken(slug))) return;
+  const dated = eventDate && !/-\d{8}$/.test(slug) ? `${slug}-${eventDate.replaceAll("-", "")}` : null;
+  // A dated slug keeps its date last (weekly copies are "<base>-YYYYMMDD").
+  const second = /-\d{8}$/.test(slug) ? slug.replace(/(-\d{8})$/, "-2$1") : `${slug}-2`;
+  const suggestion = dated && !(await taken(dated)) ? dated : second;
+  throw new ToolInputError(`The slug "${slug}" is already used by another event. Use another one, e.g. "${suggestion}".`);
+}
+
+/**
+ * A weekly run starting in the past would make a row for every week up to
+ * today (maintain_event_lifecycle fills the gap), so it must start today
+ * or later.
+ */
+function assertWeeklyStart(date: string) {
+  if (date < berlinToday()) {
+    throw new ToolInputError(
+      `A weekly run can't start in the past (${date}): every week from then to today would be created. Start it on the next upcoming date.`,
+    );
+  }
+}
+
+/**
+ * A new weekly run gets its series from its slug ("<base>-YYYYMMDD" →
+ * "<base>"); a base another series has would merge the two.
+ */
+async function assertNewSeries(slug: string) {
+  const base = slug.replace(/-\d{8}$/, "");
+  const { data, error } = await createAdminClient().from("events").select("slug").eq("series_slug", base).limit(1);
+  if (error) dbFailure("series check", error);
+  if (data?.length) {
+    throw new ToolInputError(
+      `There's already a weekly series “${base}” (e.g. /events/${data[0].slug}): change it with update_event, or give this run another slug before the date.`,
+    );
+  }
+}
+
+/** Refuses cover/gallery paths that don't exist on ImageKit (made-up or mistyped). */
+async function assertMediaExists(cover: unknown, gallery: readonly EventMedia[] = []) {
+  const paths = [
+    ...(typeof cover === "string" ? [cover] : []),
+    ...gallery.flatMap((m) => [m.src, ...(m.poster ? [m.poster] : [])]),
+  ];
+  const missing = await missingMedia(paths);
+  if (missing.length) {
+    throw new ToolInputError(
+      `Not found on ImageKit: ${missing.join(", ")}. Use only paths from the attached files or from get_event; never make one up.`,
+    );
+  }
+}
+
+/** true / false from what models send ("false", "no"); undefined when not given. */
+function flagOf(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  const word = value.trim().toLowerCase();
+  if (["true", "yes", "1"].includes(word)) return true;
+  if (["false", "no", "0"].includes(word)) return false;
+  return undefined;
+}
+
+/**
+ * The newest week of a weekly run comes back within 15 minutes when the
+ * week before it is weekly (maintain_event_lifecycle copies that week
+ * forward again), so deleting it alone doesn't stick.
+ */
+async function assertDeleteSticks(row: EventRow) {
+  if (!row.series_slug) return;
+  const { data, error } = await createAdminClient()
+    .from("events")
+    .select("id, recurrence")
+    .eq("series_slug", row.series_slug as string)
+    .order("event_date", { ascending: false })
+    .limit(2);
+  if (error) dbFailure("series lookup", error);
+  const [newest, previous] = (data ?? []) as { id: string; recurrence: string | null }[];
+  if (newest?.id === row.id && previous?.recurrence === "weekly") {
+    throw new ToolInputError(
+      `“${row.title}” is the newest week of its weekly run, so the site would add it back within 15 minutes. To end the run, first set recurrence to "none" on the last week to keep (update_event; it reaches the later weeks too), then delete the weeks after it.`,
+    );
+  }
+}
+
+/** Later upcoming weeks of the event's weekly series (what apply_to_following_weeks reaches). */
+async function laterWeeks(row: EventRow): Promise<string[]> {
+  if (!row.series_slug) return [];
+  const { data, error } = await createAdminClient()
+    .from("events")
+    .select("slug")
+    .eq("series_slug", row.series_slug as string)
+    .eq("is_past", false)
+    .gt("event_date", row.event_date)
+    .order("event_date");
+  if (error) {
+    console.error("agent later weeks lookup failed:", error.code, error.message);
+    return [];
+  }
+  return (data ?? []).map((r) => r.slug as string);
+}
+
+/** Route columns for a GPX uploaded in the chat (or removing the route). */
+async function routeColumns(
+  route: EventInput["route"],
+  fillDistance: boolean,
+): Promise<{ columns: Record<string, unknown>; preview?: RoutePreview }> {
+  if (!route) return { columns: {} };
+  if ("remove" in route) return { columns: { route_gpx_path: null, route_line: null }, preview: { action: "remove" } };
+  const stored = await loadGpxRoute(createAdminClient(), route.path);
+  if (!stored) throw new ToolInputError(`There's no readable GPX at ${route.path}. Ask the admin to attach the .gpx again.`);
+  return {
+    columns: {
+      route_gpx_path: stored.path,
+      route_line: stored.line,
+      ...(fillDistance && stored.km ? { distance_km: stored.km } : {}),
+    },
+    preview: { action: "set", km: stored.km, points: stored.line.length },
+  };
+}
+
+const canonical = (value: unknown) =>
+  typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : value == null ? null : value;
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+const fieldLabel = (field: string) => EVENT_FIELD_LABELS[field as EventFieldKey] ?? field;
+
+/** An update_event call, checked against the event as it is now. */
+async function planUpdate(input: Input) {
+  const row = await eventRow(str(input, "slug", 200, true)!);
+  const { fields, route, galleryAdd, galleryRemove } = normalizeEventInput(updateChangesOf(input), "update");
+  const before = draftFromRow(row);
+  if (galleryAdd || galleryRemove) fields.gallery = editedGallery(before.gallery, galleryAdd, galleryRemove);
+
+  // A moved event keeps its length: the end date moves with the start.
+  if (fields.event_date && fields.event_date !== before.event_date && !("end_date" in fields) && before.end_date) {
+    const days = Math.round((Date.parse(before.end_date) - Date.parse(before.event_date)) / 86_400_000);
+    fields.end_date = days > 0 ? addDays(fields.event_date as string, days) : null;
+  }
+  const eventDate = (fields.event_date as string | undefined) ?? before.event_date;
+  const endDate = "end_date" in fields ? (fields.end_date as string | null) : before.end_date;
+  if (endDate && endDate < eventDate) {
+    throw new ToolInputError(`end_date (${endDate}) can't be before the event date (${eventDate}).`);
+  }
+  if (endDate && endDate === eventDate) fields.end_date = null;
+  if (fields.slug && fields.slug !== row.slug) await assertSlugFree(fields.slug as string, eventDate, row.id);
+
+  const changes: FieldChange[] = [];
+  const write: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    const old = (before as unknown as Record<string, unknown>)[key];
+    if (sameValue(old, value)) continue;
+    changes.push({ field: key as EventFieldKey, before: old, after: value });
+    write[key] = value;
+  }
+  const { columns, preview: routePreview } = await routeColumns(
+    route,
+    !("distance_km" in fields) && before.distance_km == null,
+  );
+  if (routePreview && !(routePreview.action === "remove" && !row.route_gpx_path)) {
+    Object.assign(write, columns);
+    changes.push({
+      field: "route",
+      before: row.route_gpx_path ? "a GPX route" : null,
+      after: routePreview.action === "set" ? `new GPX route${routePreview.km ? ` (${routePreview.km} km)` : ""}` : null,
+    });
+    if (columns.distance_km != null) changes.push({ field: "distance_km", before: before.distance_km, after: columns.distance_km });
+  }
+  if (changes.length === 0) {
+    throw new ToolInputError(`Nothing would change: “${row.title}” already has these values (see get_event).`);
+  }
+  const after = { ...before, ...write } as EventDraft;
+  if (write.recurrence === "weekly") {
+    assertWeeklyStart(after.event_date);
+    // Outside a series, it gets one named after its slug (the 0012 trigger).
+    if (!row.series_slug) await assertNewSeries(after.slug);
+  }
+  const added = "gallery" in write ? after.gallery.filter((m) => !before.gallery.some((b) => b.src === m.src)) : [];
+  await assertMediaExists("cover" in write ? write.cover : undefined, added);
+  // Dates moved: is_past follows (the nightly job only ever sets it).
+  const over = (after.end_date ?? after.event_date) < berlinToday();
+  const dated = "event_date" in write || "end_date" in write;
+  // Weekly runs: the changed shared fields go to the later weeks, unless
+  // the admin edits a week that is over (adding its photos, say): that
+  // stays on that week unless asked for. "Later" counts from the week's
+  // new date, as applyToFollowingWeeks does after the update.
+  const flag = flagOf(input.apply_to_following_weeks);
+  const shared = Object.keys(write).some(isSharedColumn);
+  const isOver = dated ? over : row.is_past === true;
+  const following =
+    flag === false || !shared || (flag !== true && isOver) ? [] : await laterWeeks({ ...row, event_date: after.event_date });
+  return { row, before, after, changes, write, routePreview, following, isPast: dated ? over : undefined };
+}
+
+/** A duplicate_event call, checked: the source, a free new slug, the shifted end date. */
+async function planDuplicate(input: Input) {
+  const source = await eventRow(str(input, "slug", 200, true)!);
+  const rawSlug = str(input, "new_slug", 200, true)!.toLowerCase().replace(/[\s_]+/g, "-");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawSlug)) {
+    throw new ToolInputError(`new_slug may only contain a-z, 0-9 and single dashes (e.g. "${slugify(rawSlug)}").`);
+  }
+  const date = str(input, "new_event_date", 10, true)!;
+  if (!validDate(date)) throw new ToolInputError("new_event_date must be a date as YYYY-MM-DD.");
+  await assertSlugFree(rawSlug, date);
+  // A copy is a one-off unless asked for (a weekly run repeats by itself).
+  const weekly = flagOf(input.weekly) === true;
+  if (weekly) {
+    assertWeeklyStart(date);
+    await assertNewSeries(rawSlug);
+  }
+  const end = source.end_date as string | null;
+  const shift = end ? Math.round((Date.parse(end) - Date.parse(source.event_date)) / 86_400_000) : null;
+  const endDate = shift == null || shift <= 0 ? null : addDays(date, shift);
+  const title = str(input, "new_title", 200) ?? source.title;
+  return { source, slug: rawSlug, date, endDate, title, weekly };
+}
 
 // ---------------------------------------------------------------------------
 // tools
@@ -345,9 +572,10 @@ const tools: AgentTool[] = [
     definition: {
       name: "list_events",
       description:
-        "List events (newest first for past, soonest first otherwise) with slug, title, dates, city, category, recurrence, capacity (\"unlimited\" or a number of spots) and how many are confirmed / waitlisted.",
+        "List events (soonest first for upcoming, newest first for past) with slug, title, dates, start time, city, category, recurrence, capacity (\"unlimited\" or a number of spots) and how many are confirmed / waitlisted. Use `search` to find an event by words of its title.",
       input_schema: obj({
         scope: { type: "string", enum: ["upcoming", "past", "all"], description: "Default upcoming" },
+        search: { type: "string", description: 'Words of the title, e.g. "trail" or "long run"' },
         limit: { type: "integer", description: "Max rows, default 25" },
       }),
     },
@@ -361,8 +589,10 @@ const tools: AgentTool[] = [
         .order("event_date", { ascending: scope !== "past" })
         .limit(Math.min(Number(input.limit) || 25, 100));
       if (scope !== "all") query = query.eq("is_past", scope === "past");
+      const words = (str(input, "search", 100) ?? "").replace(/[%,()*\\]/g, " ").split(/\s+/).filter((w) => w.length > 1);
+      for (const word of words) query = query.ilike("title", `%${word}%`);
       const { data, error } = await query;
-      if (error) throw new Error(error.message);
+      if (error) dbFailure("list_events", error);
       const rows = data ?? [];
       const counts = new Map<string, { registered: number; waitlisted: number }>();
       if (rows.length) {
@@ -376,8 +606,9 @@ const tools: AgentTool[] = [
         if (countError) console.error("agent list_events counts failed:", countError.code, countError.message);
         for (const c of countRows ?? []) counts.set(c.event_id, c);
       }
-      return rows.map(({ id, capacity, ...event }) => ({
+      return rows.map(({ id, capacity, start_time, ...event }) => ({
         ...event,
+        start_time: typeof start_time === "string" ? normalizeTime(start_time) : null,
         capacity: capacity ?? "unlimited",
         confirmed: counts.get(id)?.registered ?? 0,
         waitlisted: counts.get(id)?.waitlisted ?? 0,
@@ -388,16 +619,27 @@ const tools: AgentTool[] = [
     mutates: false,
     definition: {
       name: "get_event",
-      description: "Full details of one event (all fields incl. body), plus whether it has a GPX route and its check-in token count.",
+      description:
+        "Full details of one event: every field incl. overview, gallery and body, whether it has a GPX route, later weeks of its weekly series, and `issues`: things worth fixing on it (missing brief fields, template leftovers, videos without posters, mismatched dates/times). Read it before proposing changes.",
       input_schema: obj({ slug: { type: "string" } }, ["slug"]),
     },
     summarize: (i) => `Read event ${i.slug}`,
     run: async (input) => {
-      const { id } = await eventIdBySlug(str(input, "slug", 200, true)!);
-      const { data, error } = await createAdminClient().from("events").select("*").eq("id", id).single();
-      if (error) throw new Error(error.message);
-      const { route_line, ...rest } = data as Record<string, unknown>;
-      return { ...rest, has_route: Array.isArray(route_line) && route_line.length > 1 };
+      const row = await eventRow(str(input, "slug", 200, true)!);
+      const { route_line, ...rest } = row;
+      const draft = draftFromRow(row);
+      return {
+        // First, so a long body cut off at the size limit never hides it.
+        issues: eventIssues(draft, { today: berlinToday() }),
+        ...rest,
+        start_time: draft.start_time,
+        gallery: draft.gallery,
+        date_label: eventDateLabel(draft.event_date, draft.end_date),
+        url: `/events/${row.slug}`,
+        admin_url: `/admin/events/${row.id}`,
+        has_route: Array.isArray(route_line) && route_line.length > 1,
+        later_weeks_in_series: await laterWeeks(row),
+      };
     },
   },
   {
@@ -450,19 +692,56 @@ const tools: AgentTool[] = [
     definition: {
       name: "create_event",
       description:
-        "Create a new event (also creates its QR check-in token). Required: title, slug, excerpt, cover, event_date, location, city, category. Ask the admin for anything missing rather than inventing it.",
-      input_schema: obj(EVENT_FIELD_SCHEMA, ["title", "slug", "excerpt", "cover", "event_date", "location", "city", "category"]),
+        "Create a new event (with its QR check-in token). The admin sees your call as a draft of the event page and confirms or asks for changes, so fill in everything you know: the brief fields, overview, gallery and a body following the template. Required: title, slug, excerpt, cover, event_date, location, city, category. Never invent facts; ask for required ones you don't have.",
+      input_schema: obj(EVENT_FIELD_SCHEMA, [...REQUIRED_EVENT_FIELDS]),
     },
     summarize: (i) => `Create event "${i.title}" on ${i.event_date} (${i.slug})`,
+    prepare: async (input) => {
+      const { fields, route } = normalizeEventInput(input, "create");
+      await assertSlugFree(fields.slug as string, fields.event_date as string);
+      if (fields.recurrence === "weekly") {
+        assertWeeklyStart(fields.event_date as string);
+        await assertNewSeries(fields.slug as string);
+      }
+      await assertMediaExists(fields.cover, (fields.gallery as EventMedia[] | undefined) ?? []);
+      const { columns, preview: routePreview } = await routeColumns(route, fields.distance_km == null);
+      const draft = draftOf({ ...fields, ...(columns.distance_km != null ? { distance_km: columns.distance_km as number } : {}) });
+      const dateLabel = eventDateLabel(draft.event_date, draft.end_date);
+      return {
+        summary: `Create event “${draft.title}” on ${dateLabel} (/events/${draft.slug})`,
+        preview: {
+          kind: "event-create",
+          draft,
+          dateLabel,
+          ...(routePreview ? { route: routePreview } : {}),
+          issues: eventIssues(draft, { today: berlinToday(), isNew: true }),
+        },
+      };
+    },
     run: async (input) => {
-      const fields = eventFields(input);
+      const { fields, route } = normalizeEventInput(input, "create");
+      if (fields.recurrence === "weekly") assertWeeklyStart(fields.event_date as string);
+      const { columns } = await routeColumns(route, fields.distance_km == null);
       const admin = createAdminClient();
-      const { data, error } = await admin.from("events").insert({ body: "", ...fields }).select("id, slug").single();
-      if (error) throw new Error(error.message);
-      await admin.from("event_checkin_tokens").insert({ event_id: data.id });
+      // An event that is already over (added for its photos) is past right
+      // away, as the cron would mark it (0012: today > coalesce(end, date)).
+      const lastDay = (fields.end_date as string | null | undefined) ?? (fields.event_date as string);
+      const { data, error } = await admin
+        .from("events")
+        .insert({ body: "", ...fields, ...columns, is_past: lastDay < berlinToday() })
+        .select("id, slug")
+        .single();
+      if (error || !data) dbFailure("create_event", error ?? { message: "no row returned" }, EVENT_DB_ERRORS);
+      const { error: tokenError } = await admin.from("event_checkin_tokens").insert({ event_id: data.id });
+      if (tokenError) console.error("agent create_event QR token failed:", tokenError.code, tokenError.message);
       if (fields.recurrence === "weekly") await openWeeklyDates();
       revalidateEventPaths(data.slug);
-      return { created: data.slug, url: `/events/${data.slug}` };
+      return {
+        created: data.slug,
+        url: `/events/${data.slug}`,
+        admin_url: `/admin/events/${data.id}`,
+        ...(tokenError ? { warning: "No QR check-in code was made: add one with New QR on the admin page." } : {}),
+      };
     },
   },
   {
@@ -470,50 +749,92 @@ const tools: AgentTool[] = [
     definition: {
       name: "update_event",
       description:
-        "Change fields of an existing event. Pass only the fields to change (`changes`). Use get_event first to see current values. Raising `capacity` moves people up from the waitlist automatically (they're emailed); lowering it never removes anyone.",
+        "Change fields of an existing event: read it with get_event first, then pass only the fields to change in `changes`. The admin sees a before/after card and confirms or asks for changes. Gallery: add_to_gallery / remove_from_gallery edit it in place (or `gallery` replaces it whole). A new event_date moves end_date with it (same length) unless end_date is given too. Raising `capacity` moves people up from the waitlist automatically (they're emailed); lowering it never removes anyone. Weekly runs: the changed fields also go to the later upcoming weeks (only those fields), unless apply_to_following_weeks is false; a week that is over keeps its change to itself unless apply_to_following_weeks is true.",
       input_schema: obj(
         {
           slug: { type: "string", description: "Current slug of the event" },
-          changes: { type: "object", properties: EVENT_FIELD_SCHEMA, additionalProperties: false },
+          changes: {
+            type: "object",
+            properties: {
+              ...EVENT_FIELD_SCHEMA,
+              add_to_gallery: { type: "array", description: "Media to append to the gallery", items: GALLERY_ITEM },
+              remove_from_gallery: {
+                type: "array",
+                description: "src paths of gallery items to remove",
+                items: { type: "string" },
+              },
+            },
+            additionalProperties: false,
+          },
           apply_to_following_weeks: {
             type: "boolean",
             description:
-              "Weekly runs only: also copy the changed content to the later weeks of the series (default true). Dates and registrations are never changed.",
+              "Weekly runs only: also copy the changed fields to the later upcoming weeks of the series (default: true for an upcoming week, false for one that is over). Their dates, slugs and registrations never change.",
           },
         },
         ["slug", "changes"],
       ),
     },
-    summarize: (i) => `Update event ${i.slug}: ${Object.keys((i.changes as Input) ?? {}).join(", ")}`,
+    summarize: (i) => {
+      let fields = "";
+      try {
+        fields = Object.keys(updateChangesOf(i)).join(", ");
+      } catch {
+        // no readable changes: the slug alone
+      }
+      return `Update event ${i.slug}${fields ? `: ${fields}` : ""}`;
+    },
+    prepare: async (input) => {
+      const { row, before, after, changes, routePreview, following } = await planUpdate(input);
+      const dateLabel = eventDateLabel(before.event_date, before.end_date);
+      const weeks = following.length ? ` (and ${following.length} later week${following.length === 1 ? "" : "s"})` : "";
+      return {
+        summary: `Update “${row.title}” (${dateLabel})${weeks}: ${changes.map((c) => fieldLabel(c.field).toLowerCase()).join(", ")}`,
+        preview: {
+          kind: "event-update",
+          slug: row.slug,
+          title: row.title,
+          dateLabel,
+          cover: before.cover,
+          changes,
+          ...(routePreview ? { route: routePreview } : {}),
+          following,
+          issues: eventIssues(after, { today: berlinToday() }),
+        },
+      };
+    },
     run: async (input) => {
-      const { id, slug } = await eventIdBySlug(str(input, "slug", 200, true)!);
-      const fields = eventFields((input.changes as Input) ?? {});
-      if (Object.keys(fields).length === 0) throw new ToolInputError("No changes given.");
-      const { error } = await createAdminClient()
+      const plan = await planUpdate(input);
+      const { row, write } = plan;
+      const admin = createAdminClient();
+      const { error } = await admin
         .from("events")
-        .update({ ...fields, updated_at: new Date().toISOString() })
-        .eq("id", id);
-      if (error) throw new Error(error.message);
-      const following = input.apply_to_following_weeks === false ? [] : await applyToFollowingWeeks(id);
-      if (fields.recurrence === "weekly") await openWeeklyDates();
-      // More spots → the waitlist moves up. The following weeks take this
-      // week's capacity whenever they're updated, so check them too.
+        .update({
+          ...write,
+          ...(plan.isPast === undefined ? {} : { is_past: plan.isPast }),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", row.id);
+      if (error) dbFailure("update_event", error, EVENT_DB_ERRORS);
+      const following = plan.following.length ? await applyToFollowingWeeks(row.id, Object.keys(write)) : [];
+      if (write.recurrence === "weekly") await openWeeklyDates();
+      // More spots → the waitlist moves up, on the later weeks too when
+      // they took the new capacity.
       let movedUp = 0;
-      if ("capacity" in fields || following.length) {
+      if ("capacity" in write) {
         const { data: weeks, error: weeksError } = following.length
-          ? await createAdminClient().from("events").select("id").in("slug", following)
+          ? await admin.from("events").select("id").in("slug", following)
           : { data: [] as { id: string }[], error: null };
         if (weeksError) console.error("agent update_event weeks lookup failed:", weeksError.message);
-        movedUp = await promoteWaitlists([
-          ...("capacity" in fields ? [id] : []),
-          ...(weeks ?? []).map((w) => w.id),
-        ]);
+        movedUp = await promoteWaitlists([...("capacity" in write ? [row.id] : []), ...(weeks ?? []).map((w) => w.id)]);
       }
-      revalidateEventPaths(slug);
-      if (fields.slug && fields.slug !== slug) revalidateEventPaths(fields.slug as string);
+      const slug = (write.slug as string | undefined) ?? row.slug;
+      revalidateEventPaths(row.slug);
+      if (slug !== row.slug) revalidateEventPaths(slug);
       return {
-        updated: (fields.slug as string) ?? slug,
-        fields: Object.keys(fields),
+        updated: slug,
+        url: `/events/${slug}`,
+        fields: Object.keys(write).filter((k) => k !== "route_line"),
         ...(following.length ? { alsoUpdatedWeeks: following } : {}),
         ...(movedUp ? { movedUpFromWaitlist: movedUp } : {}),
       };
@@ -523,64 +844,102 @@ const tools: AgentTool[] = [
     mutates: true,
     definition: {
       name: "duplicate_event",
-      description: "Copy an event (all content, incl. route) to a new slug and date — e.g. to repeat an event. Also creates a fresh QR token.",
+      description:
+        "Copy an event (all content, incl. route and gallery) to a new slug and date, e.g. to repeat it. Registrations are not copied; the copy gets a fresh QR token. The copy is a one-off, even of a weekly run (those repeat by themselves), unless `weekly` is true. Change the copy afterwards with update_event (e.g. its body's date line).",
       input_schema: obj(
         {
           slug: { type: "string", description: "Event to copy" },
           new_slug: { type: "string" },
           new_event_date: { type: "string", description: "YYYY-MM-DD" },
           new_title: { type: "string", description: "Optional; defaults to the original title" },
+          weekly: {
+            type: "boolean",
+            description: "Optional: make the copy a NEW weekly series (6 weeks open at once). Default false: a one-off.",
+          },
         },
         ["slug", "new_slug", "new_event_date"],
       ),
     },
     summarize: (i) => `Duplicate ${i.slug} → ${i.new_slug} on ${i.new_event_date}`,
+    prepare: async (input) => {
+      const { source, slug, date, title, endDate, weekly } = await planDuplicate(input);
+      const to = { title, slug, dateLabel: eventDateLabel(date, endDate), weekly };
+      return {
+        summary: `Copy “${source.title}” to ${to.dateLabel} as /events/${slug}`,
+        preview: {
+          kind: "event-duplicate",
+          from: { title: source.title, slug: source.slug, dateLabel: eventDateLabel(source.event_date, source.end_date as string | null) },
+          to,
+        },
+      };
+    },
     run: async (input) => {
-      const { id } = await eventIdBySlug(str(input, "slug", 200, true)!);
-      const newSlug = str(input, "new_slug", 200, true)!;
-      const newDate = str(input, "new_event_date", 10, true)!;
-      if (!SLUG_RE.test(newSlug)) throw new ToolInputError("new_slug may only contain a-z, 0-9 and dashes.");
-      if (!DATE_RE.test(newDate)) throw new ToolInputError("new_event_date must be YYYY-MM-DD.");
+      const { source, slug, date, title, endDate, weekly } = await planDuplicate(input);
       const admin = createAdminClient();
-      const { data: source, error } = await admin.from("events").select("*").eq("id", id).single();
-      if (error) throw new Error(error.message);
       const rest: Record<string, unknown> = { ...source };
-      for (const key of ["id", "created_at", "updated_at"]) delete rest[key];
-      const shift = source.end_date
-        ? Math.round((Date.parse(source.end_date) - Date.parse(source.event_date)) / 86_400_000)
-        : null;
-      const endDate =
-        shift == null ? null : new Date(Date.parse(newDate) + shift * 86_400_000).toISOString().slice(0, 10);
+      // series_slug follows the new slug (the trigger sets it for weekly runs).
+      for (const key of ["id", "created_at", "updated_at", "series_slug"]) delete rest[key];
       const { data: created, error: insertError } = await admin
         .from("events")
         .insert({
           ...rest,
-          slug: newSlug,
-          event_date: newDate,
+          slug,
+          event_date: date,
           end_date: endDate,
-          title: str(input, "new_title", 200) ?? source.title,
-          is_past: false,
+          title,
+          recurrence: weekly ? "weekly" : null,
+          is_past: (endDate ?? date) < berlinToday(),
         })
         .select("id, slug")
         .single();
-      if (insertError) throw new Error(insertError.message);
-      await admin.from("event_checkin_tokens").insert({ event_id: created.id });
+      if (insertError || !created) dbFailure("duplicate_event", insertError ?? { message: "no row returned" }, EVENT_DB_ERRORS);
+      const { error: tokenError } = await admin.from("event_checkin_tokens").insert({ event_id: created.id });
+      if (tokenError) console.error("agent duplicate_event QR token failed:", tokenError.code, tokenError.message);
+      if (weekly) await openWeeklyDates();
       revalidateEventPaths(created.slug);
-      return { created: created.slug, url: `/events/${created.slug}` };
+      return {
+        created: created.slug,
+        url: `/events/${created.slug}`,
+        admin_url: `/admin/events/${created.id}`,
+        ...(tokenError ? { warning: "No QR check-in code was made: add one with New QR on the admin page." } : {}),
+      };
     },
   },
   {
     mutates: true,
     definition: {
       name: "delete_event",
-      description: "Permanently delete an event with its registrations, check-ins and QR tokens. Irreversible.",
+      description:
+        "Permanently delete an event with its registrations, check-ins and QR tokens. Irreversible. The newest week of a weekly run can't be deleted alone (it would come back): end the run first by setting recurrence to none on the last week to keep.",
       input_schema: obj({ slug: { type: "string" } }, ["slug"]),
     },
     summarize: (i) => `DELETE event ${i.slug} (irreversible)`,
+    prepare: async (input) => {
+      const row = await eventRow(str(input, "slug", 200, true)!);
+      await assertDeleteSticks(row);
+      const admin = createAdminClient();
+      const [reg, att] = await Promise.all([
+        admin.from("event_registrations").select("id", { count: "exact", head: true }).eq("event_id", row.id),
+        admin.from("event_attendance").select("id", { count: "exact", head: true }).eq("event_id", row.id),
+      ]);
+      const registrations = reg.count ?? 0;
+      const checkIns = att.count ?? 0;
+      const dateLabel = eventDateLabel(row.event_date, row.end_date as string | null);
+      const lost = [
+        registrations ? `${registrations} registration${registrations === 1 ? "" : "s"}` : "",
+        checkIns ? `${checkIns} check-in${checkIns === 1 ? "" : "s"}` : "",
+      ].filter(Boolean);
+      return {
+        summary: `DELETE “${row.title}” (${dateLabel})${lost.length ? ` with ${lost.join(" and ")}` : ""}. Irreversible.`,
+        preview: { kind: "event-delete", title: row.title, slug: row.slug, dateLabel, registrations, checkIns },
+      };
+    },
     run: async (input) => {
-      const { id, slug } = await eventIdBySlug(str(input, "slug", 200, true)!);
+      const row = await eventRow(str(input, "slug", 200, true)!);
+      await assertDeleteSticks(row);
+      const { id, slug } = row;
       const { error } = await createAdminClient().from("events").delete().eq("id", id);
-      if (error) throw new Error(error.message);
+      if (error) dbFailure("delete_event", error);
       revalidateEventPaths(slug);
       return { deleted: slug };
     },
@@ -1133,6 +1492,7 @@ export function agentLoopTools(ctx: ToolContext): Map<string, LoopTool> {
         inputSchema: t.definition.input_schema,
         mutates: t.mutates,
         summarize: t.summarize,
+        ...(t.prepare ? { prepare: t.prepare } : {}),
         run: (input: Record<string, unknown>) => t.run(input, ctx),
       },
     ]),

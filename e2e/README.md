@@ -34,7 +34,16 @@ read env at import (`site.ts`, `e2e.ts`) are re-imported per case with
   - read tools run straight away; mutating tools pause;
   - approve, decline and partial approval;
   - tool errors, unknown or invalid tool calls, the step limit, model failures
-    and resume rules.
+    and resume rules;
+  - `prepare` checks sending invalid changes back to the model, replying
+    instead of deciding, transcript repair, empty and cut-off steps, repeated
+    call ids, the time budget, and the retry without pictures.
+- `agent-event-input.test.ts`: the Agent's event input rules
+  (`event-input.ts`: formats, every column check, gallery edits, issues),
+  attachments, the vision parts, date labels and the system prompt's calendar.
+- `agent-tools.test.ts`: the tools against a fake Supabase client, including
+  event drafts and edits (`prepare` previews, slug and series checks, media
+  checks, weekly propagation, duplicate as a one-off).
 - `agent-models.test.ts`: the model allowlist (Claude Haiku, Gemini Flash and
   DeepSeek via the AI Gateway) and the scripted e2e model.
 - `event-template.test.ts`: the event page Markdown patterns (kicker,
@@ -95,7 +104,9 @@ overrides it) with **test mode** on (`YRC_E2E=1` + `YRC_E2E_SECRET`; see
   (tested).
 - **Agent:** runs on a scripted mock model
   (`src/lib/agent/e2e-fixtures.ts`) with in-memory `list_events` /
-  `create_event` tools. Nothing reaches the database or the AI Gateway. The
+  `create_event` / `update_event` tools (the drafts go through the real
+  `event-input.ts` checks). A GPX attached in the chat gets a made-up path and
+  is never stored. Nothing reaches the database or the AI Gateway. The
   config also blanks `VERCEL_AI_GATEWAY` for the server.
 - **ImageKit:** the server signs with dummy keys and the browser's upload
   request is intercepted, so nothing is uploaded.
@@ -110,7 +121,7 @@ overrides it) with **test mode** on (`YRC_E2E=1` + `YRC_E2E_SECRET`; see
 | Spec | Covers |
 |---|---|
 | `smoke.spec.ts` | every public page (`/`, `/events`, `/events/past`, `/events/all`, `/journal`, `/community`, `/about`, `/login`, one event and one journal post found on the listings, `/terms` once it exists) returns 200 with a main landmark, one h1 and no console errors of our own; the event's `.ics`; unknown page → 404; no sideways scroll at 390 px; `/sitemap.xml`; `/robots.txt` disallows everything off production; `/admin`, `/admin/events`, `/profile` redirect to `/login?next=…` without a session; `/admin`, `/admin/events`, `/admin/members`, `/admin/scoring`, `/admin/newsletter` render their heading for the test admin |
-| `agent.spec.ts` | read tool without confirmation, confirm, cancel, approve one of two, model picker reaches the server and is remembered, model error recovery, New chat, image upload into the message, admin guard without the cookie |
+| `agent.spec.ts` | read tool without confirmation, confirm, cancel, approve one of two, model picker reaches the server and is remembered, model error recovery, New chat, a photo and a GPX attached as chips, a dump drafted as an event card and created on Confirm, a reply revising the draft (the first shown as not run), an invalid draft going back to the model, an edit's before/after card, a lost answer after Confirm (no second Confirm), an unsent message back in the composer, the cards at 360 and 390 px, admin guard without the cookie |
 | `media-upload.spec.ts` | event cover upload (signed fields sent, private key never sent, path and preview filled), non-image rejected, ImageKit error, typing a path by hand; gallery editor: upload into the list, add by path / caption / poster / reorder / remove, non-ImageKit path rejected, new events start from the template body |
 | `terms.spec.ts` | `/terms`: the four sections and their headings, table-of-contents links and jumps (mouse and keyboard), footer legal links, the login page's terms / privacy / cookies links and the member pages' legal row |
 | `cookie-notice.spec.ts` | the cookie note: hidden until the first scroll, then bottom-left; under the open menu on phones; its links; "Got it" survives a reload and other pages; keyboard dismissal moves focus to main; expired / garbage / other-version entries bring it back; never on `/terms`; at 1280 px it sits right of an event page's sticky aside and leaves Register uncovered |
