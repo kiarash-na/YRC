@@ -44,6 +44,11 @@ import { addDays, berlinToday, buildParticipants, displayName, type AttendanceIn
 import { createAdminClient } from "@/lib/supabase/admin";
 import { applyToFollowingWeeks, isSharedColumn, openWeeklyDates } from "@/lib/event-series";
 import { loadGpxRoute } from "@/lib/event-route";
+import { loopToolOf } from "@/lib/agent/bind";
+import { contentTools } from "@/lib/agent/tools-content";
+import { mailTools } from "@/lib/agent/tools-mail";
+import { eventFolder } from "@/lib/media-folders";
+import { fileUploads } from "@/lib/media-library";
 
 export { ToolInputError };
 
@@ -719,9 +724,13 @@ const tools: AgentTool[] = [
       };
     },
     run: async (input) => {
-      const { fields, route } = normalizeEventInput(input, "create");
-      if (fields.recurrence === "weekly") assertWeeklyStart(fields.event_date as string);
-      const { columns } = await routeColumns(route, fields.distance_km == null);
+      const normalized = normalizeEventInput(input, "create");
+      const { route } = normalized;
+      if (normalized.fields.recurrence === "weekly") assertWeeklyStart(normalized.fields.event_date as string);
+      const { columns } = await routeColumns(route, normalized.fields.distance_km == null);
+      // Photos and videos from the chat move into the event's own folder.
+      const filed = await fileUploads(normalized.fields, eventFolder(normalized.fields.slug as string));
+      const fields = filed.fields;
       const admin = createAdminClient();
       // An event that is already over (added for its photos) is past right
       // away, as the cron would mark it (0012: today > coalesce(end, date)).
@@ -740,6 +749,7 @@ const tools: AgentTool[] = [
         created: data.slug,
         url: `/events/${data.slug}`,
         admin_url: `/admin/events/${data.id}`,
+        ...(Object.keys(filed.moved).length ? { media_filed: filed.moved } : {}),
         ...(tokenError ? { warning: "No QR check-in code was made: add one with New QR on the admin page." } : {}),
       };
     },
@@ -805,7 +815,10 @@ const tools: AgentTool[] = [
     },
     run: async (input) => {
       const plan = await planUpdate(input);
-      const { row, write } = plan;
+      const { row } = plan;
+      // New photos and videos from the chat move into the event's own folder.
+      const filed = await fileUploads(plan.write, eventFolder((plan.write.slug as string | undefined) ?? row.slug));
+      const write = filed.fields;
       const admin = createAdminClient();
       const { error } = await admin
         .from("events")
@@ -835,6 +848,7 @@ const tools: AgentTool[] = [
         updated: slug,
         url: `/events/${slug}`,
         fields: Object.keys(write).filter((k) => k !== "route_line"),
+        ...(Object.keys(filed.moved).length ? { media_filed: filed.moved } : {}),
         ...(following.length ? { alsoUpdatedWeeks: following } : {}),
         ...(movedUp ? { movedUpFromWaitlist: movedUp } : {}),
       };
@@ -1463,13 +1477,14 @@ const tools: AgentTool[] = [
     mutates: true,
     definition: {
       name: "send_email",
-      description: "Send one email to one address (e.g. a test or a personal note), in the YRC layout. body uses the same plain-text format as broadcasts.",
+      description:
+        "Send one email in the NEWSLETTER layout from the newsletter sender (e.g. to test how a broadcast looks). For personal email, replies and anything from kambiz@ or info@, use send_mail instead. body uses the same plain-text format as broadcasts.",
       input_schema: obj(
         { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } },
         ["to", "subject", "body"],
       ),
     },
-    summarize: (i) => `Send email "${i.subject}" to ${i.to}`,
+    summarize: (i) => `Send newsletter-layout email "${i.subject}" to ${i.to}`,
     run: (input) =>
       newsletter.sendEmail({
         to: str(input, "to", 200, true)!,
@@ -1479,22 +1494,11 @@ const tools: AgentTool[] = [
   },
 ];
 
-export const AGENT_TOOLS = new Map(tools.map((t) => [t.definition.name, t]));
+const allTools: AgentTool[] = [...tools, ...mailTools, ...contentTools];
+
+export const AGENT_TOOLS = new Map(allTools.map((t) => [t.definition.name, t]));
 
 /** The tools bound to one admin's request, in the agent loop's shape. */
 export function agentLoopTools(ctx: ToolContext): Map<string, LoopTool> {
-  return new Map(
-    tools.map((t) => [
-      t.definition.name,
-      {
-        name: t.definition.name,
-        description: t.definition.description,
-        inputSchema: t.definition.input_schema,
-        mutates: t.mutates,
-        summarize: t.summarize,
-        ...(t.prepare ? { prepare: t.prepare } : {}),
-        run: (input: Record<string, unknown>) => t.run(input, ctx),
-      },
-    ]),
-  );
+  return new Map(allTools.map((t) => [t.definition.name, loopToolOf(t, ctx)]));
 }

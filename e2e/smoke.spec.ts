@@ -162,6 +162,11 @@ adminTest.describe("admin pages (test-mode admin)", () => {
     ["/admin/members", /Members/],
     ["/admin/scoring", /Scoring/],
     ["/admin/newsletter", /Newsletter/],
+    ["/admin/mail", /Mail/],
+    ["/admin/journal", /Journal/],
+    ["/admin/journal/new", /New post/],
+    ["/admin/studio", /Studio/],
+    ["/admin/brand", /Brand/],
   ];
 
   for (const [path, heading] of adminPages) {
@@ -172,23 +177,61 @@ adminTest.describe("admin pages (test-mode admin)", () => {
   }
 
   adminTest("admin pages work on a 360 px phone: no sideways scroll, every section in the menu", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 780 });
-    for (const [path] of adminPages) {
-      await page.goto(path);
-      await expect(page.locator("h1")).toBeVisible();
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(overflow, `${path} overflows by ${overflow}px`).toBeLessThanOrEqual(0);
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 780 });
+      for (const [path] of adminPages) {
+        await page.goto(path);
+        await expect(page.locator("h1")).toBeVisible();
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow, `${path} overflows by ${overflow}px at ${width} px`).toBeLessThanOrEqual(0);
+      }
     }
     // The mobile bar's menu lists every section (nothing hidden off-screen).
     const menu = page.getByRole("button", { name: "Menu" });
     await menu.click();
     await expect(page.getByRole("button", { name: "Close" })).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Overview", "Agent", "Events", "Media", "Scoring", "Members", "Newsletter", "Admins", "Back to site", "Log out"]) {
+    for (const name of ["Overview", "Agent", "Mail", "Events", "Journal", "Studio", "Brand", "Media", "Scoring", "Members", "Newsletter", "Admins", "Back to site", "Log out"]) {
       await expect(page.getByRole("banner").getByRole("link", { name, exact: true })).toBeVisible();
     }
     await page.keyboard.press("Escape");
     await expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+adminTest.describe("Studio and brand (test-mode admin)", () => {
+  adminTest("the Studio draws its preview from the fields", async ({ page }) => {
+    await page.goto("/admin/studio?template=announcement");
+    const preview = page.getByTestId("studio-preview");
+    await expect(preview).toBeVisible();
+    // The preview is a PNG drawn by the render route.
+    const first = await preview.getAttribute("src");
+    expect(first).toMatch(/^\/admin\/studio\/render\?spec=/);
+    const image = await page.request.get(first!);
+    expect(image.status()).toBe(200);
+    expect(image.headers()["content-type"]).toBe("image/png");
+    await page.getByRole("textbox", { name: /^Title \(/ }).fill("Night\nRun");
+    await expect.poll(() => preview.getAttribute("src")).not.toBe(first);
+    // A broken design says why instead of drawing.
+    await page.getByRole("textbox", { name: /^Title \(/ }).fill("");
+    await expect(page.getByText("A design needs a title.")).toBeVisible();
+  });
+
+  adminTest("the render route refuses broken designs and strangers", async ({ page, browser, baseURL }) => {
+    expect((await page.request.get("/admin/studio/render?spec=broken")).status()).toBe(400);
+    const context = await browser.newContext({ baseURL });
+    const response = await context.request.get("/admin/studio/render?spec=x", { maxRedirects: 0 });
+    expect(response.status()).not.toBe(200);
+    await context.close();
+  });
+
+  adminTest("the brand page shows the guideline and the templates", async ({ page }) => {
+    await page.goto("/admin/brand");
+    for (const name of ["Logo", "Colours", "Type", "Templates", "Voice"]) {
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    }
+    await expect(page.getByText("#ffcc04")).toBeVisible();
+    await expect(page.getByRole("img", { name: "Event poster example" })).toBeVisible();
   });
 });

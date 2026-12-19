@@ -20,4 +20,9 @@
 - They use a one-time token signed by `getImageKitUploadAuth()` (`src/lib/actions/media.ts`, admin-only).
 - This needs `IMAGEKIT_PUBLIC_KEY` + `IMAGEKIT_PRIVATE_KEY` (server-only).
 - Event covers go to `/YRC/Events`.
+
+## Media library folders
+
+- `src/lib/media-folders.ts` names them: `/YRC/Agent/Uploads` (Agent chat drops, waiting to be filed), `/YRC/Events/<slug>`, `/YRC/Journal/<slug>`, `/YRC/Studio` (saved designs by month, design photos in `/YRC/Studio/photos`), `/YRC/Brand` (logos).
+- Server-side library work (`src/lib/media-library.ts`, needs `IMAGEKIT_PRIVATE_KEY`): `moveFiles` / `fileUploads` move chat uploads into their place once a change is confirmed; `uploadFile` stores server-made files (Studio PNGs).
 - How to render ImageKit media: [styling and images](styling-and-images.md).

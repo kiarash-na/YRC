@@ -15,6 +15,10 @@ import {
   Star,
   Users,
   Images,
+  Inbox,
+  NotebookPen,
+  Palette,
+  SwatchBook,
   X,
 } from "lucide-react";
 
@@ -29,7 +33,11 @@ const NAV_ITEMS: {
 }[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/agent", label: "Agent", icon: Sparkles, highlight: true },
+  { href: "/admin/mail", label: "Mail", icon: Inbox },
   { href: "/admin/events", label: "Events", icon: CalendarDays },
+  { href: "/admin/journal", label: "Journal", icon: NotebookPen },
+  { href: "/admin/studio", label: "Studio", icon: Palette },
+  { href: "/admin/brand", label: "Brand", icon: SwatchBook },
   { href: "/admin/media", label: "Media", icon: Images },
   { href: "/admin/scoring", label: "Scoring", icon: Star },
   { href: "/admin/members", label: "Members", icon: Users },

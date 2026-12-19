@@ -54,14 +54,30 @@ test("approving only one of two changes", async ({ page }) => {
 
 test("the model picker reaches the server and is remembered", async ({ page }) => {
   const picker = page.getByLabel("Model");
-  await expect(picker).toHaveValue("anthropic/claude-haiku-5.5");
-  for (const id of ["google/gemini-3.8-flash", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"]) {
+  await expect(picker).toHaveValue("auto");
+  for (const id of [
+    "anthropic/claude-haiku-5.5",
+    "anthropic/claude-sonnet-5.5",
+    "google/gemini-3.8-flash",
+    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4-pro",
+  ]) {
     await picker.selectOption(id);
     await ask(page, "which model are you?");
     await expect(page.getByText(`Running on ${id}.`)).toBeVisible();
   }
   await page.reload();
   await expect(page.getByLabel("Model")).toHaveValue("deepseek/deepseek-v4-pro");
+});
+
+test("Auto sends quick tasks to Haiku and writing to Sonnet", async ({ page }) => {
+  await expect(page.getByLabel("Model")).toHaveValue("auto");
+  await ask(page, "which model are you?");
+  await expect(page.getByText("Running on anthropic/claude-haiku-5.5.")).toBeVisible();
+  await expect(page.getByTestId("agent-ran-on")).toHaveText("Auto picked Claude Haiku 5.5 (a quick task)");
+  await ask(page, "which model would write a journal post?");
+  await expect(page.getByText("Running on anthropic/claude-sonnet-5.5.")).toBeVisible();
+  await expect(page.getByTestId("agent-ran-on")).toContainText("Claude Sonnet 5.5");
 });
 
 test("a model failure shows an error and keeps the chat usable", async ({ page }) => {
@@ -189,7 +205,54 @@ test("a message that never reached the server goes back into the composer", asyn
   await expect(composer(page)).toHaveValue("list events please");
 });
 
+test("reads the mailboxes and replies after Confirm", async ({ page }) => {
+  await ask(page, "check mail");
+  await expect(page.getByText(/info@yasrise\.run: \(new\)/)).toBeVisible();
+  await ask(page, "reply to lena");
+  const email = page.getByTestId("email-preview");
+  await expect(email).toBeVisible();
+  await expect(email.getByText("Hi Lena,", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Reply sent.")).toBeVisible();
+});
+
+test("drafts a journal post and saves it on Confirm (test mode writes nothing)", async ({ page }) => {
+  await ask(page, "write a journal post about Saturday");
+  const card = page.getByTestId("journal-preview");
+  await expect(card).toBeVisible();
+  await expect(card.getByText("New post · draft")).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Long Run Along the Isar" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText(/Draft saved: Long Run Along the Isar/)).toBeVisible();
+});
+
+test("shows a designed poster before saving it", async ({ page }) => {
+  await ask(page, "make a poster for the long run");
+  const card = page.getByTestId("design-preview");
+  await expect(card).toBeVisible();
+  const image = card.getByRole("img", { name: "The design" });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1080);
+  await expect(card.getByText(/Sunday long run: 18 km/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText(/Design saved: \/YRC\/Studio\//)).toBeVisible();
+});
+
 for (const width of [360, 390]) {
+  test(`mail, journal and design cards fit a ${width} px phone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 780 });
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    for (const [message, id] of [
+      ["reply to lena", "email-preview"],
+      ["journal post please", "journal-preview"],
+      ["make a poster", "design-preview"],
+    ] as const) {
+      await ask(page, message);
+      await expect(page.getByTestId(id)).toBeVisible();
+      expect(await overflow(), message).toBeLessThanOrEqual(0);
+      await page.getByRole("button", { name: "Cancel" }).click();
+    }
+  });
+
   test(`the draft and before/after cards fit a ${width} px phone`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 });
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

@@ -55,5 +55,6 @@ Every admin page works on a phone: see [mobile](mobile.md).
 
 ## Other admin areas
 
-- [Admin agent](admin-agent.md), [site media](media.md), [newsletter](newsletter.md).
+- [Admin agent](admin-agent.md), [mail](mail.md), [Studio, brand and journal](studio.md), [Instagram](instagram.md), [site media](media.md), [newsletter](newsletter.md).
+- The sidebar order: Overview, Agent, Mail, Events, Journal, Studio, Brand, Media, Scoring, Members, Newsletter, Admins (`src/components/admin-sidebar.tsx`).
 - Scoring (`/admin/scoring`): the `score_actions` prices ([database](database.md)).

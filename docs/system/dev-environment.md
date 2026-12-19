@@ -18,5 +18,6 @@ YRC is the Yas Rise running-community website: Next.js (App Router) with shadcn/
 
 ## Env vars and secrets
 
-- Env vars (ImageKit endpoint/keys, Supabase, Strava, Resend, AI Gateway, cron secret) live in Vercel and `.env.local`, never in the repo. `.env.example` lists every variable.
+- Env vars (ImageKit endpoint/keys, Supabase, Strava, Resend, AI Gateway, cron secret, the Instagram app) live in Vercel and `.env.local`, never in the repo. `.env.example` lists every variable.
+- Data that names a person (the mailboxes' reminder address, admin seats) goes in the database, never in code.
 - **This repo is public**: never commit real env values or personal emails.

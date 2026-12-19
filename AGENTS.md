@@ -37,6 +37,9 @@ The Yas Rise running-community website, https://yasrise.run: public site, member
 | the admin Agent | [admin agent](docs/system/admin-agent.md) |
 | image or video boxes, uploads | [site media](docs/system/media.md) |
 | the newsletter | [newsletter](docs/system/newsletter.md) |
+| the mailboxes (`/admin/mail`), new-mail reminders | [mail](docs/system/mail.md) |
+| the Studio, brand guideline, journal admin | [studio](docs/system/studio.md) |
+| posting to Instagram | [instagram](docs/system/instagram.md) |
 | a cookie, storage key or third-party load | [privacy and cookies](docs/system/privacy-and-cookies.md) |
 | SEO, `/terms` | [SEO and legal](docs/system/seo-and-legal.md) |
 | tests, CI | [testing](docs/system/testing.md) |

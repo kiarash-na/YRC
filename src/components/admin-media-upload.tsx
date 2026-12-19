@@ -20,6 +20,8 @@ interface MediaUploadFieldProps {
   /** ImageKit folder new uploads go into. */
   folder: string;
   required?: boolean;
+  /** Told about every new path (typed or uploaded), for live previews. */
+  onChange?: (path: string) => void;
 }
 
 /**
@@ -191,7 +193,7 @@ function capturePoster(file: File): Promise<File | null> {
   });
 }
 
-export function MediaUploadField({ name, label, defaultValue = "", folder, required }: MediaUploadFieldProps) {
+export function MediaUploadField({ name, label, defaultValue = "", folder, required, onChange }: MediaUploadFieldProps) {
   const inputId = useId();
   const statusId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -206,6 +208,7 @@ export function MediaUploadField({ name, label, defaultValue = "", folder, requi
     if (fileRef.current) fileRef.current.value = "";
     if (result) {
       setPath(result.path);
+      onChange?.(result.path);
       setMessage(`Uploaded ${result.name}.`);
     }
   }
@@ -220,7 +223,10 @@ export function MediaUploadField({ name, label, defaultValue = "", folder, requi
           id={inputId}
           name={name}
           value={path}
-          onChange={(e) => setPath(e.target.value)}
+          onChange={(e) => {
+            setPath(e.target.value);
+            onChange?.(e.target.value);
+          }}
           required={required}
           placeholder={`${folder}/…`}
           aria-describedby={statusId}

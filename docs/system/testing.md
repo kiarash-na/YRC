@@ -10,7 +10,7 @@ How to run each suite, the env it needs and the CI setup: [e2e/README.md](../../
 | `pnpm test:coverage` | the same, with a report in `test-results/coverage` |
 | `pnpm typecheck` | `next typegen` + `tsc --noEmit` |
 | `pnpm lint` | ESLint |
-| `pnpm test:e2e` | Playwright: smoke over public/admin pages (360/390 px included), event registration, `/terms`, cookie note, third-party loads, admin Agent + uploads in token-free test mode (scripted model, in-memory tools, intercepted ImageKit) |
+| `pnpm test:e2e` | Playwright: smoke over public/admin pages (360/390 px included), event registration, `/terms`, cookie note, third-party loads, admin Agent + uploads in token-free test mode (scripted model, in-memory event tools and mailbox, dry-run journal and design writes, intercepted ImageKit), the Studio preview route and the brand page |
 | `pnpm test:db` | SQL tests (`supabase/tests/*.sql`) against the live project, always rolled back |
 | `pnpm docs:check` | every relative link in the Markdown docs resolves |
 | `pnpm test:all` | lint, typecheck, unit and e2e |

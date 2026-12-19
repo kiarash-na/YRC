@@ -1,10 +1,11 @@
 import type { EventMedia } from "@/lib/content-shared";
 
 /**
- * What the admin sees on an Agent approval card for an event change, built
- * on the server before anything is written (src/lib/agent/tools.ts) and
- * rendered by src/components/admin-agent-preview.tsx. Client-safe: plain
- * JSON, no server imports.
+ * What the admin sees on an Agent approval card for an event change or an
+ * email, built on the server before anything is written
+ * (src/lib/agent/tools.ts, tools-mail.ts) and rendered by
+ * src/components/admin-agent-preview.tsx. Client-safe: plain JSON, no
+ * server imports.
  */
 
 /** The event columns the Agent writes, in the order the card lists them. */
@@ -112,7 +113,77 @@ export type ChangePreview =
       dateLabel: string;
       registrations: number;
       checkIns: number;
-    };
+    }
+  | EmailPreview
+  | JournalPreview
+  | DesignPreview
+  | InstagramPreview;
+
+/** A journal post the Agent saves (src/lib/agent/tools-content.ts). */
+export interface JournalPreview {
+  kind: "journal";
+  mode: "create" | "update";
+  title: string;
+  slug: string;
+  status: "draft" | "published";
+  /** Update: was it on the site before? */
+  wasPublished?: boolean;
+  excerpt: string;
+  cover: string;
+  date: string;
+  author: string;
+  tags: string[];
+  /** The Markdown body (cut for the card). */
+  body: string;
+  bodyChars: number;
+  /** Update: the fields that change. */
+  changed?: string[];
+  eventTitle?: string;
+}
+
+/** A Studio design the Agent saves to the media library. */
+export interface DesignPreview {
+  kind: "design";
+  template: string;
+  format: string;
+  width: number;
+  height: number;
+  /** /admin/studio/render?spec=… — the design drawn on demand. */
+  imageUrl: string;
+  caption: string;
+  eventTitle?: string;
+}
+
+/** A saved design the Agent posts to Instagram. */
+export interface InstagramPreview {
+  kind: "instagram";
+  placement: "feed" | "story";
+  account: string;
+  title: string;
+  /** ImageKit path of the saved design. */
+  imagePath: string;
+  width: number;
+  height: number;
+  caption: string;
+}
+
+/** An email the Agent will send from one of the admin mailboxes (src/lib/agent/tools-mail.ts). */
+export interface EmailPreview {
+  kind: "email";
+  mode: "new" | "reply" | "forward";
+  /** "Yas Rise <info@yasrise.run>" */
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  /** The text the admin's message adds (the quoted original isn't repeated). */
+  body: string;
+  /** File names attached. */
+  attachments: string[];
+  /** Reply/forward: whose email it answers, "Lena <lena@example.com> · 12 Dec". */
+  quoting?: string;
+}
 
 /** "Sat 9 Jan 2027"-style pieces, without the commas some ICU versions add. */
 export function dayLabel(iso: string, { weekday = true, month = true, year = true } = {}): string {

@@ -420,6 +420,21 @@ function Privacy() {
         effect for the future.
       </LegalBasis>
 
+      <LegalH3>Email to our addresses</LegalH3>
+      <LegalP>
+        When you write to info@yasrise.run or another of our addresses, Resend
+        receives the email on our behalf and stores it, with any attachments,
+        so the organisers can read and answer it in the admin area. The
+        organisers get a short reminder that a new email arrived (sender,
+        subject and the first lines) at their own email inbox. We keep your
+        emails as long as needed to answer them and for related follow-up,
+        then delete them.
+      </LegalP>
+      <LegalBasis>
+        Art. 6(1)(b) GDPR where your email is about taking part or joining,
+        otherwise Art. 6(1)(f) GDPR, our legitimate interest in answering you.
+      </LegalBasis>
+
       <LegalH3>WhatsApp community</LegalH3>
       <LegalP>
         Our community chat runs on WhatsApp. The &ldquo;Join on
@@ -453,7 +468,9 @@ function Privacy() {
         We take photos and short videos at our runs and share some of them on
         this website and on Instagram to show what the community is about. If
         you&apos;d rather not appear, tell an organiser or write to us, and
-        we&apos;ll remove the pictures you&apos;re in.
+        we&apos;ll remove the pictures you&apos;re in. Posts we publish
+        from the admin area reach our Instagram account through Meta&apos;s
+        Instagram API.
       </LegalP>
       <LegalBasis>
         Art. 6(1)(f) GDPR, our legitimate interest in showing community life.
@@ -469,10 +486,16 @@ function Privacy() {
         providers based outside China; requests never go to DeepSeek itself or
         to other providers in China). To carry out a task, the assistant may
         process member names, cities, email addresses, points, registration
-        details and newsletter addresses. Photos an organiser drops into the
-        assistant to build an event page (which may show members at a run) are
-        shown to the same provider. It never acts on its own: every change needs an
-        organiser&apos;s confirmation, and members never interact with it.
+        details and newsletter addresses, and the emails in our mailboxes when
+        an organiser asks it to read or answer them. Photos an organiser drops
+        into the assistant to build an event page or a post (which may show
+        members at a run) are shown to the same provider. Documents (PDF,
+        Word) are read on our own server and only their text goes to the
+        model; an organiser&apos;s voice notes are turned into text by a
+        speech-to-text model (OpenAI or Google) through the same gateway and
+        not kept as audio. It never acts on its own: every change, email and
+        post needs an organiser&apos;s confirmation, and members never
+        interact with it.
       </LegalP>
       <LegalBasis>
         Art. 6(1)(f) GDPR, our legitimate interest in running a volunteer
@@ -510,17 +533,18 @@ function Privacy() {
         </LegalItem>
         <LegalItem>
           <LegalStrong>Resend</LegalStrong> (USA): sends login emails, event
-          emails and the newsletter.
+          emails and the newsletter, and receives and stores email sent to our
+          addresses.
         </LegalItem>
         <LegalItem>
           <LegalStrong>CARTO</LegalStrong> (USA): the background of event route
           maps, on our behalf.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>AI model providers</LegalStrong> (Anthropic, Google, and
-          for DeepSeek models providers based outside China) through
-          Vercel&apos;s AI Gateway: only for the organisers&apos; admin
-          assistant.
+          <LegalStrong>AI model providers</LegalStrong> (Anthropic, Google,
+          OpenAI for speech-to-text, and for DeepSeek models providers based
+          outside China) through Vercel&apos;s AI Gateway: only for the
+          organisers&apos; admin assistant.
         </LegalItem>
       </LegalList>
 

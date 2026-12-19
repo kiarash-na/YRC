@@ -7,22 +7,40 @@ import {
   Check,
   CircleAlert,
   CircleHelp,
+  FileText,
   LoaderCircle,
+  Mic,
   Paperclip,
   RotateCcw,
   Route,
   Sparkles,
+  Square,
   Wrench,
   X,
 } from "lucide-react";
 
 import { ChangePreviewCard, MediaThumb } from "@/components/admin-agent-preview";
 import { useImageKitUpload } from "@/components/admin-media-upload";
+import { clock, transcribeAudio, useVoiceNote } from "@/components/admin-voice-note";
 import { Button } from "@/components/ui/button";
-import { agentTurn, uploadAgentRoute, type AgentMessage, type PendingCall } from "@/lib/actions/agent";
-import { composeMessage, parseMessage, safeFileName, type AgentAttachment } from "@/lib/agent/attachments";
-import { AGENT_MODELS, DEFAULT_AGENT_MODEL, isAgentModel } from "@/lib/agent/models";
+import {
+  agentTurn,
+  readAgentDocument,
+  uploadAgentRoute,
+  type AgentMessage,
+  type PendingCall,
+} from "@/lib/actions/agent";
+import {
+  MAX_DOCUMENT_UPLOAD_BYTES,
+  composeMessage,
+  fileKind,
+  parseMessage,
+  safeFileName,
+  type AgentAttachment,
+} from "@/lib/agent/attachments";
+import { AGENT_MODELS, AUTO_MODEL, DEFAULT_AGENT_MODEL, agentModelLabel, isAgentModelChoice } from "@/lib/agent/models";
 import { ANSWER_LOST, DECLINED, NOT_RUN_NOTES } from "@/lib/agent/notes";
+import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { cn } from "@/lib/utils";
 
 type Message = AgentMessage;
@@ -34,7 +52,8 @@ type Block =
   | { type: "other" };
 
 const MODEL_STORAGE_KEY = "yrc-agent-model";
-const MAX_TEXT_FILE_CHARS = 20_000;
+/** Documents' text in one message, at most (each is cut at 40,000 on the server). */
+const MAX_DOCUMENTS = 5;
 
 const SUGGESTIONS = [
   "What's coming up in the next two weeks?",
@@ -73,10 +92,10 @@ function toolLabel(name: string) {
   return name.replaceAll("_", " ");
 }
 
-const isTextFile = (file: File) => file.type.startsWith("text/") || /\.(txt|md|markdown|csv)$/i.test(file.name);
-const isGpx = (file: File) => /\.gpx$/i.test(file.name);
-const isMedia = (file: File) =>
-  file.type.startsWith("image/") || file.type.startsWith("video/") || /\.(heic|heif|mov|mp4|m4v|webm)$/i.test(file.name);
+const fileName = (a: AgentAttachment) => (a.kind === "document" ? a.path : a.path.split("/").pop());
+
+/** Appends a block of text to the composer's draft. */
+const appended = (draft: string, text: string) => `${draft.trimEnd()}${draft.trim() ? "\n\n" : ""}${text}`;
 
 /** Thumbnails of the files a message lists (or the composer holds). */
 function AttachmentList({ items, onRemove }: { items: AgentAttachment[]; onRemove?: (index: number) => void }) {
@@ -89,18 +108,32 @@ function AttachmentList({ items, onRemove }: { items: AgentAttachment[]; onRemov
             <span className="flex h-16 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-caption">
               <Route className="size-4" aria-hidden="true" /> GPX{a.km ? ` · ${a.km} km` : ""}
             </span>
+          ) : a.kind === "document" ? (
+            <details className="group h-16 max-w-56 rounded-md border border-border bg-background px-2.5 py-2 text-caption open:h-auto open:max-w-full">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5">
+                <FileText className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate font-medium">{a.path}</span>
+              </summary>
+              <span className="text-muted-foreground group-open:hidden">
+                {a.pages ? `${a.pages} page${a.pages === 1 ? "" : "s"} · ` : ""}
+                {a.text.length.toLocaleString("en")} characters{a.truncated ? " (cut)" : ""}
+              </span>
+              <pre className="mt-2 max-h-60 overflow-auto font-sans whitespace-pre-wrap break-words text-muted-foreground">
+                {a.text}
+              </pre>
+            </details>
           ) : (
             <MediaThumb
               item={a.kind === "video" ? { src: a.path, type: "video", poster: a.poster } : { src: a.path, type: "image" }}
               className="size-16"
-              alt={`${a.kind === "video" ? "Video" : "Photo"} ${a.path.split("/").pop()}`}
+              alt={`${a.kind === "video" ? "Video" : "Photo"} ${fileName(a)}`}
             />
           )}
           {onRemove && (
             <button
               type="button"
               onClick={() => onRemove(i)}
-              aria-label={`Remove ${a.path.split("/").pop()}`}
+              aria-label={`Remove ${fileName(a)}`}
               className="absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-full border border-border bg-background shadow-sm after:absolute after:-inset-2.5 after:content-['']"
             >
               <X className="size-3.5" aria-hidden="true" />
@@ -123,15 +156,23 @@ export function AgentChat({ configured }: { configured: boolean }) {
   const [dragging, setDragging] = useState(false);
   const [busy, startTransition] = useTransition();
   const [modelId, setModelId] = useState(DEFAULT_AGENT_MODEL);
+  /** The model that answered last, and why when Auto picked it. */
+  const [ranOn, setRanOn] = useState<{ model: string; routed?: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const media = useImageKitUpload("/YRC/Events");
+  const media = useImageKitUpload(MEDIA_FOLDERS.agentUploads);
   const uploading = queue !== null;
+  const voice = useVoiceNote({
+    onText: (text) => setDraft((d) => appended(d, text)),
+    onError: (message) => setFileError(message),
+  });
 
   /**
    * Files dropped, pasted or picked: photos and videos go to ImageKit (a
-   * video's poster too), a GPX to the route bucket, text files into the
-   * message. One at a time, so the admin sees each file's progress.
+   * video's poster too), a GPX to the route bucket, PDFs, Word and text
+   * files are read on the server (their text goes with the message), and
+   * audio is transcribed into the composer. One at a time, so the admin sees
+   * each file's progress.
    */
   async function addFiles(files: File[]) {
     if (files.length === 0) return;
@@ -142,9 +183,11 @@ export function AgentChat({ configured }: { configured: boolean }) {
     setFileError(null);
     media.clearError();
     const problems: string[] = [];
+    const added = { documents: 0 };
     for (const [i, file] of files.entries()) {
       setQueue({ done: i, total: files.length, name: file.name });
-      if (isGpx(file)) {
+      const kind = fileKind(file);
+      if (kind === "route") {
         const data = new FormData();
         data.set("file", file);
         try {
@@ -154,10 +197,38 @@ export function AgentChat({ configured }: { configured: boolean }) {
         } catch {
           problems.push(`${file.name}: the upload failed. Try again.`);
         }
-      } else if (isTextFile(file)) {
-        const text = (await file.text()).slice(0, MAX_TEXT_FILE_CHARS).trim();
-        if (text) setDraft((d) => `${d}${d.trim() ? "\n\n" : ""}From ${file.name}:\n${text}`);
-      } else if (isMedia(file)) {
+      } else if (kind === "document") {
+        if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
+          problems.push(`${file.name}: over 4 MB. Paste its text, or share it as a Google Docs link`);
+        } else if (attachments.filter((a) => a.kind === "document").length + added.documents >= MAX_DOCUMENTS) {
+          problems.push(`${file.name}: at most ${MAX_DOCUMENTS} documents per message`);
+        } else {
+          const data = new FormData();
+          data.set("file", file);
+          try {
+            const result = await readAgentDocument(data);
+            if (result.ok) {
+              added.documents++;
+              setAttachments((list) => [
+                ...list,
+                {
+                  kind: "document",
+                  path: result.name,
+                  text: result.text,
+                  ...(result.pages ? { pages: result.pages } : {}),
+                  ...(result.truncated ? { truncated: true } : {}),
+                },
+              ]);
+            } else problems.push(result.error);
+          } catch {
+            problems.push(`${file.name}: it couldn't be read (the connection dropped). Try again.`);
+          }
+        }
+      } else if (kind === "audio") {
+        const result = await transcribeAudio(file);
+        if (result.ok) setDraft((d) => appended(d, `Voice note (${file.name}):\n${result.text}`));
+        else problems.push(`${file.name}: ${result.error}`);
+      } else if (kind === "media") {
         const result = await media.uploadMedia(file, safeFileName(file.name));
         if (!result) problems.push(file.name);
         else {
@@ -170,7 +241,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
           ]);
         }
       } else {
-        problems.push(`${file.name}: drop photos, videos, a .gpx route or a text file.`);
+        problems.push(`${file.name}: drop photos, videos, PDFs, Word (.docx) or text files, audio, or a .gpx route`);
       }
     }
     setQueue(null);
@@ -197,14 +268,14 @@ export function AgentChat({ configured }: { configured: boolean }) {
     try {
       const saved = window.localStorage.getItem(MODEL_STORAGE_KEY);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore after hydration
-      if (isAgentModel(saved)) setModelId(saved);
+      if (isAgentModelChoice(saved)) setModelId(saved);
     } catch {
       // storage blocked: keep the default
     }
   }, []);
 
   function chooseModel(id: string) {
-    if (!isAgentModel(id)) return;
+    if (!isAgentModelChoice(id)) return;
     setModelId(id);
     try {
       window.localStorage.setItem(MODEL_STORAGE_KEY, id);
@@ -267,6 +338,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
     startTransition(async () => {
       try {
         const result = await agentTurn(history, approvals, modelId, reply);
+        setRanOn(result.model ? { model: result.model, routed: result.routed } : null);
         setMessages(result.messages);
         if (result.ok) setPending(result.pending);
         else setError(result.error);
@@ -375,6 +447,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
             disabled={busy || pending.length > 0}
             className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-caption font-medium outline-none sm:w-72 sm:flex-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
           >
+            <option value={AUTO_MODEL}>Auto · Haiku for quick tasks, Sonnet for writing</option>
             {AGENT_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label} · {m.note}
@@ -390,6 +463,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
               onClick={() => {
                 setMessages([]);
                 setPending([]);
+                setRanOn(null);
                 setError(null);
                 setAttachments([]);
                 setFileError(null);
@@ -400,6 +474,13 @@ export function AgentChat({ configured }: { configured: boolean }) {
             </Button>
           )}
         </div>
+        {ranOn && !empty && (
+          <p className="w-full text-caption text-muted-foreground" aria-live="polite" data-testid="agent-ran-on">
+            {modelId === AUTO_MODEL ? "Auto picked " : "Answered by "}
+            {agentModelLabel(ranOn.model)}
+            {ranOn.routed ? ` (${ranOn.routed})` : ""}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-6">
@@ -568,6 +649,29 @@ export function AgentChat({ configured }: { configured: boolean }) {
           </p>
         )}
         <AttachmentList items={attachments} onRemove={(index) => setAttachments((list) => list.filter((_, i) => i !== index))} />
+        {(voice.state === "recording" || voice.state === "transcribing") && (
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2" data-testid="voice-note">
+            {voice.state === "recording" ? (
+              <>
+                <span className="size-2.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden="true" />
+                <span className="flex-1 text-body-small tabular-nums" aria-live="polite">
+                  Recording {clock(voice.seconds)}
+                  <span className="text-muted-foreground"> / {clock(voice.maxSeconds)}</span>
+                </span>
+                <Button type="button" size="sm" variant="ghost" onClick={voice.cancel}>
+                  Discard
+                </Button>
+                <Button type="button" size="sm" onClick={voice.stop}>
+                  <Square /> Done
+                </Button>
+              </>
+            ) : (
+              <span className="flex items-center gap-2 text-body-small" aria-live="polite">
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> Turning your voice note into text…
+              </span>
+            )}
+          </div>
+        )}
         <form
           className="flex items-end gap-2"
           onSubmit={(e) => {
@@ -601,7 +705,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
             ref={fileRef}
             type="file"
             multiple
-            accept="image/*,video/*,.heic,.heif,.gpx,.txt,.md,.csv"
+            accept="image/*,video/*,audio/*,.heic,.heif,.gpx,.pdf,.docx,.txt,.md,.csv,.m4a,.mp3,.ogg,.opus,.wav"
             className="sr-only"
             tabIndex={-1}
             aria-hidden="true"
@@ -612,12 +716,23 @@ export function AgentChat({ configured }: { configured: boolean }) {
             type="button"
             size="icon-lg"
             variant="outline"
-            aria-label="Attach photos, videos, a GPX route or a text file"
+            aria-label="Attach photos, videos, documents (PDF, Word), audio or a GPX route"
             title="Attach files"
             disabled={!canType || uploading}
             onClick={() => fileRef.current?.click()}
           >
             {uploading ? <LoaderCircle className="animate-spin" /> : <Paperclip />}
+          </Button>
+          <Button
+            type="button"
+            size="icon-lg"
+            variant="outline"
+            aria-label="Record a voice note"
+            title="Record a voice note"
+            disabled={!canType || uploading || voice.state !== "idle"}
+            onClick={() => void voice.start()}
+          >
+            {voice.state === "starting" || voice.state === "transcribing" ? <LoaderCircle className="animate-spin" /> : <Mic />}
           </Button>
           <Button
             type="submit"

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useState, type ReactNode } from "react";
-import { CalendarDays, Clock, Film, Flag, MapPin, Mountain, Repeat, Route, TriangleAlert, Users } from "lucide-react";
+import { CalendarDays, Clock, Film, Flag, MapPin, Mountain, Paperclip, Repeat, Route, TriangleAlert, Users } from "lucide-react";
 
 import { Image } from "@/components/imagekit";
 import { EVENT_CATEGORY_LABELS, type EventCategory, type EventMedia } from "@/lib/content-shared";
@@ -10,6 +10,10 @@ import {
   EVENT_FIELD_LABELS,
   eventDateLabel,
   type ChangePreview,
+  type DesignPreview,
+  type EmailPreview,
+  type InstagramPreview,
+  type JournalPreview,
   type EventDraft,
   type FieldChange,
 } from "@/lib/agent/event-preview";
@@ -18,8 +22,9 @@ import { cn } from "@/lib/utils";
 /**
  * Approval cards for the Agent's event changes: a draft of the new event
  * page (create), a before/after list (update), and short cards for copies
- * and deletions. The data comes from the server's checks
- * (src/lib/agent/tools.ts), so it shows exactly what will be saved.
+ * and deletions, emails, journal posts, Studio designs and Instagram posts.
+ * The data comes from the server's checks (src/lib/agent/tools*.ts), so it
+ * shows exactly what will be saved or sent.
  */
 
 /** **bold** inside a line. */
@@ -395,6 +400,10 @@ export function ChangePreviewCard({ preview }: { preview: ChangePreview }) {
       </div>
     );
   }
+  if (preview.kind === "email") return <EmailCard preview={preview} />;
+  if (preview.kind === "journal") return <JournalCard preview={preview} />;
+  if (preview.kind === "design") return <DesignCard preview={preview} />;
+  if (preview.kind === "instagram") return <InstagramCard preview={preview} />;
   return (
     <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-body-small">
       <p className="font-semibold">
@@ -405,5 +414,165 @@ export function ChangePreviewCard({ preview }: { preview: ChangePreview }) {
         {preview.checkIns ? `, ${preview.checkIns} check-in${preview.checkIns === 1 ? "" : "s"}` : ""} and its QR codes. This can&apos;t be undone.
       </p>
     </div>
+  );
+}
+
+const EMAIL_MODE = { new: "New email", reply: "Reply", forward: "Forward" } as const;
+
+const POST_FIELD_LABELS: Record<string, string> = {
+  title: "title",
+  slug: "link",
+  excerpt: "excerpt",
+  body: "text",
+  cover: "cover",
+  highlights: "highlights",
+  tags: "tags",
+  date: "date",
+  author: "author",
+  event: "event",
+  status: "status",
+};
+
+/** A journal post as it will be saved: status, cover, title, excerpt and the body. */
+function JournalCard({ preview }: { preview: JournalPreview }) {
+  const label =
+    preview.mode === "create"
+      ? preview.status === "published"
+        ? "New post · published at once"
+        : "New post · draft"
+      : preview.status === "published"
+        ? preview.wasPublished
+          ? "Changes to a published post"
+          : "Publishes the post"
+        : preview.wasPublished
+          ? "Takes the post off the site (draft)"
+          : "Changes to a draft";
+  return (
+    <article className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3" data-testid="journal-preview">
+      <p className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">{label}</p>
+      {preview.cover && (
+        <div className="relative aspect-video w-full overflow-hidden rounded-md bg-muted">
+          <Image src={preview.cover} alt="" fill sizes="(min-width: 768px) 32rem, 90vw" className="object-cover" />
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <h3 className="text-h3 break-words">{preview.title}</h3>
+        <p className="text-caption text-muted-foreground break-all">
+          /journal/{preview.slug} · {preview.date} · {preview.author}
+          {preview.eventTitle ? ` · for ${preview.eventTitle}` : ""}
+        </p>
+        {preview.excerpt && <p className="text-body-small text-muted-foreground">{preview.excerpt}</p>}
+      </div>
+      {preview.changed && (
+        <p className="text-caption">
+          Changes: {preview.changed.map((k) => POST_FIELD_LABELS[k] ?? k).join(", ")}
+        </p>
+      )}
+      <details className="border-t pt-3" open={preview.mode === "create"}>
+        <summary className="flex min-h-11 cursor-pointer items-center text-body-small font-medium md:min-h-0">
+          Text ({preview.bodyChars.toLocaleString("en-GB")} characters)
+        </summary>
+        <MarkdownPreview source={preview.body} className="mt-2" />
+      </details>
+      {preview.tags.length > 0 && <p className="text-caption text-muted-foreground">Tags: {preview.tags.join(", ")}</p>}
+    </article>
+  );
+}
+
+/** A Studio design, drawn from the spec the Agent chose, and its caption. */
+function DesignCard({ preview }: { preview: DesignPreview }) {
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  return (
+    <article className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3" data-testid="design-preview">
+      <p className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">
+        {preview.template} · {preview.format}
+        {preview.eventTitle ? ` · ${preview.eventTitle}` : ""}
+      </p>
+      <div className="relative mx-auto w-full max-w-80 overflow-hidden rounded-md bg-[#181818]" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- drawn on demand by /admin/studio/render */}
+        <img
+          src={preview.imageUrl}
+          alt="The design"
+          width={preview.width}
+          height={preview.height}
+          onLoad={() => setState("ready")}
+          onError={() => setState("failed")}
+          className="h-full w-full object-contain"
+        />
+        {state !== "ready" && (
+          <span className="absolute inset-0 flex items-center justify-center p-4 text-center text-caption text-white/80">
+            {state === "loading" ? "Drawing the design…" : "The design couldn't be drawn. Reject it and ask again."}
+          </span>
+        )}
+      </div>
+      {preview.caption ? (
+        <p className="text-body-small whitespace-pre-wrap break-words border-t pt-3">{preview.caption}</p>
+      ) : (
+        <p className="text-caption border-t pt-3 text-muted-foreground">No caption.</p>
+      )}
+      <p className="text-caption text-muted-foreground">
+        Saved to the media library (/YRC/Studio) and the{" "}
+        <Link href="/admin/studio" className="underline underline-offset-4">Studio</Link>. Nothing is posted yet.
+      </p>
+    </article>
+  );
+}
+
+/** A saved design about to go live on Instagram. */
+function InstagramCard({ preview }: { preview: InstagramPreview }) {
+  return (
+    <article className="flex flex-col gap-3 rounded-lg border border-yrc-accent bg-background p-3" data-testid="instagram-preview">
+      <p className="text-caption font-semibold tracking-wide uppercase">
+        Posts to {preview.account} {preview.placement === "story" ? "as a story" : "in the feed"}, live at once
+      </p>
+      <div className="relative mx-auto w-full max-w-64 overflow-hidden rounded-md bg-[#181818]" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
+        <Image src={preview.imagePath} alt={preview.title} fill sizes="16rem" className="object-cover" />
+      </div>
+      {preview.caption && <p className="text-body-small whitespace-pre-wrap break-words border-t pt-3">{preview.caption}</p>}
+    </article>
+  );
+}
+
+/** The email exactly as it will go out: sender, recipients, subject and text. */
+function EmailCard({ preview }: { preview: EmailPreview }) {
+  const rows: [string, string][] = [
+    ["From", preview.from],
+    ["To", preview.to.join(", ")],
+    ...(preview.cc.length ? ([["Cc", preview.cc.join(", ")]] as [string, string][]) : []),
+    ...(preview.bcc.length ? ([["Bcc", preview.bcc.join(", ")]] as [string, string][]) : []),
+    ["Subject", preview.subject],
+  ];
+  return (
+    <article className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3" data-testid="email-preview">
+      <p className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">{EMAIL_MODE[preview.mode]}</p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-body-small">
+        {rows.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="break-words">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {preview.body ? (
+        <p className="text-body-small whitespace-pre-wrap break-words border-t pt-3">{preview.body}</p>
+      ) : (
+        <p className="text-caption border-t pt-3 text-muted-foreground">No message of its own: just the forwarded email.</p>
+      )}
+      {preview.quoting && (
+        <p className="text-caption text-muted-foreground break-words">
+          {preview.mode === "forward" ? "Forwards" : "Quotes"} {preview.quoting}
+        </p>
+      )}
+      {preview.attachments.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {preview.attachments.map((name) => (
+            <li key={name} className="flex items-center gap-1 rounded-md border px-2 py-1 text-caption break-all">
+              <Paperclip className="size-3 shrink-0" aria-hidden="true" />
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
   );
 }

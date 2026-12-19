@@ -6,6 +6,9 @@ import { draftFromRow, draftOf, eventIssues, normalizeEventInput, updateChangesO
 import { eventDateLabel, type FieldChange } from "@/lib/agent/event-preview";
 import type { LoopTool } from "@/lib/agent/loop";
 import { DECLINED, REPLIED } from "@/lib/agent/notes";
+import { contentTools } from "@/lib/agent/tools-content";
+import { mailTools } from "@/lib/agent/tools-mail";
+import { loopToolOf } from "@/lib/agent/bind";
 
 /**
  * Deterministic stand-ins for the Agent in token-free tests:
@@ -23,6 +26,10 @@ import { DECLINED, REPLIED } from "@/lib/agent/notes";
  *   "bad draft"                         → a draft with an impossible start time
  *   "fix the trail"                     → call update_event on the trail session
  *   "two changes"                       → call create_event twice in one step
+ *   "check mail"                        → call list_mail (the in-memory mailbox)
+ *   "reply to lena"                     → call reply_mail on her conversation
+ *   "journal post"                      → call save_journal_post (a draft)
+ *   "make a poster"                     → call save_design (an event poster)
  *   "which model"                       → reply with the model id
  *   "crash"                             → the model call fails
  *   anything else                       → a short help reply
@@ -83,6 +90,21 @@ function summarise(prompt: Prompt): string {
     } else if (part.toolName === "create_event") {
       const created = JSON.parse(value) as { title: string; slug: string };
       lines.push(`Created **${created.title}**: /events/${created.slug}`);
+    } else if (part.toolName === "list_mail") {
+      const { lists } = JSON.parse(value) as { lists: { mailbox: string; conversations: { subject: string; unread: boolean }[] }[] };
+      lines.push(
+        lists
+          .map((l) => `${l.mailbox}: ${l.conversations.map((c) => `${c.unread ? "(new) " : ""}${c.subject}`).join("; ") || "empty"}`)
+          .join("\n"),
+      );
+    } else if (part.toolName === "reply_mail") {
+      lines.push("Reply sent.");
+    } else if (part.toolName === "save_journal_post") {
+      const post = JSON.parse(value) as { title: string; admin_url: string };
+      lines.push(`Draft saved: **${post.title}** (${post.admin_url})`);
+    } else if (part.toolName === "save_design") {
+      const design = JSON.parse(value) as { image_path: string };
+      lines.push(`Design saved: ${design.image_path}`);
     } else if (part.toolName === "update_event") {
       const updated = JSON.parse(value) as { slug: string };
       lines.push(`Saved: /events/${updated.slug}`);
@@ -118,6 +140,44 @@ function respond(prompt: Prompt, modelId: string): LanguageModelV4Content[] {
       toolCall("update_event", {
         slug: "trail-session-20270109",
         changes: { start_time: "08:00:00", add_to_gallery: [{ src: "/YRC/Events/e2e/trail-2.jpg" }] },
+      }),
+    ];
+  }
+  if (lower.includes("check mail")) return [toolCall("list_mail", {})];
+  if (lower.includes("reply to lena")) {
+    return [
+      text("Here's a reply for Lena."),
+      toolCall("reply_mail", {
+        mailbox: "info",
+        thread_id: "thread-1",
+        body: "Hi Lena,\n\nYes, bring the team on Saturday. See you at 08:00.\n\nYas Rise",
+      }),
+    ];
+  }
+  if (lower.includes("journal post")) {
+    return [
+      text("Here's a draft for the journal."),
+      toolCall("save_journal_post", {
+        title: "Long Run Along the Isar",
+        slug: "e2e-long-run-along-the-isar",
+        excerpt: "Eighteen easy kilometres, a sunrise over the river and coffee after.",
+        body: "We met at Reichenbachbrücke at 08:30 and ran **18 km** along the Isar.\n\n## The route\n\n- Out to Großhesseloher Brücke\n- Back on the other bank\n\n> See you next Saturday.",
+        tags: ["community", "long run"],
+      }),
+    ];
+  }
+  if (lower.includes("make a poster")) {
+    return [
+      text("Here's the poster."),
+      toolCall("save_design", {
+        template: "event-poster",
+        title: "Sunday\nLong Run",
+        details: [
+          { label: "Date", value: "Sun 10 Jan" },
+          { label: "Meet", value: "08:30 Reichenbachbrücke" },
+        ],
+        pill: "Free entry",
+        caption: "Sunday long run: 18 km along the Isar, all paces. Register on yasrise.run.\n\n#yasrise #runmunich #runclub",
       }),
     ];
   }
@@ -270,6 +330,11 @@ export function fixtureAgentTools(): Map<string, LoopTool> {
       },
       run: async (input) => ({ updated: input.slug, slug: input.slug }),
     },
+    // The real mail tools: in test mode mailService() is the in-memory mailbox.
+    ...mailTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", userId: "e2e-user" })),
+    // The real content tools: in test mode their writes are dry runs
+    // (src/lib/journal-admin.ts, src/lib/studio/designs.ts).
+    ...contentTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", userId: "e2e-user" })),
   ];
   return new Map(tools.map((t) => [t.name, t]));
 }

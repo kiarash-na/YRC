@@ -24,6 +24,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactCompiler: true,
+  // Studio designs are drawn on the server with these font files
+  // (src/lib/studio/render.tsx reads them at runtime).
+  outputFileTracingIncludes: {
+    "/admin/**": ["./src/assets/fonts/**"],
+  },
   experimental: {
     serverActions: {
       // Admin event form uploads GPX routes (≤ 4 MB, the event-routes bucket
@@ -58,7 +63,15 @@ const nextConfig: NextConfig = {
         value: "max-age=63072000; includeSubDomains",
       });
     }
-    return [{ source: "/:path*", headers }];
+    return [
+      { source: "/:path*", headers },
+      // Admin pages may use the microphone (the Agent's voice notes). The
+      // browser still asks the admin first; the last matching entry wins.
+      {
+        source: "/admin/:path*",
+        headers: [{ key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=(), browsing-topics=()" }],
+      },
+    ];
   },
 };
 

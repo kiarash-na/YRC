@@ -36,6 +36,12 @@ export const AGENT_MODELS: readonly AgentModel[] = [
     vision: true,
   },
   {
+    id: "anthropic/claude-sonnet-5.5",
+    label: "Claude Sonnet 5.5",
+    note: "Anthropic · strongest: writing, drafts, reviews",
+    vision: true,
+  },
+  {
     id: "google/gemini-3.8-flash",
     label: "Gemini 3.8 Flash",
     note: "Google · latest Flash",
@@ -57,14 +63,86 @@ export const AGENT_MODELS: readonly AgentModel[] = [
   },
 ];
 
-export const DEFAULT_AGENT_MODEL = AGENT_MODELS[0].id;
+/** The picker's default: pick Haiku or Sonnet per message (routeModel). */
+export const AUTO_MODEL = "auto";
+export const FAST_MODEL = "anthropic/claude-haiku-5.5";
+export const STRONG_MODEL = "anthropic/claude-sonnet-5.5";
+export const DEFAULT_AGENT_MODEL = AUTO_MODEL;
+
+/** A choice the picker may send: "auto" or a listed model. */
+export function isAgentModelChoice(id: unknown): id is string {
+  return id === AUTO_MODEL || isAgentModel(id);
+}
 
 export function isAgentModel(id: unknown): id is string {
   return typeof id === "string" && AGENT_MODELS.some((m) => m.id === id);
 }
 
 export function agentModelLabel(id: string): string {
+  if (id === AUTO_MODEL) return "Auto";
   return AGENT_MODELS.find((m) => m.id === id)?.label ?? id;
+}
+
+/**
+ * Words that mean the message asks for writing, design, a draft or a
+ * review: work that goes to the strong model. Checked on whole words, in
+ * English and German (admins write both). Regex fragments: "check" but
+ * not "check in".
+ */
+const STRONG_WORDS = [
+  // writing and media
+  "write", "rewrite", "draft", "journal", "blog", "article", "post", "posts", "caption", "captions", "story", "stories",
+  "instagram", "insta", "reel", "carousel", "newsletter", "broadcast", "copy", "announce", "announcement", "recap",
+  "translate", "poster", "flyer", "design", "studio", "visual", "visuals", "brand", "template",
+  "schreib", "schreibe", "entwurf", "beitrag", "übersetze",
+  // drafting, reviewing, planning
+  "create", "new event", "plan", "review", "check(?![\\s-]*ins?(?![\\p{L}]))", "fix", "improve", "polish", "suggest", "ideas", "proofread",
+  "summarise", "summarize", "erstelle", "prüfe", "verbessere",
+  // email that needs wording
+  "reply", "respond", "answer", "antworte",
+];
+
+const STRONG_RE = new RegExp(`(^|[^\\p{L}])(${STRONG_WORDS.map((w) => w.replace(/ /g, "\\s+")).join("|")})(?=$|[^\\p{L}])`, "iu");
+
+/** Tools whose calls carry written content: while one is being revised, stay strong. */
+const DRAFTING_TOOLS = new Set([
+  "create_event",
+  "update_event",
+  "send_mail",
+  "reply_mail",
+  "forward_mail",
+  "create_broadcast_draft",
+  "save_journal_post",
+  "save_design",
+  "publish_instagram",
+]);
+
+export interface RouteInput {
+  /** The admin's latest message (or reply to a pending card), as sent. */
+  text: string;
+  /** Files listed with it (photos, videos, documents, routes). */
+  attachments: number;
+  /** Tool names of the latest assistant step (a draft being revised). */
+  lastTools?: readonly string[];
+}
+
+/**
+ * The model for one message when the picker is on Auto: short lookups and
+ * simple actions ("who's registered", "check in Lena", "archive that
+ * email") go to Haiku; writing, drafts from a dump of material, reviews,
+ * design and long messages go to Sonnet, and so does revising a draft the
+ * strong model is working on. Pure and deterministic, so confirming a card
+ * runs on the same model that proposed it.
+ */
+export function routeModel({ text, attachments, lastTools = [] }: RouteInput): { model: string; reason: string } {
+  const words = text.trim();
+  if (attachments > 0) return { model: STRONG_MODEL, reason: "files attached" };
+  if (words.length > 600) return { model: STRONG_MODEL, reason: "long message" };
+  if (/docs\.google\.com|drive\.google\.com/i.test(words)) return { model: STRONG_MODEL, reason: "a document to read" };
+  const match = words.match(STRONG_RE);
+  if (match) return { model: STRONG_MODEL, reason: `asks to “${match[2].toLowerCase()}”` };
+  if (lastTools.some((t) => DRAFTING_TOOLS.has(t))) return { model: STRONG_MODEL, reason: "revising a draft" };
+  return { model: FAST_MODEL, reason: "a quick task" };
 }
 
 /** Gateway routing options for an allowed model id, if it has any. */
