@@ -12,4 +12,5 @@
   - Satori draws nothing for fully transparent text, has no `inset`, and lays out fragments in a row (see the studio page).
   - Transcription models need the gateway's `transcription()` API; `gpt-4o-mini-tts` isn't on the gateway (tests made audio with `gemini-3.8-flash-tts`).
   - `src/lib/imagekit.ts` pulls in the ImageKit React SDK, which Vitest can't resolve: server libs read `NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT` directly, and `loopToolOf` lives in `bind.ts` so fixtures don't load every tool.
-  - Two test threads from the Resend setup sit in the mailboxes' Trash (Resend's API can't delete inbox threads for good yet).
+  - A few test threads from the Resend setup and the launch checks sit in the mailboxes' Trash (Resend's API can't delete inbox threads for good yet).
+- **Checked in production**: the Resend webhook for `https://yasrise.run/api/mail/webhook` is connected; a test from each mailbox to an outside address was delivered; mail sent to each mailbox triggered its reminder (a `mail_notifications` row each, the reminder delivered), with the reminder address pointed at a tester for the check and set back afterwards; a live Sonnet turn drafted a journal post and a photo-title post from a voice-note text and stopped at both approval cards.
