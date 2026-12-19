@@ -177,6 +177,7 @@ export interface MemberExportInput {
     status?: string | null;
     created_at: string;
     promoted_at?: string | null;
+    via_strava?: boolean | null;
     events?: Joined<ExportEventRef>;
   }[];
   attendance: readonly {
@@ -194,6 +195,9 @@ export interface MemberExportInput {
   }[];
   /** The member's newsletter_subscribers row (looked up by their real email). */
   newsletter: { email: string; source?: string | null; created_at?: string | null } | null;
+  /** Their strava_join_sync row (0021), and the Strava joins it has seen. */
+  stravaJoinSync?: { enabled_at: string; checked_at?: string | null } | null;
+  stravaJoinsSeen?: readonly { seen_at: string; events?: Joined<ExportEventRef> }[];
 }
 
 function eventRef(value: Joined<ExportEventRef>) {
@@ -244,6 +248,7 @@ export function buildMemberExport(input: MemberExportInput, exportedAt: Date = n
         status: r.status === "waitlisted" ? "waitlisted" : "confirmed",
         registered_at: r.created_at,
         confirmed_from_waitlist_at: r.promoted_at ?? null,
+        from_a_strava_join: Boolean(r.via_strava),
       })),
     event_check_ins: [...input.attendance]
       .sort(byTime((a) => a.checked_in_at))
@@ -271,6 +276,16 @@ export function buildMemberExport(input: MemberExportInput, exportedAt: Date = n
           source: input.newsletter.source ?? null,
         }
       : { subscribed: false },
+    strava_join_sync: input.stravaJoinSync
+      ? {
+          on: true,
+          since: input.stravaJoinSync.enabled_at,
+          last_checked: input.stravaJoinSync.checked_at ?? null,
+          joins_seen: [...(input.stravaJoinsSeen ?? [])]
+            .sort(byTime((j) => j.seen_at))
+            .map((j) => ({ event: eventRef(j.events), seen_at: j.seen_at })),
+        }
+      : { on: false },
     not_included: [
       "Strava access tokens: kept only so your Strava connection works, never shared, deleted with your account.",
     ],

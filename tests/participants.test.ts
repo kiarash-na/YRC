@@ -343,7 +343,7 @@ describe("participant CSV", () => {
   const rows = buildParticipants(
     [
       { profile_id: "c", created_at: "2026-12-01T09:05:00Z", status: "confirmed", added_by: "admin", profiles: profile("c", "Ana", "Lee") },
-      { profile_id: "w", created_at: "2026-12-01T10:00:00Z", status: "waitlisted", profiles: profile("w", "=cmd", "") },
+      { profile_id: "w", created_at: "2026-12-01T10:00:00Z", status: "waitlisted", via_strava: true, profiles: profile("w", "=cmd", "") },
     ],
     [
       { profile_id: "c", checked_in_at: "2026-07-05T05:30:00Z", checked_in_by: "admin", profiles: null },
@@ -361,11 +361,11 @@ describe("participant CSV", () => {
   });
 
   it("has one row per participant with real emails only", () => {
-    expect(PARTICIPANT_CSV_HEADER).toHaveLength(8);
+    expect(PARTICIPANT_CSV_HEADER).toHaveLength(9);
     expect(participantCsvRows(rows)).toEqual([
-      ["Ana Lee", "ana@example.com", "Confirmed", null, "2026-12-01 10:05", "2026-07-05 07:30", "yes", "yes"],
-      ["=cmd", null, "Waitlist", 1, "2026-12-01 11:00", null, "no", null],
-      ["Wal", null, "Walk-in", null, null, "2026-12-05 07:05", null, "no"],
+      ["Ana Lee", "ana@example.com", "Confirmed", null, "2026-12-01 10:05", "2026-07-05 07:30", "yes", "yes", "no"],
+      ["=cmd", null, "Waitlist", 1, "2026-12-01 11:00", null, "no", null, "yes"],
+      ["Wal", null, "Walk-in", null, null, "2026-12-05 07:05", null, "no", null],
     ]);
   });
 

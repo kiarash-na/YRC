@@ -27,7 +27,8 @@ export async function GET() {
   if (!user) return failure(401, "Sign in to download your data.");
 
   const email = realEmail(user.email);
-  const [profile, registrations, attendance, scores, newsletter] = await Promise.all([
+  const admin = createAdminClient();
+  const [profile, registrations, attendance, scores, newsletter, stravaSync, stravaJoins] = await Promise.all([
     supabase
       .from("profiles")
       .select(
@@ -50,15 +51,26 @@ export async function GET() {
       .select("*, events(title, slug, event_date), score_actions(description)")
       .eq("profile_id", user.id),
     email
-      ? createAdminClient()
+      ? admin
           .from("newsletter_subscribers")
           .select("email, source, created_at")
           .eq("email", email.toLowerCase())
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
+    // The Strava join sync (0021): service-role tables, the member's own rows only.
+    admin.from("strava_join_sync").select("enabled_at, checked_at").eq("profile_id", user.id).maybeSingle(),
+    admin.from("strava_event_joins").select("seen_at, events(title, slug, event_date)").eq("profile_id", user.id),
   ]);
 
-  for (const [what, res] of Object.entries({ profile, registrations, attendance, scores, newsletter })) {
+  for (const [what, res] of Object.entries({
+    profile,
+    registrations,
+    attendance,
+    scores,
+    newsletter,
+    stravaSync,
+    stravaJoins,
+  })) {
     if (res.error) {
       console.error(`profile export: reading ${what} failed:`, res.error.code, res.error.message);
       return failure(500, "Couldn't prepare your data. Try again in a minute.");
@@ -72,6 +84,8 @@ export async function GET() {
     attendance: (attendance.data ?? []) as MemberExportInput["attendance"],
     scores: (scores.data ?? []) as MemberExportInput["scores"],
     newsletter: newsletter.data,
+    stravaJoinSync: stravaSync.data,
+    stravaJoinsSeen: (stravaJoins.data ?? []) as MemberExportInput["stravaJoinsSeen"],
   });
 
   return new Response(JSON.stringify(data, null, 2), {

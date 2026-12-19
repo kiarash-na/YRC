@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, Hourglass } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 
@@ -17,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { registerForEvent, unregisterFromEvent } from "@/lib/actions/registration";
+import { checkMyStravaJoins, setMyStravaJoinSync } from "@/lib/actions/strava-joins";
 import { realEmail } from "@/lib/participants";
 import {
   availabilityNote,
@@ -32,6 +34,7 @@ import {
   type Availability,
   type MyRegistration,
 } from "@/lib/registration-state";
+import { joinNotice, type JoinChange } from "@/lib/strava-joins";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +59,13 @@ interface Notice {
   text: string;
 }
 
+/** The member's Strava join sync (migration 0021), for events that link a Strava club event. */
+export interface StravaSyncView {
+  /** Strava is linked with a stored token, so the sync can be turned on. */
+  linked: boolean;
+  enabled: boolean;
+}
+
 export interface EventRegistrations {
   /** Resolved client-side: the event pages are ISR-cached. */
   viewer: Viewer;
@@ -71,6 +81,17 @@ export interface EventRegistrations {
   isPending: (eventId: string, action: "register" | "unregister") => boolean;
   register: (target: RegisterTarget) => void;
   unregister: (target: RegisterTarget, onSettled?: () => void) => void;
+  /** Null until known, or when the events don't link a Strava club event. */
+  strava: StravaSyncView | null;
+  /** What a Strava check changed on this page (shown under the box). */
+  stravaNotice: Notice | null;
+  stravaPending: boolean;
+  enableStravaSync: (target: RegisterTarget) => void;
+}
+
+export interface EventRegistrationOptions {
+  /** The events link a Strava club event: offer and run the member's Strava join sync. */
+  stravaJoinable?: boolean;
 }
 
 /**
@@ -81,11 +102,17 @@ export interface EventRegistrations {
  * with ?register=1 continues to login; a member arriving with it is
  * registered for `autoTarget` (the page's own date). The flag is then
  * stripped from the URL so a refresh or share doesn't carry it along.
+ *
+ * With `stravaJoinable`, a member who turned on the Strava join sync is
+ * checked against their own Strava joins (throttled on the server) and the
+ * page shows what that changed; a Strava-linked member who hasn't is
+ * offered the switch.
  */
 export function useEventRegistrations(
   targets: RegisterTarget[],
   initialAvailability: Record<string, Availability>,
   autoTarget: RegisterTarget | null,
+  { stravaJoinable = false }: EventRegistrationOptions = {},
 ): EventRegistrations {
   const router = useRouter();
   const [viewer, setViewer] = useState<Viewer>("unknown");
@@ -96,6 +123,61 @@ export function useEventRegistrations(
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<{ eventId: string; action: "register" | "unregister" } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [strava, setStrava] = useState<StravaSyncView | null>(null);
+  const [stravaNotice, setStravaNotice] = useState<Notice | null>(null);
+  const [stravaPending, startStravaTransition] = useTransition();
+
+  /** Re-read the member's registrations and the counts after a Strava change. */
+  const reloadOwn = async (ids: string[]) => {
+    const supabase = createClient();
+    const [own, counts] = await Promise.all([
+      supabase.rpc("get_my_registrations", { p_event_ids: ids }),
+      supabase.rpc("get_event_availability", { p_event_ids: ids }),
+    ]);
+    if (!own.error) setMine(toMyRegistrationMap(own.data));
+    if (!counts.error) setAvailability((current) => ({ ...current, ...toAvailabilityMap(counts.data) }));
+  };
+
+  /** Tell the member about the first change among this page's events. */
+  const showStravaChanges = (changes: JoinChange[], ids: string[], fallback?: Notice) => {
+    const preferred = autoTarget?.id;
+    const relevant = changes.filter((c) => ids.includes(c.eventId) && joinNotice(c.status));
+    const change = relevant.find((c) => c.eventId === preferred) ?? relevant[0];
+    const text = change ? joinNotice(change.status) : null;
+    if (change && text) setStravaNotice({ eventId: change.eventId, tone: "success", text });
+    else if (fallback) setStravaNotice(fallback);
+    return relevant.length > 0;
+  };
+
+  const enableStravaSync = (target: RegisterTarget) => {
+    setStravaNotice(null);
+    startStravaTransition(async () => {
+      const result = await setMyStravaJoinSync(true);
+      if (result.status === "not_authenticated") {
+        router.push(`/login?next=${encodeURIComponent(`/events/${target.slug}`)}`);
+        return;
+      }
+      if (result.status !== "enabled") {
+        setStravaNotice({
+          eventId: target.id,
+          tone: "error",
+          text:
+            result.status === "no_strava"
+              ? "Log in with Strava first, then turn this on."
+              : "Couldn't turn on Strava sync. Try again in a minute.",
+        });
+        return;
+      }
+      setStrava({ linked: true, enabled: true });
+      const ids = targets.map((t) => t.id);
+      const changed = showStravaChanges(result.changes, ids, {
+        eventId: target.id,
+        tone: "success",
+        text: "Strava sync is on. When you join a YRC event on Strava, you show up on its list here.",
+      });
+      if (changed) await reloadOwn(ids);
+    });
+  };
 
   const setCounts = (eventId: string, counts: Availability | null) => {
     if (counts) setAvailability((current) => ({ ...current, [eventId]: counts }));
@@ -211,6 +293,17 @@ export function useEventRegistrations(
       setMine(own);
       setViewer("member");
       if (wantsRegister && autoTarget && !own[autoTarget.id]) register(autoTarget);
+
+      if (!stravaJoinable) return;
+      const sync = await supabase.rpc("get_my_strava_join_sync");
+      if (cancelled || sync.error) return;
+      const state = (sync.data ?? {}) as { linked?: boolean; enabled?: boolean };
+      setStrava({ linked: Boolean(state.linked), enabled: Boolean(state.enabled) });
+      if (!state.enabled) return;
+      // Joined (or left) on Strava since the last check? Apply it now.
+      const check = await checkMyStravaJoins();
+      if (cancelled || check.status !== "checked") return;
+      if (showStravaChanges(check.changes, ids)) await reloadOwn(ids);
     })();
 
     return () => {
@@ -229,6 +322,10 @@ export function useEventRegistrations(
     isPending: (eventId, action) => pending && busy?.eventId === eventId && busy.action === action,
     register,
     unregister,
+    strava,
+    stravaNotice,
+    stravaPending,
+    enableStravaSync,
   };
 }
 
@@ -422,6 +519,58 @@ export function RegisterPanel({ event, title, registrations }: RegisterPanelProp
         {ownNotice?.tone === "success" ? ownNotice.text : ""}
       </p>
       {content}
+      <StravaJoinSync event={event} registrations={registrations} />
+    </div>
+  );
+}
+
+/**
+ * Under the Register box on events that link a Strava club event: what the
+ * member's Strava join sync just changed, or (Strava linked, sync off) the
+ * switch to turn it on. Nothing for guests or members without Strava.
+ */
+function StravaJoinSync({ event, registrations }: { event: RegisterTarget; registrations: EventRegistrations }) {
+  const { strava, stravaNotice, stravaPending, enableStravaSync } = registrations;
+  const notice = stravaNotice?.eventId === event.id ? stravaNotice : null;
+  const offer = strava?.linked && !strava.enabled;
+  if (!notice && !offer) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {notice && (
+        <p
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={cn(
+            "text-caption",
+            notice.tone === "error" ? "text-destructive" : "text-green-700 dark:text-green-500",
+          )}
+        >
+          {notice.text}
+        </p>
+      )}
+      {offer && (
+        <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border p-3">
+          <p className="text-caption text-muted-foreground">
+            Joining on Strava? Turn on Strava sync and we&apos;ll add you here when you join a YRC event
+            there, and take you off if you leave it.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-11 sm:h-8"
+            disabled={stravaPending}
+            onClick={() => enableStravaSync(event)}
+          >
+            {stravaPending ? "Turning on…" : "Turn on Strava sync"}
+          </Button>
+          <p className="text-caption text-muted-foreground">
+            We only check your own joins. Organisers see you on the list.{" "}
+            <Link href="/profile/settings#strava" className="underline underline-offset-4 hover:text-foreground">
+              Settings
+            </Link>
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -433,6 +582,8 @@ interface EventRegisterProps {
   eventTitle?: string;
   /** Server-rendered capacity + counts (no layout shift); refreshed on mount. */
   availability?: Availability | null;
+  /** The event links a Strava club event (offer/run the member's Strava join sync). */
+  stravaJoinable?: boolean;
   /**
    * Told whenever the signed-in member's confirmed spot is known/changes
    * (true = registered; a waitlist place is not a spot). Not called for guests.
@@ -450,6 +601,7 @@ export function EventRegister({
   eventSlug,
   eventTitle,
   availability,
+  stravaJoinable = false,
   onRegisteredChange,
 }: EventRegisterProps) {
   const target = { id: eventId, slug: eventSlug };
@@ -457,6 +609,7 @@ export function EventRegister({
     [target],
     availability ? { [eventId]: availability } : {},
     target,
+    { stravaJoinable },
   );
   const registered =
     registrations.viewer === "member" ? registrations.mine[eventId]?.status === "confirmed" : null;

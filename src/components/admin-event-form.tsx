@@ -123,7 +123,17 @@ export function AdminEventForm({ action, event }: EventFormProps) {
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="registration_url" className={labelClass}>Registration URL (optional)</label>
-          <Input id="registration_url" name="registration_url" type="url" defaultValue={event?.registration_url ?? ""} />
+          <Input
+            id="registration_url"
+            name="registration_url"
+            type="url"
+            defaultValue={event?.registration_url ?? ""}
+            aria-describedby="registration_url_hint"
+          />
+          <p id="registration_url_hint" className="text-caption text-muted-foreground">
+            The Strava club event (strava.com/clubs/…/group_events/…) adds “Join with Strava”. Members
+            with Strava sync on who join there show up on this event&apos;s list.
+          </p>
         </div>
       </div>
 

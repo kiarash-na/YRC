@@ -292,7 +292,7 @@ const EVENT_FIELD_SCHEMA = {
   category: { type: "string", enum: [...EVENT_CATEGORIES] },
   registration_url: nullable("string", {
     description:
-      'The event\'s Strava club event link: adds a "Join with Strava" button next to the site\'s own Register button (which always stays). Leave it out when there is none.',
+      'The event\'s Strava club event link (strava.com/clubs/…/group_events/…): adds a "Join with Strava" button next to the site\'s own Register button (which always stays), and members with Strava sync on who join there are added to the list. Leave it out when there is none.',
   }),
   // A plain string enum: some providers refuse null inside enum.
   recurrence: {
@@ -670,7 +670,7 @@ const tools: AgentTool[] = [
       const [reg, att] = await Promise.all([
         admin
           .from("event_registrations")
-          .select(`profile_id, created_at, status, added_by, ${profile}`)
+          .select(`profile_id, created_at, status, added_by, via_strava, ${profile}`)
           .eq("event_id", event.id)
           .order("created_at")
           .order("id"),

@@ -29,6 +29,8 @@ export interface RegistrationInput {
   status?: RegistrationStatus | null;
   /** Admin who added the member (null = self-registered). */
   added_by?: string | null;
+  /** Came from a Strava club event join (0021). */
+  via_strava?: boolean | null;
   profiles: ParticipantProfile | ParticipantProfile[] | null;
 }
 
@@ -56,6 +58,8 @@ export interface Participant {
   waitlistPosition: number | null;
   /** Registered by an admin rather than by themselves. */
   addedByAdmin: boolean;
+  /** Registered by joining the event on the Strava club (their own opt-in sync). */
+  viaStrava: boolean;
   /** Checked in by an admin rather than with the QR code. */
   checkedInByAdmin: boolean;
   /**
@@ -110,6 +114,7 @@ export function buildParticipants(
     registrationStatus: null,
     waitlistPosition: null,
     addedByAdmin: false,
+    viaStrava: false,
     checkedInByAdmin: false,
     status: "registered",
   });
@@ -119,6 +124,7 @@ export function buildParticipants(
     row.registeredAt = r.created_at;
     row.registrationStatus = r.status ?? "confirmed";
     row.addedByAdmin = Boolean(r.added_by);
+    row.viaStrava = Boolean(r.via_strava);
     byId.set(r.profile_id, row);
   }
   for (const a of attendance) {
@@ -416,6 +422,7 @@ export const PARTICIPANT_CSV_HEADER = [
   "Checked in at (Berlin)",
   "Added by admin",
   "Manual check-in",
+  "Via Strava",
 ] as const;
 
 /**
@@ -433,5 +440,6 @@ export function participantCsvRows(rows: readonly Participant[]): (string | numb
     p.checkedInAt ? formatBerlinStamp(p.checkedInAt) : null,
     p.registeredAt ? (p.addedByAdmin ? "yes" : "no") : null,
     p.checkedInAt ? (p.checkedInByAdmin ? "yes" : "no") : null,
+    p.registeredAt ? (p.viaStrava ? "yes" : "no") : null,
   ]);
 }

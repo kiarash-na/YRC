@@ -18,8 +18,10 @@ Every admin page works on a phone: see [mobile](mobile.md).
   - Stats: confirmed / capacity, waitlist, checked in, walk-ins, no-shows.
   - Search, plus filter chips.
   - "Add participant" member search.
-  - CSV export (`/admin/events/<id>/participants.csv`, formula-safe via `src/lib/csv.ts`).
+  - CSV export (`/admin/events/<id>/participants.csv`, formula-safe via `src/lib/csv.ts`), with a "Via Strava" column.
   - "Email participants" ([event emails](event-emails.md)).
+  - Rows that came from a Strava join carry a "Via Strava" badge (member bookings say "booked … via Strava").
+  - **Strava joins card** (upcoming events whose Registration URL is a Strava club event): how many members have the sync on, the last run, its error, and "Check now" (`checkStravaJoinsNow`, `src/lib/actions/strava-joins.ts`). A Strava link that is only the club page gets a hint to paste the event's own link instead ([events](events.md), Strava club event joins).
 - **Per-row actions**: check in, undo, confirm spot, move to waitlist, remove. "Move to waitlist":
   - puts the member at the BACK of the queue;
   - gives the freed spot to whoever has waited longest;

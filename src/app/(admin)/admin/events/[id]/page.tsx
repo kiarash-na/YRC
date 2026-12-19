@@ -13,11 +13,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { createCheckinToken, duplicateEvent, setCheckinTokenActive, updateEvent } from "@/lib/actions/admin";
+import { checkStravaJoinsNow } from "@/lib/actions/strava-joins";
 import { requireAdmin } from "@/lib/admin";
 import { EVENT_CATEGORY_LABELS, formatDate, type EventCategory } from "@/lib/content-shared";
 import { getEventMessages, eventEmailSettings } from "@/lib/event-emails";
 import { audienceCounts } from "@/lib/event-email-content";
-import { berlinToday, canCheckInOn, isEventOver } from "@/lib/participants";
+import { berlinToday, canCheckInOn, formatBerlinDateTime, isEventOver } from "@/lib/participants";
+import { isStravaLinkWithoutEvent, stravaGroupEventId } from "@/lib/strava-joins";
+import { stravaSyncStatus, type StravaSyncStatus } from "@/lib/strava-sync";
 
 import { loadEventParticipants } from "./participants-data";
 
@@ -46,6 +49,8 @@ export default async function AdminEventDetailPage({
 
   const today = berlinToday();
   const isOver = isEventOver(event, today);
+  const stravaLinked = !isOver && stravaGroupEventId(event.registration_url) !== null;
+  const stravaSync = stravaLinked ? await stravaSyncStatus(admin) : null;
   const isToday = !isOver && canCheckInOn(event, today);
   const dateLabel = event.end_date && event.end_date !== event.event_date
     ? `${formatDate(event.event_date)} – ${formatDate(event.end_date)}`
@@ -121,6 +126,25 @@ export default async function AdminEventDetailPage({
                   loadFailed={failed}
                   emailsAnchor="emails"
                 />
+                {stravaSync ? (
+                  <StravaJoinsCard
+                    eventId={event.id}
+                    status={stravaSync}
+                    weekly={event.recurrence === "weekly" || Boolean(event.series_slug)}
+                    viaStrava={participants.filter((p) => p.viaStrava).length}
+                  />
+                ) : !isOver && isStravaLinkWithoutEvent(event.registration_url) ? (
+                  <Card className="border-dashed">
+                    <CardHeader>
+                      <CardTitle className="text-body font-semibold">Strava joins</CardTitle>
+                      <CardDescription>
+                        The Strava link is the club page, not a club event, so joins there can&apos;t
+                        show up here. Paste the event&apos;s own link
+                        (strava.com/clubs/…/group_events/…) under Details → Registration URL.
+                      </CardDescription>
+                    </CardHeader>
+                  </Card>
+                ) : null}
                 <AdminEventMessages
                   eventId={event.id}
                   counts={audienceCounts(participants)}
@@ -206,5 +230,57 @@ export default async function AdminEventDetailPage({
         ]}
       />
     </div>
+  );
+}
+
+/**
+ * Participants tab, events whose "Join with Strava" is a Strava club event:
+ * how the opt-in Strava join sync (src/lib/strava-sync.ts) is doing, and
+ * "Check now".
+ */
+function StravaJoinsCard({
+  eventId,
+  status,
+  weekly,
+  viaStrava,
+}: {
+  eventId: string;
+  status: StravaSyncStatus;
+  weekly: boolean;
+  viaStrava: number;
+}) {
+  const members = `${status.members} ${status.members === 1 ? "member has" : "members have"}`;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-body font-semibold">Strava joins</CardTitle>
+        <CardDescription>
+          Members who turned on Strava sync and join this event on the Strava club show up here with a
+          “Via Strava” badge; leaving it there takes them off. {members} it on
+          {viaStrava > 0 ? `; ${viaStrava} on this list came from Strava` : ""}. Members without it
+          aren&apos;t looked at; they register here as usual.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {weekly && (
+          <p className="text-caption text-muted-foreground">
+            Strava reports only the next date of a repeating event, so each week syncs once it&apos;s the
+            next one.
+          </p>
+        )}
+        <p className="text-caption text-muted-foreground">
+          Checked every 15 minutes.
+          {status.lastRunAt
+            ? ` Last run ${formatBerlinDateTime(status.lastRunAt)}: ${status.lastChecked} checked, ${status.lastChanges} ${status.lastChanges === 1 ? "change" : "changes"}.`
+            : " No run yet."}
+        </p>
+        {status.lastError && <p className="text-caption text-destructive">{status.lastError}</p>}
+        <ActionForm action={checkStravaJoinsNow.bind(null, eventId)}>
+          <SubmitButton variant="outline" className="h-11 w-fit sm:h-8">
+            Check now
+          </SubmitButton>
+        </ActionForm>
+      </CardContent>
+    </Card>
   );
 }

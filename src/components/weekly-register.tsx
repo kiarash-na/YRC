@@ -15,6 +15,8 @@ interface WeeklyRegisterProps {
   title: string;
   /** Server-rendered capacity + counts per date (no layout shift); refreshed on mount. */
   availability?: Record<string, Availability>;
+  /** The weeks link a Strava club event (offer/run the member's Strava join sync). */
+  stravaJoinable?: boolean;
 }
 
 /**
@@ -26,14 +28,16 @@ interface WeeklyRegisterProps {
  * each week is marked "✓ booked", "waitlist #n" or "full" next to its date.
  * Members can book as many weeks as they like.
  */
-export function WeeklyRegister({ dates, currentId, title, availability }: WeeklyRegisterProps) {
+export function WeeklyRegister({ dates, currentId, title, availability, stravaJoinable = false }: WeeklyRegisterProps) {
   const [selectedId, setSelectedId] = useState(
     dates.some((d) => d.id === currentId) ? currentId : dates[0]?.id,
   );
   const selectId = useId();
   const current = dates.find((d) => d.id === currentId) ?? null;
   // ?register=1 acts on the date that opens selected (this page's date).
-  const registrations = useEventRegistrations(dates, availability ?? {}, current ?? dates[0] ?? null);
+  const registrations = useEventRegistrations(dates, availability ?? {}, current ?? dates[0] ?? null, {
+    stravaJoinable,
+  });
   const selected = dates.find((d) => d.id === selectedId) ?? dates[0];
   const weekday = formatWeekday(dates[0]?.date ?? "");
 

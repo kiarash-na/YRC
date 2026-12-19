@@ -6,6 +6,28 @@
 - The event page's Register button sends guests to `/login?next=/events/<slug>?register=1` and registers them when they come back.
 - Unregistering has a confirm dialog.
 
+## Strava club event joins (0021)
+
+- **Opt-in, per member.** A member with Strava linked turns on "Strava sync": on an event page that links a Strava club event (a "Turn on Strava sync" box under Register) or in `/profile/settings#strava`. It is their consent, in `strava_join_sync`, via the own-session RPCs `set_strava_join_sync` / `get_my_strava_join_sync`.
+- **What is checked.** For each upcoming site event whose `registration_url` is a Strava club event (`strava.com/clubs/<club>/group_events/<id>`), the server calls `GET /group_events/<id>` with THAT member's own Strava token and reads their own `joined` flag (`src/lib/strava-sync.ts`).
+  - Nobody else's Strava data is requested. Strava's API policy lets an app show a user's Strava data only to that user unless they consent, so reading the club's attendee list with an admin's token is out.
+  - Strava's group event ids are larger than 2^53: they stay strings, taken from the link (`stravaGroupEventId`, `src/lib/strava-joins.ts`).
+  - These endpoints are not in Strava's current public reference (they still answer; checked 2026-12-19). If Strava removes them, the sync stops with an error on the admin card; nothing else breaks.
+- **Which site event an answer is about** (`siteEventFor`):
+  - One site event links a one-off Strava event: that event.
+  - A weekly series shares one repeating Strava event: the week whose date matches Strava's next occurrence (Berlin calendar). Strava only reports the next occurrence, so each week syncs once it is the next one.
+- **Applying it**: `strava_apply_join(profile, event, joined)` (service role only) acts on a change only, against `strava_event_joins` (the joins seen):
+  - A new join registers the member (`via_strava`), confirmed or waitlisted like any sign-up, unless they are already registered.
+  - Leaving on Strava cancels only a `via_strava` registration; a freed spot goes to the waitlist and `notifyPromotions()` emails whoever moved up.
+  - A member who cancels here while still joined on Strava stays cancelled.
+  - Over events are closed; their seen joins are dropped by the job.
+- **When it runs**:
+  - The pg_cron job `yrc-strava-joins` (every 15 min) calls `POST /api/cron/strava-joins` through `pg_net`, with the vault secret `strava_joins_cron`. It calls only while someone has the sync on and an upcoming event links a Strava club event. Without the secret it calls nothing.
+  - The sweep (`runStravaJoinSweep`) checks the members due (not checked in the last 10 minutes), least recent first. It is capped at 60 calls and stays under 60% of Strava's read limits (read from the `X-ReadRateLimit-*` headers). It holds a 4-minute lock in `strava_join_sync_state`.
+  - A member is also checked when they open such an event page (at most every 2 minutes) and when they turn the sync on. The page then says what changed ("You joined this on Strava, so you're registered here too.").
+  - Admins can press "Check now" ([admin](admin.md)).
+- **Errors**: a revoked Strava access or a missing token is recorded on the member's row (settings shows it); a missing token removes the row.
+
 ## Capacity and waitlist (0014, 0019)
 
 - `events.capacity`: null means unlimited; the admin form field is "Capacity".

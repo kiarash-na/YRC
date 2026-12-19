@@ -322,6 +322,7 @@ export interface BookingRegistrationInput {
   created_at: string;
   status?: "confirmed" | "waitlisted" | null;
   added_by?: string | null;
+  via_strava?: boolean | null;
   events: Joined<BookingEvent>;
 }
 
@@ -349,6 +350,8 @@ export interface Booking {
   registeredAt: string | null;
   checkedInAt: string | null;
   addedByAdmin: boolean;
+  /** Registered by joining the event on the Strava club. */
+  viaStrava: boolean;
   checkedInByAdmin: boolean;
 }
 
@@ -372,6 +375,7 @@ export function buildMemberBookings(
     registeredAt: null,
     checkedInAt: null,
     addedByAdmin: false,
+    viaStrava: false,
     checkedInByAdmin: false,
     registration: null,
   });
@@ -383,6 +387,7 @@ export function buildMemberBookings(
     row.registeredAt = r.created_at;
     row.registration = r.status ?? "confirmed";
     row.addedByAdmin = Boolean(r.added_by);
+    row.viaStrava = Boolean(r.via_strava);
     byEvent.set(r.event_id, row);
   }
   for (const a of attendance) {

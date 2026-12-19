@@ -219,15 +219,29 @@ describe("buildMemberExport", () => {
         status: "confirmed",
         registered_at: "2026-11-01T10:00:00Z",
         confirmed_from_waitlist_at: "2026-11-02T10:00:00Z",
+        from_a_strava_join: false,
       },
       {
         event: { title: "Night Run", slug: "night-run", date: "2026-12-12" },
         status: "waitlisted",
         registered_at: "2026-12-02T10:00:00Z",
         confirmed_from_waitlist_at: null,
+        from_a_strava_join: false,
       },
     ]);
     expect(data.event_check_ins.map((c) => c.method)).toEqual(["QR code", "checked in by an organiser"]);
+    expect(data.strava_join_sync).toEqual({ on: false });
+    const synced = buildMemberExport({
+      ...input,
+      stravaJoinSync: { enabled_at: "2026-12-19T10:00:00Z", checked_at: "2026-12-19T10:05:00Z" },
+      stravaJoinsSeen: [{ seen_at: "2026-12-19T10:05:00Z", events: { title: "Loop", slug: "loop", event_date: "2026-12-22" } }],
+    });
+    expect(synced.strava_join_sync).toEqual({
+      on: true,
+      since: "2026-12-19T10:00:00Z",
+      last_checked: "2026-12-19T10:05:00Z",
+      joins_seen: [{ event: { title: "Loop", slug: "loop", date: "2026-12-22" }, seen_at: "2026-12-19T10:05:00Z" }],
+    });
     expect(data.event_check_ins[0].event).toBeNull();
     expect(data.points.total).toBe(7);
     expect(data.points.entries[1]).toEqual({

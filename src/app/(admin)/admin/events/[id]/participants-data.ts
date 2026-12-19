@@ -23,7 +23,7 @@ export async function loadEventParticipants(
   const [registrations, attendance] = await Promise.all([
     admin
       .from("event_registrations")
-      .select("profile_id, created_at, status, added_by, profiles(id, first_name, last_name, avatar_url)")
+      .select("profile_id, created_at, status, added_by, via_strava, profiles(id, first_name, last_name, avatar_url)")
       .eq("event_id", eventId)
       .order("created_at", { ascending: true }),
     admin

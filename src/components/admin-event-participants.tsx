@@ -357,6 +357,7 @@ function ParticipantRow({
               </span>
             )}
             {p.addedByAdmin && <AuditBadge>Added by admin</AuditBadge>}
+            {p.viaStrava && <AuditBadge>Via Strava</AuditBadge>}
             {p.checkedInByAdmin && <AuditBadge>Manual check-in</AuditBadge>}
           </div>
         </div>

@@ -16,7 +16,7 @@
 - **Adding capabilities**: add them as tools; validate inputs and revalidate the affected paths.
 - **Participant and member tools**:
   - `find_members`.
-  - `list_event_people`: confirmed, the waitlist with positions, checked in, walk-ins, capacity.
+  - `list_event_people`: confirmed, the waitlist with positions, checked in, walk-ins, capacity; `via_strava` marks a Strava join.
   - `register_member`, `cancel_registration`, `set_registration_status`, `check_in_member`, `undo_check_in`. These reuse the `participants-admin` actions; `set_registration_status` follows the waitlist rules in [admin](admin.md).
   - `adjust_points`.
 - **Events: drafts and edits**.

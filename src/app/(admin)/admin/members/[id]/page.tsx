@@ -64,7 +64,7 @@ export default async function AdminMemberDetailPage({
       .limit(LEDGER_LIMIT),
     admin
       .from("event_registrations")
-      .select(`event_id, status, created_at, added_by, events(${EVENT_FIELDS})`)
+      .select(`event_id, status, created_at, added_by, via_strava, events(${EVENT_FIELDS})`)
       .eq("profile_id", id),
     admin
       .from("event_attendance")

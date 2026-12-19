@@ -24,6 +24,7 @@ import { WhatsAppCommunityCard } from "@/components/whatsapp-community";
 import { EVENT_CATEGORY_LABELS, formatDate, formatShortDate, weekLabel } from "@/lib/content-shared";
 import { getEventAvailability } from "@/lib/event-availability";
 import { getAllEvents, getEventBySlug, getSeriesDates } from "@/lib/events-db";
+import { stravaGroupEventId } from "@/lib/strava-joins";
 
 const EYEBROW = "mb-6 text-caption font-bold tracking-[0.3em] text-yrc-accent uppercase";
 
@@ -84,6 +85,8 @@ export default async function EventPage({
   // Top of the article: a slideshow of the cover + gallery in one
   // orientation, or the plain cover when there's nothing else to show.
   const weekly = event.recurrence === "weekly" || Boolean(event.seriesSlug);
+  // "Join with Strava" is a Strava club event: joining there can register members here (opt-in).
+  const stravaJoinable = stravaGroupEventId(event.registrationUrl) !== null;
   const [slides, seriesDates] = await Promise.all([
     getEventSlides(event),
     event.seriesSlug ? getSeriesDates(event.seriesSlug) : Promise.resolve([]),
@@ -159,6 +162,7 @@ export default async function EventPage({
                       currentId={event.id}
                       title={event.title}
                       availability={availability}
+                      stravaJoinable={stravaJoinable}
                     />
                   </div>
                 ) : !event.isPast ? (
@@ -168,6 +172,7 @@ export default async function EventPage({
                       eventSlug={event.slug}
                       eventTitle={event.title}
                       availability={availability[event.id]}
+                      stravaJoinable={stravaJoinable}
                     />
                   </div>
                 ) : seriesDates[0] ? (

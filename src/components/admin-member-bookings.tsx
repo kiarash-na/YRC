@@ -174,7 +174,7 @@ function BookingList({
                     {[
                       formatEventDay(booking.event.event_date),
                       booking.registeredAt &&
-                        `booked ${formatBerlinDateTime(booking.registeredAt)}${booking.addedByAdmin ? " by an admin" : ""}`,
+                        `booked ${formatBerlinDateTime(booking.registeredAt)}${booking.addedByAdmin ? " by an admin" : booking.viaStrava ? " via Strava" : ""}`,
                       booking.checkedInAt &&
                         `checked in ${formatBerlinDateTime(booking.checkedInAt)}${booking.checkedInByAdmin ? " by an admin" : ""}`,
                     ]

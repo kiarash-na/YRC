@@ -372,6 +372,25 @@ function Privacy() {
       </LegalP>
       <LegalBasis>Art. 6(1)(b) GDPR, taking part in the community.</LegalBasis>
 
+      <LegalH3>Joining events on Strava (only if you turn it on)</LegalH3>
+      <LegalP>
+        If you turn on Strava sync (on an event page or in {SETTINGS}), our
+        server uses your Strava sign-in to check, for upcoming YRC events that
+        link a Strava club event, whether you joined them there: about every
+        15 minutes and when you open such an event page. Joining one registers
+        you for it here, marked &ldquo;via Strava&rdquo; for organisers;
+        leaving it there cancels that registration. We remember which of those
+        events you joined until they&apos;re over, and when we last checked. We
+        only look at your own joins for YRC events, never at your activities
+        or at anyone else&apos;s Strava. Turning it off stops the checks and
+        deletes what we remembered; registrations you already have stay until
+        you cancel them.
+      </LegalP>
+      <LegalBasis>
+        Art. 6(1)(a) GDPR, your consent, which you can withdraw at any time in{" "}
+        {SETTINGS}.
+      </LegalBasis>
+
       <LegalH3>Leaderboard</LegalH3>
       <LegalP>
         The YRC Strides leaderboard on the home and community pages shows
@@ -522,7 +541,8 @@ function Privacy() {
         <LegalItem>
           <LegalStrong>Strava</LegalStrong> (USA): sign-in with Strava, only if
           you use it; our server fetches members&apos; profile photos from
-          Strava&apos;s image servers. Your Strava account itself is covered by
+          Strava&apos;s image servers and, for members who turned on Strava
+          sync, checks which YRC events they joined on Strava. Your Strava account itself is covered by
           Strava&apos;s own privacy policy.
         </LegalItem>
         <LegalItem>

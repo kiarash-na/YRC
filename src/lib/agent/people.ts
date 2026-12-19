@@ -124,6 +124,7 @@ export function eventPeople(event: PeopleEvent, people: readonly Participant[]) 
         name: p.name,
         email: p.email,
         added_by_admin: p.addedByAdmin,
+        via_strava: p.viaStrava,
         checked_in: p.checkedInAt != null,
       })),
     waitlisted: people
@@ -134,6 +135,7 @@ export function eventPeople(event: PeopleEvent, people: readonly Participant[]) 
         name: p.name,
         email: p.email,
         added_by_admin: p.addedByAdmin,
+        via_strava: p.viaStrava,
         checked_in: p.checkedInAt != null,
       })),
     walk_ins: people

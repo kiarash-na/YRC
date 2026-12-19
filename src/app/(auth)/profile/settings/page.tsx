@@ -14,6 +14,7 @@ import {
 import { ProfileContactEmail } from "@/components/profile-contact-email";
 import { ProfileDangerZone } from "@/components/profile-danger-zone";
 import { ProfileSettingsForm } from "@/components/profile-settings-form";
+import { ProfileStravaJoinSync } from "@/components/profile-strava-join-sync";
 import { type AdminSeatRow, holdsAdminSeat } from "@/lib/member-account";
 import { realEmail } from "@/lib/participants";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -72,6 +73,17 @@ export default async function ProfileSettingsPage({
       ? EMAIL_NOTICES.verified
       : null;
 
+  // The Strava join sync (0021): needs a Strava link with a stored token.
+  const { data: stravaSync } = profile.strava_athlete_id
+    ? await supabase.rpc("get_my_strava_join_sync")
+    : { data: null };
+  const sync = (stravaSync ?? null) as {
+    linked?: boolean;
+    enabled?: boolean;
+    checked_at?: string | null;
+    error?: string | null;
+  } | null;
+
   // Seat holders can't delete their account here (the action re-checks).
   const { data: seats } = await createAdminClient().from("admins").select("email, strava_athlete_id");
   const holdsSeat = holdsAdminSeat((seats ?? []) as AdminSeatRow[], {
@@ -122,7 +134,7 @@ export default async function ProfileSettingsPage({
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="strava" className="scroll-mt-6">
         <CardHeader>
           <CardTitle className="text-h3">Strava connection</CardTitle>
           <CardDescription>
@@ -148,10 +160,19 @@ export default async function ProfileSettingsPage({
             </p>
           )}
           {profile.strava_athlete_id ? (
-            <p className="text-body-small">
-              Connected as athlete{" "}
-              <span className="font-mono font-medium">{profile.strava_athlete_id}</span>
-            </p>
+            <>
+              <p className="text-body-small">
+                Connected as athlete{" "}
+                <span className="font-mono font-medium">{profile.strava_athlete_id}</span>
+              </p>
+              {sync?.linked || sync?.enabled ? (
+                <ProfileStravaJoinSync
+                  enabled={Boolean(sync.enabled)}
+                  checkedAt={sync.checked_at ?? null}
+                  error={sync.error ?? null}
+                />
+              ) : null}
+            </>
           ) : (
             <Button
               variant="outline"

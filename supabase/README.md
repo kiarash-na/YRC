@@ -71,13 +71,16 @@ Set the env vars (see `.env.example`) in:
 | `score_entries` | append-only points ledger; score = sum |
 | `posts` | journal articles (Markdown body; replaced content/blog/*.mdx); `status` draft/published (public reads published only), `event_id` |
 | `content_blocks` | structured page copy blocks (faqs, course details) |
-| `event_registrations` | members registered for an upcoming event (own-row RLS insert) |
+| `event_registrations` | members registered for an upcoming event (RPC writes only); `via_strava` marks a Strava join |
 | `event_rsvps` | Join-flow contact capture per event (service-role writes only) |
 | `newsletter_subscribers` | newsletter list (service-role writes only) |
 | `mail_settings` | per mailbox: where new-mail reminders go (service-role only) |
 | `mail_notifications` | one row per received email reminded about, so webhook retries never double-send |
 | `studio_designs` | saved Studio designs: spec, PNG path, caption, event, Instagram state (service-role only) |
 | `instagram_connection` | the one connected Instagram account and its token (service-role only) |
+| `strava_join_sync` | members who turned on Strava sync (their consent) and when they were last checked (service-role only) |
+| `strava_event_joins` | Strava joins the sync has seen, per member and upcoming event (service-role only) |
+| `strava_join_sync_state` | the Strava sync's lock, last run and rate-limit usage (service-role only) |
 
 ## Branded auth emails (React Email + Resend)
 

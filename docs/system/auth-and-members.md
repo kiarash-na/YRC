@@ -29,7 +29,8 @@
 ## Member self-service (`/profile/settings`)
 
 - A contact email for Strava-only members (above).
-- "Download my data" (`/profile/export`): JSON of their own rows.
+- "Add me to events I join on the Strava club" (`#strava`, Strava-linked members): the member's consent for the Strava join sync, saved on change. It shows the last check or the last error ([events](events.md), Strava club event joins).
+- "Download my data" (`/profile/export`): JSON of their own rows, including the Strava sync state and which registrations came from a Strava join.
 - "Delete my account":
   - typed confirmation; seat holders are refused;
   - best-effort Strava deauthorization and newsletter removal;
