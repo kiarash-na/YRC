@@ -9,6 +9,8 @@
 - **Decisions**:
   - Shrinking happens in the browser, not on our server: clips never pass through Vercel (4.5 MB request cap), and the visitor-facing files get smaller too. When the browser can't re-encode, a clip under 100 MB goes up as it is.
   - The 2 Jan trail reuses the 5 Dec Farchant GPX (same 14 km, +800 m loop); the PDF names no new file. Swap it in the event form if the route changes.
+  - The PDF gives the 2 Jan second meeting point twice (09:00 at Energy Lap Café, 08:50 at Farchant station); the event uses 08:50 at the station. The swim's closing line appeared twice and one copy was removed.
+  - Kambiz's signature is only a template until he edits it and presses Save in the Signature panel.
   - Functions already run in `fra1`, next to Supabase (`eu-central-1`); the region wasn't the cause.
 - **Gotchas**:
   - mediabunny's `new Quality(n)` takes a 0–1 quality level; a bitrate is `new Quality({ bitrate })`.
