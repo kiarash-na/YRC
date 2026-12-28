@@ -32,16 +32,17 @@ Each command is a `POST` to `/<command>` with the header `x-move-token`, and an 
 
 On the day, in this order:
 
-1. `schema`: `problems` is empty.
+1. `schema`: `problems` and `logins_to_look_at.without_address` are empty. `load` stops at a login without an address, and repeating doesn't help. Removing such a login on the old side takes its profile, points and places along, so that is the owner's decision.
 2. `archive`: `broken_references` is empty. Keep the `stamp`.
 3. `load` with this `stamp`.
 4. `compare`: `equal` is `true`.
 5. `changes`: `unchanged` is `true`. Anything else means `empty` and from the start, not `carry`.
+6. Enter `legal.contact` ([SEO and legal](../../docs/system/seo-and-legal.md)). Not earlier: `load` would refuse, and `empty` deletes it.
+7. Write `live`, then publish `main` once more. The placeholders for street, city, email and phone are gone from `/terms`.
 
-- Not across midnight in Berlin, and not across 05:05 or 17:05 UTC: then the old side's jobs change rows.
+- Not across midnight in Berlin, and not across 05:05 or 17:05 UTC (with `CRON_SECRET` set at Vercel, also not 04:40 or 16:00 UTC): then the old side's jobs change rows.
 - `archive` reads its tables back, `load` its files, each with their checksums.
-- `carry` is for single rows after the switch. Never repeat a list of `carry`: look at `changes` again first.
-
+- `carry` is for single rows after the switch. Each row only once: `changes` goes on naming rows that were already carried. Write down what was carried; if it is missing here later, somebody deleted it.
 - `load` and `empty` refuse once `site_switches` has a row `live`, on or off, and while any switch is on. Write `live` at the switch.
 - `carry` never writes over a row that differs. The one exception is a Strava key that the old side renewed, while the new side still has the one it was given (`changes` lists them as `newer_strava_keys`): add `"take_over": true`.
 - Weekly dates the old database opened by itself, and their QR codes, are listed under `made_by_itself` and never carried: the new side opens its own.

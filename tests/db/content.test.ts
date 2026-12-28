@@ -42,6 +42,8 @@ describe("texts and pictures", () => {
     await query(`INSERT INTO content_blocks (key, items) VALUES ('events.faqs', '[{"q":"Ü?"}]')`);
     expect(await content.contentBlock("events.faqs")).toEqual([{ q: "Ü?" }]);
     expect(await content.contentBlock("none")).toEqual([]);
+    await query(`INSERT INTO content_blocks (key, items) VALUES ('no.list', '{"q":"Ü?"}')`);
+    expect(await content.contentBlock("no.list")).toEqual([]);
     await content.saveSiteMedia(admin, "home.hero", [{ src: "/a.jpg" }]);
     await content.saveSiteMedia(admin, "home.hero", [{ src: "/b.jpg" }]);
     expect(await content.siteMedia()).toMatchObject([{ key: "home.hero", items: [{ src: "/b.jpg" }] }]);

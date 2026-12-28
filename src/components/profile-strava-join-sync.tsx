@@ -35,7 +35,7 @@ export function ProfileStravaJoinSync({ enabled: initial, checkedAt, error }: Pr
     setMessage(null);
     setEnabled(next);
     startTransition(async () => {
-      const result = await setMyStravaJoinSync(next);
+      const result = await setMyStravaJoinSync(next).catch(() => ({ status: "error" as const }));
       if (result.status === "enabled") {
         const added = result.changes.filter((c) => c.status === "registered" || c.status === "waitlisted").length;
         setMessage({

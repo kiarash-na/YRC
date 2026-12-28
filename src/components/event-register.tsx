@@ -163,7 +163,7 @@ export function useEventRegistrations(
   const enableStravaSync = (target: RegisterTarget) => {
     setStravaNotice(null);
     startStravaTransition(async () => {
-      const result = await setMyStravaJoinSync(true);
+      const result = await setMyStravaJoinSync(true).catch(() => ({ status: "error" as const }));
       if (result.status === "not_authenticated") {
         router.push(`/login?next=${encodeURIComponent(`/events/${target.slug}`)}`);
         return;
@@ -314,7 +314,7 @@ export function useEventRegistrations(
       setStrava(state);
       if (!state.enabled) return;
       // Joined (or left) on Strava since the last check? Apply it now.
-      const check = await checkMyStravaJoins();
+      const check = await checkMyStravaJoins().catch(() => ({ status: "error" as const }));
       if (cancelled || check.status !== "checked") return;
       if (showStravaChanges(check.changes, ids)) await reloadOwn(ids);
     })();

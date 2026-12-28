@@ -150,7 +150,9 @@ describe("the rehearsal", () => {
       if (path.startsWith("/storage/v1/object/list/") && ++lists === 3) old.files["routes/aaa.gpx"] = "x"; // everything after it moves on
     };
     old.refuses.add(old.calls.length);
-    expect((await run("schema")).files).toBe(132);
+    const paths = (await run("archive")).files.map((file: { path: string }) => file.path);
+    expect(paths).toContain("routes/aaa.gpx");
+    expect([paths.length, new Set(paths).size]).toEqual([132, 132]);
     delete old.files["routes/aaa.gpx"];
   });
 

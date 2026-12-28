@@ -563,7 +563,7 @@ export interface EventEmailJobSummary {
 
 /**
  * The daily job (worker/jobs.ts): fill free spots from the waitlists of
- * upcoming events with a capacity, tell everyone who got in, then send
+ * upcoming events (also those whose limit was removed), tell everyone who got in, then send
  * tomorrow's reminders.
  */
 export async function runEventEmailJob(now: Date = new Date()): Promise<EventEmailJobSummary> {
@@ -571,7 +571,7 @@ export async function runEventEmailJob(now: Date = new Date()): Promise<EventEma
   let promoted = 0;
   try {
     const events = (await db.listEvents({ past: false })).filter(
-      (event) => event.capacity !== null && !isEventOver(event, berlinToday(now)),
+      (event) => !isEventOver(event, berlinToday(now)),
     );
     for (const event of events) {
       try {

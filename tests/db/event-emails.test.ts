@@ -432,10 +432,12 @@ describe("getEventMessages", () => {
 });
 
 describe("runEventEmailJob", () => {
-  it("fills waitlists of upcoming events with a capacity, then sends", async () => {
+  it("fills waitlists of upcoming events, also without a limit any more, then sends", async () => {
     const now = new Date("2026-03-28T16:00:00Z");
     const capped = await addEvent({ capacity: 1, event_date: "2026-04-05" });
     const moved = await addMember(capped, "moved@example.com", { status: "waitlisted" });
+    const unlimited = await addEvent({ event_date: "2026-04-06" });
+    const freed = await addMember(unlimited, "freed@example.com", { status: "waitlisted" });
     const over = await addEvent({ capacity: 10, event_date: "2026-03-01", is_past: 1 });
     const stays = await addMember(over, "stays@example.com", { status: "waitlisted" });
     const tomorrow = await addEvent({ event_date: berlinTomorrow(now) });
@@ -443,11 +445,12 @@ describe("runEventEmailJob", () => {
 
     const summary = await runEventEmailJob(now);
     expect((await reg(moved.regId)).status).toBe("confirmed");
+    expect((await reg(freed.regId)).status).toBe("confirmed");
     expect((await reg(stays.regId)).status).toBe("waitlisted");
     expect(summary).toMatchObject({
       date: berlinToday(now),
       emailConfigured: true,
-      promoted: 1,
+      promoted: 2,
       reminders: { date: "2026-03-29", sent: 1 },
       errors: [],
     });

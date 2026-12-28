@@ -14,5 +14,5 @@ Transactional email through Resend. Every call to Resend, from here or elsewhere
   - Sending is at-least-once on purpose: a rare duplicate is better than a lost "you're in".
 - **Who can't be reached**: most participants sign in with Strava only and have no email, so they get no event emails until they add a contact email ([auth and members](auth-and-members.md)).
 - **Sender**: from `EVENT_EMAIL_FROM` (default `Yas Rise <events@mail.yasrise.run>`), with an optional `EVENT_EMAIL_REPLY_TO`.
-- **The job `reminders`** (16:00 UTC, `worker/jobs.ts`): fills the waitlists of capacity events, sends promotions, then tomorrow's reminders. It's safe to re-run.
+- **The job `reminders`** (16:00 UTC, `worker/jobs.ts`): fills free places from the waitlists of upcoming events, sends promotions, then tomorrow's reminders. It's safe to re-run.
 - **Newsletter** broadcasts are a separate system: [newsletter](newsletter.md).

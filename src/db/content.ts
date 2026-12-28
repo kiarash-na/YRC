@@ -66,10 +66,11 @@ export async function deletePost(as: Admin | Server, id: string): Promise<void> 
   await batch(sql(`DELETE FROM posts WHERE id = ?1`, [id]));
 }
 
-/** Public. */
+/** Public. Rows are typed in by hand, so anything but a list counts as empty. */
 export async function contentBlock<T>(key: string): Promise<T[]> {
   const row = await first<{ items: string }>(`SELECT items FROM content_blocks WHERE key = ?1`, [key]);
-  return row ? (JSON.parse(row.items) as T[]) : [];
+  const items: unknown = row && JSON.parse(row.items);
+  return Array.isArray(items) ? (items as T[]) : [];
 }
 
 export interface SiteMediaRow {
