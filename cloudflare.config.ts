@@ -21,8 +21,7 @@ export default defineConfig({
     compatibilityDate: "2026-12-24",
     workersDev: true,
     previewUrls: false,
-    // Both databases are nearby.
-    placement: { region: "gcp:europe-central2" },
+    // No `placement`: with it the page cache stored nothing.
     observability: {
       enabled: true,
       // Sign-in, confirmation and check-in links carry their token in the address.
