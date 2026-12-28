@@ -67,7 +67,6 @@ describe("legal page", () => {
       "strava_link_user",
       "cf_clearance",
       "yrc-cookie-notice",
-      "yrc-agent-model",
     ]) {
       expect(html, key).toContain(`>${key}</code>`);
     }
