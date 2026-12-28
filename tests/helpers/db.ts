@@ -29,33 +29,45 @@ export function readSql(folder: string): string[] {
     .flatMap((file) => statements(readFileSync(`${folder}/${file}`, "utf8")));
 }
 
-/** A real, empty D1 with our migrations for the tests of one file. */
+/** A real, empty D1 with our migrations, two buckets, and a Worker beside them. */
+export async function startWorker(script = "export default { fetch: () => new Response() }", texts: Record<string, string> = {}, folders: string[] = []) {
+  const miniflare = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "tests",
+          compatibilityDate: "2026-12-01",
+          manifest: {
+            mainModule: "index.js",
+            modulesRoot: "/",
+            modules: { "index.js": { type: "esm", contents: script } },
+          },
+          env: {
+            DB: { type: "d1", id: "tests" },
+            FILES: { type: "r2", name: "tests" },
+            ARCHIVE: { type: "r2", name: "archive" }, // only tools/move/ has one
+            ...Object.fromEntries(Object.entries(texts).map(([name, value]) => [name, { type: "text" as const, value }])),
+          },
+        },
+      },
+    ],
+  });
+  const database = await miniflare.getD1Database("DB");
+  for (const folder of ["migrations", ...folders]) {
+    const all = readSql(folder);
+    for (let i = 0; i < all.length; i += 50) await database.batch(all.slice(i, i + 50).map((text) => database.prepare(text)));
+  }
+  env.DB = database;
+  env.FILES = await miniflare.getR2Bucket("FILES");
+  env.ARCHIVE = await miniflare.getR2Bucket("ARCHIVE");
+  return miniflare;
+}
+
+/** The same for the tests of one file that need only the database. */
 export function withDatabase(...folders: string[]): void {
   let miniflare: Miniflare | undefined;
   beforeAll(async () => {
-    miniflare = new Miniflare({
-      workers: [
-        {
-          config: {
-            name: "tests",
-            compatibilityDate: "2026-12-01",
-            manifest: {
-              mainModule: "index.js",
-              modulesRoot: "/",
-              modules: { "index.js": { type: "esm", contents: "export default { fetch: () => new Response() }" } },
-            },
-            env: { DB: { type: "d1", id: "tests" }, FILES: { type: "r2", name: "tests" } },
-          },
-        },
-      ],
-    });
-    const database = await miniflare.getD1Database("DB");
-    for (const folder of ["migrations", ...folders]) {
-      const all = readSql(folder);
-      for (let i = 0; i < all.length; i += 50) await database.batch(all.slice(i, i + 50).map((text) => database.prepare(text)));
-    }
-    env.DB = database;
-    env.FILES = await miniflare.getR2Bucket("FILES");
+    miniflare = await startWorker(undefined, {}, folders);
   }, 60_000);
   afterAll(() => miniflare?.dispose());
 }

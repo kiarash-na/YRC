@@ -40,7 +40,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "dist/**",
     ".vinext/**",
-    ".cloudflare/**",
+    "**/.cloudflare/**",
     "next-env.d.ts",
     // Test output
     "test-results/**",

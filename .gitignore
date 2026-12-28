@@ -58,7 +58,7 @@ supabase/.temp/
 # vite, vinext and the local Worker
 /dist/
 /.vinext/
-/.cloudflare/
+.cloudflare/
 /.e2e-state/
 .dev.vars*
 !.dev.vars.example

@@ -17,3 +17,4 @@
 - **Points** are an append-only ledger (`score_entries`) priced by the admin-editable `score_actions` table. `admin_adjustment` is a ledger-only score action (`isLedgerOnlyAction`, DB constraint 0018): never priced, and hidden from "how to earn".
 - **Cron**: the pg_cron jobs `yrc-event-lifecycle` ([events](events.md), Lifecycle) and `yrc-strava-joins` ([events](events.md), Strava club event joins).
 - **DB tests**: `pnpm test:db` runs `supabase/tests/*.sql` against the live project, always rolled back ([testing](testing.md)).
+- **The move to Cloudflare** (in progress): the new tables are in `migrations/`, all queries in `src/db/`, invented data for the test version in `sample-data/`, and the program that copies the real data in [tools/move](../../tools/move/README.md).
