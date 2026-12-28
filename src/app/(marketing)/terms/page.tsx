@@ -2,15 +2,16 @@
  * /terms — every legal text of the site on one page: legal notice
  * (Impressum), privacy policy, community terms, cookies & storage.
  *
- * PLACEHOLDERS for the owner to fill in (all live in CONTACT below, so each
- * is replaced once; search the rendered page for "[" to double-check):
+ * PLACEHOLDERS (search the rendered page for "[" to double-check). The
+ * contact facts belong to a private person and this repo is public, so they
+ * stand only in the database: the content block "legal.contact"
+ * (docs/system/seo-and-legal.md). A missing fact shows its placeholder:
  *   [Street and house number]  postal address line 1
  *   [Postcode and city]        postal address line 2
- *   [Email address]            contact + privacy requests (becomes a mailto: link once real)
- *   [Phone]                    optional — set `phone` to "" to drop the line
- * and, in RETENTION / IMAGEKIT_REGION below (privacy policy):
- *   [n days, per our Vercel plan]  Vercel log retention
- *   [n days]                       Supabase and Resend log retention
+ *   [Email address]            contact + privacy requests (a mailto: link once real)
+ *   [Phone]                    optional: "" drops the line
+ * And in RETENTION / IMAGEKIT_REGION below (privacy policy):
+ *   [n days]                       Resend log retention
  *   [period from ImageKit's data processing agreement]
  *   [storage region]               where ImageKit stores our media
  *
@@ -37,24 +38,40 @@ import {
 } from "@/components/legal-sections";
 import { LegalToc } from "@/components/legal-toc";
 import { Reveal } from "@/components/reveal";
+import { getContentBlock } from "@/lib/content-blocks";
 import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 
-const CONTACT = {
-  name: "Kambiz Shojaei",
+/** The owner's facts show up at the latest this long after they are entered. */
+export const revalidate = 900;
+
+const NAME = "Kambiz Shojaei";
+const COUNTRY = "Germany";
+const PLACEHOLDERS = {
   street: "[Street and house number]",
   city: "[Postcode and city]",
-  country: "Germany",
   email: "[Email address]",
   phone: "[Phone]",
 };
+type Contact = typeof PLACEHOLDERS;
+
+/** The facts the owner entered, with the placeholder for each missing one. */
+async function readContact(): Promise<Contact> {
+  const [entered] = await getContentBlock<Partial<Contact>>("legal.contact");
+  const fact = (key: keyof Contact) => {
+    const value = entered?.[key];
+    if (typeof value !== "string") return PLACEHOLDERS[key];
+    return value.trim() || (key === "phone" ? "" : PLACEHOLDERS[key]);
+  };
+  return { street: fact("street"), city: fact("city"), email: fact("email"), phone: fact("phone") };
+}
 
 /**
  * How long each provider keeps its logs, to confirm with the provider (plan
- * settings or data processing agreement). Placeholders like CONTACT.
+ * settings or data processing agreement). In brackets: still to confirm.
  */
 const RETENTION = {
-  vercelLogs: "[n days, per our Vercel plan]",
-  supabaseLogs: "[n days]",
+  /** The most Cloudflare offers for Workers Logs. */
+  cloudflareLogs: "at most 7 days",
   imagekitLogs: "[period from ImageKit's data processing agreement]",
   resendLogs: "[n days]",
 };
@@ -62,7 +79,7 @@ const RETENTION = {
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2026-12-19", label: "19 December 2026" };
+const LAST_UPDATED = { iso: "2026-12-28", label: "28 December 2026" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
@@ -96,17 +113,14 @@ export const metadata: Metadata = {
 const isPlaceholder = (value: string) => value.startsWith("[");
 
 /** The contact email: plain text while it's a placeholder, mailto: once real. */
-function Email() {
-  if (isPlaceholder(CONTACT.email)) return <>{CONTACT.email}</>;
+function Email({ contact }: { contact: Contact }) {
+  if (isPlaceholder(contact.email)) return <>{contact.email}</>;
   return (
-    <a href={`mailto:${CONTACT.email}`} className={LEGAL_LINK_CLASS}>
-      {CONTACT.email}
+    <a href={`mailto:${contact.email}`} className={LEGAL_LINK_CLASS}>
+      {contact.email}
     </a>
   );
 }
-
-/** Name and postal address on one line (privacy controller, MStV). */
-const ADDRESS_LINE = `${CONTACT.name}, ${CONTACT.street}, ${CONTACT.city}, ${CONTACT.country}`;
 
 function InternalLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -137,7 +151,8 @@ const SETTINGS = (
   <InternalLink href="/profile/settings">Profile settings</InternalLink>
 );
 
-export default function TermsPage() {
+export default async function TermsPage() {
+  const contact = await readContact();
   return (
     <main id="main" className="flex-1">
       <section className="pt-16 pb-24 md:pt-24 md:pb-32">
@@ -182,10 +197,10 @@ export default function TermsPage() {
               <article className="max-w-[70ch] min-w-0 flex-1">
                 {/* First section shares the hero load-in; the rest reveal on scroll. */}
                 <div style={{ animationDelay: "280ms" }} className="yrc-hero-in">
-                  <LegalNotice />
+                  <LegalNotice contact={contact} />
                 </div>
                 <Reveal>
-                  <Privacy />
+                  <Privacy contact={contact} />
                 </Reveal>
                 <Reveal>
                   <CommunityTerms />
@@ -206,27 +221,27 @@ export default function TermsPage() {
 // 1. Legal notice (Impressum)
 // ---------------------------------------------------------------------------
 
-function LegalNotice() {
+function LegalNotice({ contact }: { contact: Contact }) {
   return (
     <LegalSection id="legal-notice" className="mt-0 border-t-0 pt-0 md:mt-0 md:pt-0">
       <LegalH3>Responsible for this website</LegalH3>
       <address className="mt-4 text-body not-italic">
-        {CONTACT.name}
+        {NAME}
         <br />
-        {CONTACT.street}
+        {contact.street}
         <br />
-        {CONTACT.city}
+        {contact.city}
         <br />
-        {CONTACT.country}
+        {COUNTRY}
       </address>
 
       <LegalH3>Contact</LegalH3>
       <p className="mt-4 text-body">
-        Email: <Email />
-        {CONTACT.phone && (
+        Email: <Email contact={contact} />
+        {contact.phone && (
           <>
             <br />
-            Phone: {CONTACT.phone}
+            Phone: {contact.phone}
           </>
         )}
       </p>
@@ -242,7 +257,7 @@ function LegalNotice() {
       </LegalP>
 
       <LegalH3>Responsible for content under § 18 (2) MStV</LegalH3>
-      <LegalP>{CONTACT.name}, address as above.</LegalP>
+      <LegalP>{NAME}, address as above.</LegalP>
 
       <LegalH3>Liability for content</LegalH3>
       <LegalP>
@@ -270,7 +285,7 @@ function LegalNotice() {
 // 2. Privacy policy (Datenschutzerklärung)
 // ---------------------------------------------------------------------------
 
-function Privacy() {
+function Privacy({ contact }: { contact: Contact }) {
   return (
     <LegalSection id="privacy">
       <LegalP className="mt-0">
@@ -283,28 +298,32 @@ function Privacy() {
 
       <LegalH3>Who is responsible</LegalH3>
       <LegalP>
-        The controller is {ADDRESS_LINE}. Email: <Email />. Questions about your
+        The controller is {`${NAME}, ${contact.street}, ${contact.city}, ${COUNTRY}`}. Email: <Email contact={contact} />. Questions about your
         data and requests to exercise your rights go to the same address.
       </LegalP>
 
       <LegalH3>Visiting the website</LegalH3>
       <LegalP>
         When you open a page, your browser sends technical data to our host,
-        Vercel: your IP address, date and time, the page requested, the page
-        you came from, and your browser and operating system. This is needed to
-        deliver the page and to keep the site secure and working. Vercel keeps
-        these logs for {RETENTION.vercelLogs}.
+        Cloudflare: your IP address, date and time, the page requested, the
+        page you came from, and your browser and operating system. This is
+        needed to deliver the page and to keep the site secure and working. Our
+        server logs are kept there for {RETENTION.cloudflareLogs}. Cloudflare
+        answers from its data centre near you, which can be outside the EU if
+        you are.
       </LegalP>
       <LegalP>
         If our host sees unusual traffic, its firewall can ask your browser to
         pass a short automatic check, which looks at a few browser properties.
-        Passing it sets a cookie for one hour (see{" "}
+        Passing it sets a cookie for about 30 minutes (see{" "}
         <InPageLink to="cookies">Cookies &amp; storage</InPageLink>).
       </LegalP>
       <LegalP>
-        On the pages of upcoming events, your browser also asks our database
-        provider, Supabase, how many places are left; Supabase logs these
-        requests for {RETENTION.supabaseLogs}.
+        When you fill in a form that sends an email or signs you up for the
+        newsletter, Cloudflare Turnstile checks that you&apos;re not a robot.
+        It loads only once you touch the form, looks at technical signals such
+        as your IP address and browser, and mostly shows nothing. Cloudflare
+        also uses these signals to improve how it recognises robots.
       </LegalP>
       <LegalBasis>
         Art. 6(1)(f) GDPR, our legitimate interest in a secure, working
@@ -336,6 +355,12 @@ function Privacy() {
           email address and send you one-time login links.
         </LegalItem>
       </LegalList>
+      <LegalP>
+        For each device you&apos;re signed in on, we store when you signed in,
+        the IP address and the browser it was with. That goes when you sign
+        out, or 400 days after your last visit. To stop abuse, we count sign-in
+        attempts per IP address and delete the counts after a day.
+      </LegalP>
       <LegalP>
         In {SETTINGS} you can change your name and location and connect Strava
         later. If you only sign in with Strava, you can also add an email
@@ -499,20 +524,20 @@ function Privacy() {
       <LegalH3>Admin assistant</LegalH3>
       <LegalP>
         Organisers can use an AI assistant in the admin area for tasks such as
-        creating events or checking registrations. Requests go through
-        Vercel&apos;s AI Gateway to the model provider the organiser chooses
-        (currently Anthropic or Google models, or DeepSeek models run by
-        providers based outside China; requests never go to DeepSeek itself or
-        to other providers in China). To carry out a task, the assistant may
+        creating events or checking registrations. The AI models
+        run at our host, Cloudflare (Workers AI, currently Google&apos;s open
+        model Gemma); requests don&apos;t go to the makers of the models.
+        Cloudflare doesn&apos;t keep them after answering and doesn&apos;t
+        train models with them. To carry out a task, the assistant may
         process member names, cities, email addresses, points, registration
         details and newsletter addresses, and the emails in our mailboxes when
         an organiser asks it to read or answer them. Photos an organiser drops
         into the assistant to build an event page or a post (which may show
-        members at a run) are shown to the same provider. Documents (PDF,
+        members at a run) are shown to the same model. Documents (PDF,
         Word) are read on our own server and only their text goes to the
         model; an organiser&apos;s voice notes are turned into text by a
-        speech-to-text model (OpenAI or Google) through the same gateway and
-        not kept as audio. It never acts on its own: every change, email and
+        speech-to-text model (Whisper) that also runs at Cloudflare, and not
+        kept as audio. It never acts on its own: every change, email and
         post needs an organiser&apos;s confirmation, and members never
         interact with it.
       </LegalP>
@@ -528,15 +553,12 @@ function Privacy() {
       </LegalP>
       <LegalList>
         <LegalItem>
-          <LegalStrong>Vercel</LegalStrong> (USA): hosts the website, delivers
-          every page, keeps the server logs, runs the security check, delivers
-          member photos and runs the AI Gateway for the admin assistant.
-        </LegalItem>
-        <LegalItem>
-          <LegalStrong>Supabase</LegalStrong> (USA; our database runs in the EU,
-          in Frankfurt): database and sign-in. Stores member accounts,
-          registrations, check-ins, points and newsletter sign-ups. On upcoming
-          event pages your browser asks it how many places are left.
+          <LegalStrong>Cloudflare</LegalStrong> (USA): hosts the website,
+          delivers every page and the member photos, keeps the server logs, runs
+          the security checks and the AI models of the admin assistant. It also
+          holds our database (member accounts, registrations, check-ins, points
+          and newsletter sign-ups) and the route files; both are stored in the
+          EU.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Strava</LegalStrong> (USA): sign-in with Strava, only if
@@ -560,12 +582,6 @@ function Privacy() {
           <LegalStrong>CARTO</LegalStrong> (USA): the background of event route
           maps, on our behalf.
         </LegalItem>
-        <LegalItem>
-          <LegalStrong>AI model providers</LegalStrong> (Anthropic, Google,
-          OpenAI for speech-to-text, and for DeepSeek models providers based
-          outside China) through Vercel&apos;s AI Gateway: only for the
-          organisers&apos; admin assistant.
-        </LegalItem>
       </LegalList>
 
       <LegalH3>Transfers outside the EU</LegalH3>
@@ -578,13 +594,10 @@ function Privacy() {
       </LegalP>
       <LegalList>
         <LegalItem>
-          <LegalStrong>Vercel</LegalStrong> (USA): the EU-US Data Privacy
+          <LegalStrong>Cloudflare</LegalStrong> (USA): the EU-US Data Privacy
           Framework and the standard contractual clauses in its data processing
-          agreement.
-        </LegalItem>
-        <LegalItem>
-          <LegalStrong>Supabase</LegalStrong> (USA): the standard contractual
-          clauses in its data processing agreement.
+          agreement. Our database and route files are stored in the EU; pages,
+          security checks and AI requests can be processed elsewhere.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Resend</LegalStrong> (USA): the standard contractual
@@ -598,21 +611,16 @@ function Privacy() {
           <LegalStrong>CARTO</LegalStrong> (USA): the standard contractual
           clauses in its data processing terms.
         </LegalItem>
-        <LegalItem>
-          <LegalStrong>AI model providers</LegalStrong> (mainly USA) through
-          Vercel&apos;s AI Gateway: the EU-US Data Privacy Framework where the
-          provider is certified under it, and otherwise the European
-          Commission&apos;s standard contractual clauses.
-        </LegalItem>
       </LegalList>
-      <LegalP>You can ask us for a copy of these safeguards at <Email />.</LegalP>
+      <LegalP>You can ask us for a copy of these safeguards at <Email contact={contact} />.</LegalP>
 
       <LegalH3>How long we keep data</LegalH3>
       <LegalList>
         <LegalItem>
           <LegalStrong>Account, registrations, check-ins and points:</LegalStrong>{" "}
           as long as you have an account. Deleting your account deletes all of
-          it.
+          it; it can remain in our database&apos;s backups for up to 30 days
+          more.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;
@@ -625,9 +633,8 @@ function Privacy() {
           to take them down, or we remove them.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>Logs:</LegalStrong> server logs (Vercel):{" "}
-          {RETENTION.vercelLogs}. Database request logs (Supabase):{" "}
-          {RETENTION.supabaseLogs}. Media delivery logs (ImageKit):{" "}
+          <LegalStrong>Logs:</LegalStrong> server logs (Cloudflare):{" "}
+          {RETENTION.cloudflareLogs}. Media delivery logs (ImageKit):{" "}
           {RETENTION.imagekitLogs}. Map request logs (CARTO): 30 days, with
           shortened IP addresses. Email delivery logs (Resend):{" "}
           {RETENTION.resendLogs}.
@@ -661,14 +668,14 @@ function Privacy() {
         photos, route maps, server logs and the admin assistant), you can
         object at any time on grounds relating to your particular situation.
         Hiding yourself from the leaderboard in your settings, or writing to{" "}
-        <Email />, is enough.
+        <Email contact={contact} />, is enough.
       </LegalCallout>
       <LegalP>
         You can do most of this yourself in {SETTINGS}: edit your details, hide
         yourself from the leaderboard, use <LegalStrong>Download my data</LegalStrong>{" "}
         for a copy of your data, and <LegalStrong>Delete my account</LegalStrong>{" "}
         to delete your account and everything linked to it. For anything else,
-        write to <Email />.
+        write to <Email contact={contact} />.
       </LegalP>
       <LegalP>
         You can also complain to a data protection supervisory authority (Art.
@@ -865,28 +872,12 @@ function Cookies() {
           {
             name: (
               <Stored
-                names={["sb-…-auth-token"]}
-                kind={
-                  <>
-                    Cookie; long sessions are split into{" "}
-                    <LegalCode>…-auth-token.0</LegalCode>, <LegalCode>.1</LegalCode>{" "}
-                    and so on
-                  </>
-                }
+                names={["__Secure-yrc.session_token"]}
+                kind="Cookie"
               />
             ),
             value:
-              "Keeps you signed in to your member account, through our sign-in provider, Supabase. It's set only when you sign in and renewed while you use the site. It's kept until 400 days after your last visit, so you stay signed in on your phone for check-ins at runs. Signing out deletes it.",
-          },
-          {
-            name: (
-              <Stored
-                names={["sb-…-auth-token-code-verifier", "sb-…-flow-…-code-verifier", "sb-…-flows-code-verifier"]}
-                kind="Cookies"
-              />
-            ),
-            value:
-              "Only when you ask for an email login link. They hold a random one-time value that secures the sign-in. They're deleted as soon as you've signed in (by email link or with Strava) or signed out, and at the latest after 1 hour.",
+              "Keeps you signed in to your member account, on this website. It's set only when you sign in and renewed while you use the site. It's kept until 400 days after your last visit, so you stay signed in on your phone for check-ins at runs. Signing out deletes it.",
           },
           {
             name: (
@@ -903,21 +894,17 @@ function Cookies() {
               <>
                 Security check
                 <span className="mt-1.5 block text-caption font-normal text-muted-foreground">
-                  Cookie, currently named <LegalCode>_vcrcs</LegalCode>
+                  Cookie, currently named <LegalCode>cf_clearance</LegalCode>
                 </span>
               </>
             ),
             value:
-              "Only if the firewall of our host, Vercel, asks your browser to pass a short automatic check, which looks at a few properties of your browser. The cookie records that you passed, for 1 hour.",
+              "Only if the firewall of our host, Cloudflare, asks your browser to pass a short automatic check, which looks at a few properties of your browser. The cookie records that you passed, for about 30 minutes.",
           },
           {
             name: <Stored names={["yrc-cookie-notice"]} kind="Local storage" />,
             value:
               "Remembers that you closed the cookie note, so it doesn't come back on every page. It holds only a version number and the date and is never sent to us. We ignore and delete it after 12 months; some browsers, like Safari, clear it sooner.",
-          },
-          {
-            name: <Stored names={["yrc-agent-model"]} kind="Local storage, organisers only" />,
-            value: "In the admin area, remembers which AI model an organiser picked.",
           },
         ]}
       />
@@ -947,10 +934,10 @@ function Cookies() {
           every page. ImageKit delivers them on our behalf.
         </LegalItem>
         <LegalItem>
-          <LegalStrong>Places left:</LegalStrong> on the pages of upcoming
-          events, your browser asks Supabase, our database provider, how many
-          places are still free (and, if you&apos;re signed in, which dates
-          you&apos;ve booked). Supabase does this on our behalf.
+          <LegalStrong>Robot check:</LegalStrong> Cloudflare Turnstile, once you
+          touch the login form, the newsletter form or the form for your email
+          address. It checks on our behalf that you&apos;re not a robot, and
+          sets no cookie on this website.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Route maps:</LegalStrong> on event pages with a route,
@@ -974,8 +961,8 @@ function Cookies() {
         connect you to those sites when you click them.
       </LegalP>
       <LegalBasis>
-        Photos, videos, places left and route maps: Art. 6(1)(f) GDPR, our
-        legitimate interest in a working website with complete event
+        Photos, videos, the robot check and route maps: Art. 6(1)(f) GDPR, our
+        legitimate interest in a working, protected website with complete event
         information, through providers bound by data processing terms; § 25 (2)
         no. 2 TDDDG as part of the page you opened.
       </LegalBasis>

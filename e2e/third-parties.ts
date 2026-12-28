@@ -32,6 +32,16 @@ export async function stubThirdParties(page: Page, origin: string) {
   );
 }
 
+/** Answers Turnstile's script locally: every check passes at once. */
+export async function stubTurnstile(page: Page) {
+  await page.route("https://challenges.cloudflare.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "window.turnstile = { render: (_, o) => (setTimeout(() => o.callback('e2e')), 'w'), remove() {} };",
+    }),
+  );
+}
+
 export interface EventsToVisit {
   /** An upcoming one-off event (its page has the Register CTA in the sticky aside). */
   upcoming?: string;

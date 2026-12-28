@@ -1,5 +1,6 @@
 import { SERVER } from "@/db/access";
 import { maintainEvents } from "@/db/events";
+import { dropOldSignIns } from "@/db/members";
 import { dropOverJoins } from "@/db/strava";
 import { isOn, type Switch } from "@/db/switches";
 import { runEventEmailJob } from "@/lib/event-emails";
@@ -12,7 +13,10 @@ import { SCHEDULES, type Job } from "./schedules";
 const JOBS: Record<Job, { needs: Switch; run: (now: Date) => Promise<unknown> }> = {
   events: {
     needs: "job_events",
-    run: async (now) => ({ ...(await maintainEvents(SERVER, now)), joinsDropped: await dropOverJoins(SERVER, now) }),
+    run: async (now) => {
+      await dropOldSignIns(SERVER, now);
+      return { ...(await maintainEvents(SERVER, now)), joinsDropped: await dropOverJoins(SERVER, now) };
+    },
   },
   strava_joins: { needs: "job_strava_joins", run: () => runStravaJoinSweep() },
   reminders: { needs: "job_reminders", run: (now) => runEventEmailJob(now) },

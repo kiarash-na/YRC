@@ -62,6 +62,22 @@ describe("jobs", () => {
     expect(first).toBeTruthy();
   });
 
+  it("events: also drops ended sessions and old counts, and keeps the rest", async () => {
+    await setSwitch(SERVER, "job_events", true);
+    const id = await addMember("Ada");
+    const day = 86_400_000;
+    const iso = (days: number) => new Date(now.getTime() + days * day).toISOString();
+    for (const [key, days] of [["ended", -1], ["open", 5]] as const) {
+      await query(`INSERT INTO session (id, token, "userId", "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, ?2, ?3, ?3, ?3)`, key, id, iso(days));
+      await query(`INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, 'x', ?2, ?2, ?2)`, key, iso(days));
+    }
+    await query(`INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES ('a', 'old', 1, ?), ('b', 'new', 1, ?)`, now.getTime() - 2 * day, now.getTime());
+    await runJob(SCHEDULES.events, now);
+    expect(await query(`SELECT id FROM session`)).toEqual([{ id: "open" }]);
+    expect(await query(`SELECT id FROM verification`)).toEqual([{ id: "open" }]);
+    expect(await query(`SELECT key FROM "rateLimit"`)).toEqual([{ key: "new" }]);
+  });
+
   it("instagram: renews a key that is a week old, and stores the new one", async () => {
     await setSwitch(SERVER, "job_instagram", true);
     const ago = new Date(now.getTime() - 8 * 86_400_000).toISOString().replace("Z", "000Z");

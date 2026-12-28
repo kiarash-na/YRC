@@ -4,7 +4,7 @@
  * every schedule exists once.
  */
 export const SCHEDULES = {
-  /** Marks events as over and keeps six weeks of every weekly run open. */
+  /** Marks events as over, keeps six weeks of every weekly run open and drops old sign-ins. */
   events: "*/15 * * * *",
   /** 06:05 and 18:05 in Munich, an hour later in summer. */
   strava_joins: "5 5,17 * * *",

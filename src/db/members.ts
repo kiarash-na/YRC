@@ -247,7 +247,7 @@ export async function loginState(as: Server, email: string): Promise<"new" | "kn
 
 /**
  * One action per key and time span. Answers 0 when it may go ahead, otherwise
- * the seconds left. Uses the table of Better Auth's limits, which clears itself.
+ * the seconds left. Uses the table of Better Auth's limits (dropOldSignIns clears it).
  */
 export async function claimPause(as: Server, key: string, seconds: number, now = Date.now()): Promise<number> {
   onlyServer(as);
@@ -359,4 +359,15 @@ export async function linkSeat(as: Admin, id: string, athleteId: number): Promis
 export async function removeSeat(as: Admin, id: string): Promise<void> {
   onlyAdmin(as);
   await batch(sql(`DELETE FROM admins WHERE id = ?1`, [id] satisfies Value[]));
+}
+
+/** What signing in leaves behind: ended sessions, used-up links, counts per network (kept a day). */
+export async function dropOldSignIns(as: Server, now = new Date()): Promise<void> {
+  onlyServer(as);
+  const over = now.toISOString();
+  await batch(
+    sql(`DELETE FROM session WHERE "expiresAt" < ?1`, [over]),
+    sql(`DELETE FROM verification WHERE "expiresAt" < ?1`, [over]),
+    sql(`DELETE FROM "rateLimit" WHERE "lastRequest" < ?1`, [now.getTime() - 86_400_000]),
+  );
 }

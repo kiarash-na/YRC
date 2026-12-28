@@ -1,3 +1,4 @@
+import { docx, pdf } from "../tests/helpers/documents";
 import { expect, mockImageKit, PNG, test } from "./fixtures";
 
 /**
@@ -81,6 +82,15 @@ test("an attached photo is uploaded, shown as a chip and sent with the message",
   await expect(page.getByText(/^Mock agent\./)).toBeVisible();
   await expect(page.getByText("/YRC/Events/agent-cover_e2e.png")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Attached files" })).toHaveCount(1); // in the sent message
+});
+
+test("Word and PDF files of several MB are read in the Worker", async ({ page }) => {
+  const size = 3_900_000;
+  await page.getByTestId("agent-image-file").setInputFiles([
+    { name: "plan.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from(docx(["Trail run in Kochel, 14 km"], size)) },
+    { name: "flyer.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("Trail run flyer with enough text", size)) },
+  ]);
+  for (const name of ["plan.docx", "flyer.pdf"]) await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
 });
 
 test("a GPX route can be attached (test mode stores nothing)", async ({ page }) => {

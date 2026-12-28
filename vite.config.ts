@@ -30,6 +30,13 @@ const OPTIONAL_SECRETS = [
 ];
 
 export default defineConfig(({ command }) => ({
+  // Next's own copy of the picture engine. The newer one vinext brings spaces
+  // the Studio's letters differently, so saved designs would change.
+  resolve: {
+    alias: {
+      "@vercel/og": `${import.meta.dirname}/node_modules/next/dist/compiled/@vercel/og/index.edge.js`,
+    },
+  },
   plugins: [
     hideBuildPath,
     // Reads next.config.ts. Public pages are cached at the edge.

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { findEvents, stubThirdParties, type EventsToVisit } from "./third-parties";
+import { findEvents, stubThirdParties, stubTurnstile, type EventsToVisit } from "./third-parties";
 
 /**
  * What an anonymous visitor's browser stores and contacts (/terms#cookies):
@@ -12,6 +12,7 @@ import { findEvents, stubThirdParties, type EventsToVisit } from "./third-partie
 
 /** Hosts an anonymous visitor must never contact without clicking something. */
 const NEVER_BEFORE_A_CLICK = [
+  "challenges.cloudflare.com",
   "whatsapp.com",
   "whatsapp.net",
   "unpkg.com",
@@ -81,6 +82,23 @@ test("anonymous pages set no cookies and contact no third party before a click",
   }
   for (const src of avatarSrcs) expect(src, "member photo source").toMatch(/^\/avatar\?u=/);
 });
+
+for (const [path, field] of [
+  ["/login", "Email"],
+  ["/", "Your email"],
+] as const) {
+  test(`Turnstile loads only once the form on ${path} is touched, and sets no cookie`, async ({ page, context }) => {
+    await stubTurnstile(page);
+    const urls = recordRequests(page);
+    await page.goto(path);
+    await scrollThrough(page);
+    expect(hits(urls, "challenges.cloudflare.com"), "before a touch").toEqual([]);
+    const input = path === "/" ? page.getByPlaceholder(field) : page.getByLabel(field, { exact: true });
+    await input.first().focus();
+    await expect.poll(() => hits(urls, "challenges.cloudflare.com").length).toBe(1);
+    expect(await context.cookies()).toEqual([]);
+  });
+}
 
 const WHATSAPP_INVITE = /^https:\/\/chat\.whatsapp\.com\/\w+$/;
 

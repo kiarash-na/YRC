@@ -1,8 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { LEGAL_LINKS, LEGAL_SECTIONS, legalHref } from "@/components/legal-sections";
 import TermsPage, { metadata } from "@/app/(marketing)/terms/page";
+
+import { query, withDatabase } from "../helpers/db";
+
+withDatabase();
 
 /**
  * The legal page (/terms): the four anchored sections, the in-page links
@@ -23,7 +27,11 @@ const SECTIONS = [
 
 const PLACEHOLDERS = ["[Street and house number]", "[Postcode and city]", "[Email address]", "[Phone]"];
 
-const html = renderToStaticMarkup(TermsPage());
+const render = async () => renderToStaticMarkup(await TermsPage());
+let html = "";
+beforeAll(async () => {
+  html = await render();
+});
 
 describe("legal page", () => {
   it("has the four sections, each with an id and its h2", () => {
@@ -45,7 +53,7 @@ describe("legal page", () => {
 
   it("names the responsible person, the update date and every placeholder", () => {
     expect(html).toContain("Kambiz Shojaei");
-    expect(html).toContain('Last updated: <time dateTime="2026-12-19">19 December 2026</time>');
+    expect(html).toContain('Last updated: <time dateTime="2026-12-28">28 December 2026</time>');
     for (const placeholder of PLACEHOLDERS) expect(html).toContain(placeholder);
     // No mailto: while the email is still a placeholder.
     expect(html).not.toContain("mailto:[");
@@ -53,19 +61,18 @@ describe("legal page", () => {
 
   it("lists every cookie and storage key the site sets, and no consent banner claim", () => {
     for (const key of [
-      "sb-…-auth-token",
-      "sb-…-auth-token-code-verifier",
-      "sb-…-flow-…-code-verifier",
-      "sb-…-flows-code-verifier",
+      "__Secure-yrc.session_token",
       "strava_oauth_state",
       "strava_oauth_next",
       "strava_link_user",
-      "_vcrcs",
+      "cf_clearance",
       "yrc-cookie-notice",
       "yrc-agent-model",
     ]) {
       expect(html, key).toContain(`>${key}</code>`);
     }
+    // No menu of models any more: the Agent runs on one.
+    expect(html).not.toContain("yrc-agent-model");
     expect(html).not.toContain("unpkg");
     // The Tally join form is gone; joining is the member account.
     expect(html).not.toContain("Tally");
@@ -95,4 +102,16 @@ describe("links to the legal page", () => {
       expect(html).toContain(`id="${href.split("#")[1]}"`);
     }
   });
+});
+
+it("takes the facts from the content block legal.contact", async () => {
+  await query(`INSERT INTO content_blocks (key, items) VALUES ('legal.contact', ?)`, JSON.stringify([{ street: "Musterweg 1", email: "legal@example.test", phone: "" }]));
+  const text = await render();
+  expect(text).toContain("Musterweg 1, [Postcode and city], Germany");
+  expect(text).toContain('href="mailto:legal@example.test"');
+  expect(text).not.toContain("Phone:");
+});
+
+it("names nobody who no longer gets data", async () => {
+  expect(await render()).not.toMatch(/Vercel|Supabase|Anthropic|DeepSeek|OpenAI/);
 });
