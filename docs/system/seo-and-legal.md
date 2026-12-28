@@ -20,6 +20,7 @@
   ON CONFLICT (key) DO UPDATE SET items = excluded.items;
   ```
 - The other open facts (`RETENTION`, `IMAGEKIT_REGION`) are constants in the page ([legal placeholders](../backlog/07-legal-placeholders.md)).
-- `tests/db/terms.test.ts` guards the sections, the cookie list, the contact facts and that no former service is named.
+- "Our former database" (How long we keep data) names the copy from before the move and the day it is deleted, `FORMER_DATABASE_GONE_BY`. Take the item out once the copies at Supabase and in the R2 archive are deleted.
+- `tests/db/terms.test.ts` guards the sections, the cookie list, the contact facts and that no former service is named elsewhere.
 - Bump `LAST_UPDATED` on every text change.
 - Update the privacy and cookie text whenever a new service, cookie, storage key or kind of personal data is added ([privacy and cookies](privacy-and-cookies.md)).

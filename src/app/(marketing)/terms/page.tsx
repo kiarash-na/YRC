@@ -11,7 +11,6 @@
  *   [Email address]            contact + privacy requests (a mailto: link once real)
  *   [Phone]                    optional: "" drops the line
  * And in RETENTION / IMAGEKIT_REGION below (privacy policy):
- *   [n days]                       Resend log retention
  *   [period from ImageKit's data processing agreement]
  *   [storage region]               where ImageKit stores our media
  *
@@ -73,8 +72,15 @@ const RETENTION = {
   /** The most Cloudflare offers for Workers Logs. */
   cloudflareLogs: "at most 7 days",
   imagekitLogs: "[period from ImageKit's data processing agreement]",
-  resendLogs: "[n days]",
+  /** resend.com/pricing ("Data retention") and resend.com/security/gdpr (backups). */
+  resendLogs: "30 days, and up to 7 more days in backups",
 };
+
+/**
+ * The copy from before the move to Cloudflare. By this day it is deleted at
+ * Supabase and in the R2 archive; then the item below goes out of the text.
+ */
+const FORMER_DATABASE_GONE_BY = "31 January 2027";
 
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
@@ -621,6 +627,13 @@ function Privacy({ contact }: { contact: Contact }) {
           as long as you have an account. Deleting your account deletes all of
           it; it can remain in our database&apos;s backups for up to 30 days
           more.
+        </LegalItem>
+        <LegalItem>
+          <LegalStrong>Our former database:</LegalStrong> when we moved this
+          website to Cloudflare in January 2027, we kept a copy from before the
+          move, in the EU, at our former provider Supabase and at Cloudflare.
+          We only use it if something got lost in the move, and delete it by{" "}
+          {FORMER_DATABASE_GONE_BY}.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;

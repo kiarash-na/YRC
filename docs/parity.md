@@ -155,7 +155,7 @@ Visitors and members:
 - A blocked member is out at once (before: up to an hour later).
 - Leaderboards on public pages follow a check-in by hand within 5 minutes (taking one back shows at once). The home page is therefore cached for 5 minutes, not 15.
 - GPX links in old mails and calendars that point at Supabase end with the move.
-- `/terms` names Cloudflare instead of Vercel, Supabase and the AI providers.
+- `/terms` names Cloudflare instead of Vercel, Supabase and the AI providers, how long Resend keeps its logs, and until when the copy from before the move stays.
 
 Admins:
 - The Agent runs on one model at Cloudflare. The model menu, "Auto" and the "picked by" line are gone.

@@ -111,6 +111,14 @@ it("takes the facts from the content block legal.contact", async () => {
   expect(text).not.toContain("Phone:");
 });
 
-it("names nobody who no longer gets data", async () => {
-  expect(await render()).not.toMatch(/Vercel|Supabase|Anthropic|DeepSeek|OpenAI/);
+it("shows a fact as it was typed", async () => {
+  await query(`UPDATE content_blocks SET items = ? WHERE key = 'legal.contact'`, JSON.stringify([{ street: `Größe & "Co" <b>&lt; 1`, city: "O'Ort" }]));
+  const text = await render();
+  expect(text).toContain("Größe &amp; &quot;Co&quot; &lt;b&gt;&amp;lt; 1, O&#x27;Ort, Germany");
+});
+
+it("names nobody who no longer gets data, except for the copy from before the move", async () => {
+  const [before, item, after] = (await render()).split(/(Our former database:[\s\S]*?<\/li>)/);
+  expect(item).toContain("delete it by 31 January 2027");
+  expect(before + after).not.toMatch(/Vercel|Supabase|Anthropic|DeepSeek|OpenAI/);
 });
