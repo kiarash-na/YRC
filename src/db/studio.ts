@@ -44,7 +44,7 @@ export async function createDesign(
     sql(
       `INSERT INTO studio_designs (id, template, format, title, spec, image_path, caption, event_id, created_by)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT id FROM "user" WHERE id = ?9))`,
-      [id, row.template, row.format, row.title, JSON.stringify(row.spec), row.image_path, row.caption, row.event_id, userId],
+      [id, row.template, row.format, row.title, JSON.stringify(row.spec), row.image_path, row.caption, row.event_id, as.id ?? userId],
     ),
   );
   return (await getDesign(as, id))!;

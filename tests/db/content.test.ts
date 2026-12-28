@@ -77,6 +77,7 @@ describe("mail", () => {
     await mail.saveMailSetting(admin, "info@yasrise.run", "notify_email", "someone@example.test", admin.id);
     await mail.saveMailSetting(admin, "info@yasrise.run", "signature", "Bye", "gone");
     expect(await mail.mailSettings(admin)).toEqual([{ inbox: "info@yasrise.run", notify_email: "someone@example.test", signature: "Bye" }]);
+    expect(await query(`SELECT updated_by FROM mail_settings`)).toEqual([{ updated_by: admin.id }]);
     await expect(mail.saveMailSetting(admin, "info@yasrise.run", "notify_email", "not an email", admin.id)).rejects.toThrow(/CHECK/);
   });
 
@@ -89,7 +90,7 @@ describe("mail", () => {
       for (const call of [() => mail.subscribers(who), () => mail.mailSettings(who), () => mail.subscriberCount(who), () => mail.removeSubscriber(who, "x"),
         () => mail.addSubscriber(who, "x@y", ""), () => mail.saveMailSetting(who, "a@b", "signature", null, "x"),
         () => mail.subscribe(who as never, "x@y", ""), () => mail.subscriberByEmail(who as never, "x"), () => mail.keepMails(who as never, []),
-        () => mail.claimNotification(who as never, "x", "y"), () => mail.releaseNotification(who as never, "x")]) await expect(call()).rejects.toThrow("Not allowed");
+        () => mail.dropOldMails(who as never), () => mail.claimNotification(who as never, "x", "y"), () => mail.releaseNotification(who as never, "x")]) await expect(call()).rejects.toThrow("Not allowed");
     }
   });
 });
@@ -98,7 +99,8 @@ describe("Studio and Instagram", () => {
   it("keeps designs and one connection, whose key only the site itself reads", async () => {
     const event = await addEvent(3, { slug: "with-design" });
     const row = { template: "photo-title", format: "post", title: "T", spec: { a: 1 }, image_path: "/YRC/x.png", caption: "", event_id: event };
-    const made = await studio.createDesign(admin, row, admin.id);
+    const made = await studio.createDesign(admin, row, "gone");
+    expect(await query(`SELECT created_by FROM studio_designs`)).toEqual([{ created_by: admin.id }]);
     expect(made).toMatchObject({ spec: { a: 1 }, event_slug: "with-design", posted_at: null });
     await studio.setDesignCaption(admin, made.id, "Hello");
     await studio.markDesignPosted(admin, made.id, "ig-1");

@@ -8,8 +8,8 @@
   - **`strava_tokens` is the only place for Strava's keys.** The callback writes them there before the session starts, and a renewed key is stored at once. Better Auth's `account` row holds only the athlete number.
   - While the switch `strava` is off, nothing is asked at all ([database](database.md)).
 - **Joining is signing up**: every "Join YRC" CTA (navbar, footer, home and events sections) links to `/login` (`JOIN_YRC_HREF` in `src/components/join-yrc-button.tsx`), where a signed-in member goes straight on to `/profile`. There is no separate join form.
-- **Link by mail** is the secondary method: `/auth/confirm?token=…`, works once, for 1 hour, on any device. One mail a minute per address; Turnstile guards the form. Limits per network are wide, so a whole group can sign in from one place.
-- **Sessions** last until 400 days after the last visit (prolonged at most once a day). A blocked member is out at once.
+- **Link by mail** is the secondary method: `/auth/confirm?token=…`, works once, for 1 hour, on any device, and ends when a newer mail went out or the account is deleted. One mail a minute per address; Turnstile guards the form. Limits per network are wide, so a whole group can sign in from one place. `patches/better-auth@….patch` widens Better Auth's address pattern to that of browsers (`mina&ben@…`); check it when updating the package.
+- **Sessions** last until 400 days after the last visit (prolonged at most once a day). Public pages come from the cache and can't do that; the prefetch of the "Join YRC" link to `/login` does, so never switch it off. A blocked member is out at once.
 - **Strava never returns an email.** Such members get an invented `strava-<athlete_id>@strava.yasrise.run` address (`syntheticStravaEmail()`, `src/lib/member-account.ts`), stored as confirmed so that a later link by mail doesn't end their sign-ins. **An invented address never counts for an admin seat**, gets no mail, and is refused in the sign-in form.
 - Strava-only members can add a real email in `/profile/settings` ("Email for event updates"). It works like this:
   - It sends an HMAC-signed 24 h link to `/profile/email/verify` (key: `EMAIL_VERIFY_SECRET`).
@@ -26,7 +26,7 @@
 - "Add me to events I join on the Strava club" (`#strava`, Strava-linked members): the member's consent for the Strava join sync, saved on change. It shows the last check or the last error ([events](events.md), Strava club event joins).
 - "Download my data" (`/profile/export`): JSON of their own rows, including the Strava sync state and which registrations came from a Strava join.
 - "Delete my account":
-  - typed confirmation; seat holders are refused;
+  - typed confirmation; seat holders are refused (`deleteMember` in `src/db/members.ts`, in the same batch as the delete);
   - best-effort Strava deauthorization and newsletter removal;
   - freed spots go to the waitlist;
   - lands on `/login?deleted=1`.

@@ -739,7 +739,7 @@ const tools: AgentTool[] = [
       const filed = await fileUploads(plan.write, eventFolder((plan.write.slug as string | undefined) ?? row.slug));
       const write = filed.fields;
       const changed = { ...write, ...(plan.isPast === undefined ? {} : { is_past: plan.isPast }) };
-      await tried("update_event", updateEvent(ctx.admin, row.id, changed), EVENT_DB_ERRORS);
+      const { promoted } = await tried("update_event", updateEvent(ctx.admin, row.id, changed), EVENT_DB_ERRORS);
       const following = plan.following.length ? await applyToFollowingWeeks(ctx.admin, row.id, Object.keys(write)) : [];
       if (write.recurrence === "weekly") await openWeeklyDates(ctx.admin);
       // More spots → the waitlist moves up, on the later weeks too when
@@ -747,7 +747,8 @@ const tools: AgentTool[] = [
       let movedUp = 0;
       if ("capacity" in write) {
         const weeks = following.length ? await orElse(listEvents({ slugs: following }), [], "agent update_event weeks lookup") : [];
-        movedUp = await promoteWaitlists(ctx.admin, [row.id, ...weeks.map((w) => w.id)]);
+        if (promoted) await notifyPromotions(row.id);
+        movedUp = promoted + (await promoteWaitlists(ctx.admin, weeks.map((w) => w.id)));
       }
       const slug = (write.slug as string | undefined) ?? row.slug;
       revalidateEventPaths(row.slug);

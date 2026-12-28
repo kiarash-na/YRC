@@ -6,6 +6,7 @@ import { SERVER } from "@/db/access";
 import * as db from "@/db/content";
 import type { PostRow } from "@/db/content";
 import { dbErrorMessage } from "@/lib/action-result";
+import { validDate } from "@/lib/agent/event-input";
 import { isE2ERequest } from "@/lib/e2e";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { fileUploads } from "@/lib/media-library";
@@ -89,7 +90,6 @@ export function postSlug(title: string): string {
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MEDIA_RE = /^\/[\w\-./ ()%]+$/;
 
 /** The fields to write, checked. Throws JournalError. */
@@ -127,7 +127,7 @@ export function journalFields(input: JournalInput, { creating }: { creating: boo
   }
   const date = text("date", 10);
   if (date !== undefined) {
-    if (!DATE_RE.test(date) || Number.isNaN(Date.parse(`${date}T12:00:00Z`))) throw new JournalError("The date must be YYYY-MM-DD.");
+    if (!validDate(date)) throw new JournalError("The date must be YYYY-MM-DD.");
     out.date = date;
   }
   if (input.tags !== undefined) {

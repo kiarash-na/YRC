@@ -11,7 +11,7 @@ import { type ActionResult, dbErrorMessage, failureOf, GENERIC_ERROR } from "@/l
 import { requireAdmin } from "@/lib/admin";
 import { adminCancelRegistration, adminRegisterMember } from "@/lib/actions/participants-admin";
 import { notifyPromotions } from "@/lib/event-emails";
-import { holdsAdminSeat, upcomingConfirmedEvents } from "@/lib/member-account";
+import { holdsAdminSeat } from "@/lib/member-account";
 import { berlinToday, isEventOver, UUID_RE } from "@/lib/members";
 import { displayName } from "@/lib/participants";
 import { parsePointsAdjustment } from "@/lib/points-ledger";
@@ -219,30 +219,22 @@ export async function deleteMember(
     return { ok: false, error: `Type "${expected}" exactly to confirm.` };
   }
 
-  if (await holdsSeat(admin, profile)) {
-    return {
-      ok: false,
-      error: "This member holds an admin seat. Remove the seat under Admins first.",
-    };
-  }
-
-  // Their confirmed spots on upcoming events, freed by the delete below.
-  let freed: { id: string; slug: string }[];
+  let result: db.DeleteResult;
   try {
-    freed = upcomingConfirmedEvents(await db.memberRegistrations(admin, profileId), berlinToday());
+    result = await db.deleteMember(admin, profileId);
   } catch (error) {
-    console.error("deleteMember: loading registrations failed:", error);
-    return { ok: false, error: GENERIC_ERROR };
-  }
-
-  if (await failureOf("deleteMember", () => db.deleteMember(admin, profileId))) {
+    console.error("deleteMember failed:", error);
     return { ok: false, error: "Couldn't delete this member. Try again." };
   }
+  if (result.status === "seat") {
+    return { ok: false, error: "This member holds an admin seat. Remove the seat under Admins first." };
+  }
+  if (result.status !== "deleted") return { ok: false, error: NOT_FOUND };
 
   // Hand the freed spots to the waitlist, then tell whoever moved up.
-  for (const event of freed) {
-    if (await failureOf("deleteMember: promoteWaitlist", () => promoteWaitlist(admin, event.id))) continue;
-    await notifyPromotions(event.id);
+  for (const eventId of result.freed) {
+    if (await failureOf("deleteMember: promoteWaitlist", () => promoteWaitlist(admin, eventId))) continue;
+    await notifyPromotions(eventId);
   }
 
   revalidateMemberPaths(null);

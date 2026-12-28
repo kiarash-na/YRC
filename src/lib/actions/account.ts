@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 
 import { SERVER } from "@/db/access";
-import { deleteMember, getLogin, getProfile, memberRegistrations, noteVerifyMails, seats } from "@/db/members";
+import { deleteMember, getLogin, noteVerifyMails } from "@/db/members";
 import { promoteWaitlist } from "@/db/registrations";
 import { stravaKeys, type StravaKeys } from "@/db/strava";
 import { type ActionResult, GENERIC_ERROR } from "@/lib/action-result";
@@ -18,7 +18,6 @@ import {
   verifySendDecision,
 } from "@/lib/email-verify";
 import { notifyPromotions } from "@/lib/event-emails";
-import { berlinToday, holdsAdminSeat, upcomingConfirmedEvents } from "@/lib/member-account";
 import { removeSubscriber } from "@/lib/newsletter";
 import { realEmail } from "@/lib/participants";
 import { mailWorks, resend } from "@/lib/resend";
@@ -85,7 +84,7 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
 
   // Count the send before making it: a failing send still uses up a slot.
   try {
-    await noteVerifyMails(user.as, decision.history);
+    await noteVerifyMails(SERVER, user.id, decision.history);
   } catch (error) {
     console.error("sendEmailVerification record failed:", error);
     return { ok: false, error: GENERIC_ERROR };
@@ -146,31 +145,21 @@ export async function deleteMyAccount(confirmation: string): Promise<ActionResul
   const user = await currentMember();
   if (!user) return { ok: false, error: SIGNED_OUT };
 
-  let freed: { id: string }[];
+  let freed: string[];
   let keys: StravaKeys | null;
   try {
-    const [profile, seatRows, registrations, stored] = await Promise.all([
-      getProfile(user.as, user.id),
-      seats(SERVER),
-      memberRegistrations(user.as, user.id),
-      stravaKeys(SERVER, user.id),
-    ]);
-    if (holdsAdminSeat(seatRows, { athleteId: profile?.strava_athlete_id, email: user.email })) {
+    // Read first: the keys go with the account.
+    keys = await stravaKeys(SERVER, user.id);
+    const result = await deleteMember(user.as, user.id);
+    if (result.status === "seat") {
       return {
         ok: false,
         error:
           "You hold an admin seat, so this account can't be deleted here. Hand the seat over under Admin → Admins first.",
       };
     }
-    freed = upcomingConfirmedEvents(registrations, berlinToday());
-    keys = stored;
-  } catch (error) {
-    console.error("deleteMyAccount: reading failed:", error);
-    return { ok: false, error: GENERIC_ERROR };
-  }
-
-  try {
-    if (!(await deleteMember(user.as, user.id))) throw new Error("no such account");
+    if (result.status !== "deleted") throw new Error("no such account");
+    freed = result.freed;
   } catch (error) {
     console.error("deleteMyAccount failed:", error);
     return { ok: false, error: "Couldn't delete your account. Try again, or contact us." };
@@ -186,10 +175,10 @@ export async function deleteMyAccount(confirmation: string): Promise<ActionResul
   const email = realEmail(user.email);
   await Promise.all([keys && revokeStrava(keys), email && leaveNewsletter(email)]);
 
-  for (const event of freed) {
+  for (const eventId of freed) {
     try {
-      await promoteWaitlist(SERVER, event.id);
-      await notifyPromotions(event.id);
+      await promoteWaitlist(SERVER, eventId);
+      await notifyPromotions(eventId);
     } catch (error) {
       console.error("deleteMyAccount: moving the waitlist up failed:", error);
     }

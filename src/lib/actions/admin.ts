@@ -12,7 +12,7 @@ import { finishFormAction } from "@/lib/actions/form-redirect";
 import { requireAdmin } from "@/lib/admin";
 import { normalizeEventGallery } from "@/lib/content-shared";
 import { notifyPromotions } from "@/lib/event-emails";
-import { EVENT_DB_ERRORS } from "@/lib/agent/event-input";
+import { EVENT_DB_ERRORS, validDate } from "@/lib/agent/event-input";
 import { applyToFollowingWeeks, openWeeklyDates } from "@/lib/event-series";
 import { storeGpxRoute } from "@/lib/event-route";
 import { isLedgerOnlyAction } from "@/lib/points-ledger";
@@ -83,6 +83,12 @@ function eventPayload(formData: FormData) {
   };
 }
 
+/** Days like 30 February, which the database takes. An empty date is the database's to refuse. */
+function noSuchDay(payload: { event_date: string; end_date: string | null }): string | null {
+  const wrong = [payload.event_date, payload.end_date].find((date) => date && !validDate(date));
+  return wrong ? `${wrong} isn't a day in the calendar.` : null;
+}
+
 /** Spots for the event; empty = unlimited (null). */
 function capacityField(formData: FormData): number | null {
   const value = Number.parseInt(str(formData, "capacity", 6), 10);
@@ -91,10 +97,9 @@ function capacityField(formData: FormData): number | null {
 
 /**
  * After capacity may have grown: move waitlisted members into free spots on
- * these events and email the ones who got in.
+ * these events and email the ones who got in, with the `promoted` ones before.
  */
-async function promoteWaitlists(as: Admin, eventIds: string[]): Promise<void> {
-  let promoted = 0;
+async function promoteWaitlists(as: Admin, eventIds: string[], promoted: number): Promise<void> {
   for (const id of eventIds) promoted += await orElse(promoteWaitlist(as, id), 0, "promoteWaitlist");
   if (promoted > 0) await notifyPromotions();
 }
@@ -139,6 +144,8 @@ async function routeFields(
 export async function createEvent(formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const base = eventPayload(formData);
+  const wrongDay = noSuchDay(base);
+  if (wrongDay) return { ok: false, error: `Couldn't create the event. ${wrongDay}` };
   const route = await routeFields(formData, base.distance_km);
   const payload = { ...base, ...route.fields };
   // Comes with its QR check-in code.
@@ -159,9 +166,18 @@ export async function createEvent(formData: FormData): Promise<ActionResult> {
 export async function updateEvent(eventId: string, formData: FormData): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const base = eventPayload(formData);
+  const wrongDay = noSuchDay(base);
+  if (wrongDay) return { ok: false, error: `Couldn't save the event. ${wrongDay}` };
   const route = await routeFields(formData, base.distance_km);
   const payload = { ...base, ...route.fields };
-  const problem = await failureOf("updateEvent", () => db.updateEvent(admin, eventId, payload), EVENT_DB_ERRORS);
+  let promoted = 0;
+  const problem = await failureOf(
+    "updateEvent",
+    async () => {
+      ({ promoted } = await db.updateEvent(admin, eventId, payload));
+    },
+    EVENT_DB_ERRORS,
+  );
   if (problem) return { ok: false, error: `Couldn't save the event. ${problem}` };
   // Weekly run: carry the edit to the following weeks (on by default in the
   // form), then make sure six weeks are open (e.g. it was just made weekly).
@@ -170,7 +186,7 @@ export async function updateEvent(eventId: string, formData: FormData): Promise<
   if (payload.recurrence === "weekly") await openWeeklyDates(admin);
   if ("capacity" in payload) {
     const weeks = following.length ? await db.listEvents({ slugs: following }) : [];
-    await promoteWaitlists(admin, [eventId, ...weeks.map((week) => week.id)]);
+    await promoteWaitlists(admin, weeks.map((week) => week.id), promoted);
   }
   revalidateEventPaths(payload.slug);
   if (route.error) return { ok: false, error: `Event saved, but not its new route. ${route.error}` };

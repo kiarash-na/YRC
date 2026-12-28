@@ -7,7 +7,6 @@ import {
   holdsAdminSeat,
   stravaProfileFields,
   syntheticStravaEmail,
-  upcomingConfirmedEvents,
   type MemberExportInput,
 } from "@/lib/member-account";
 
@@ -85,39 +84,6 @@ describe("holdsAdminSeat", () => {
     expect(holdsAdminSeat(seats, { athleteId: 78, email: "runner@example.com" })).toBe(false);
     expect(holdsAdminSeat(seats, { athleteId: undefined, email: null })).toBe(false);
     expect(holdsAdminSeat([], { athleteId: 77, email: "coach@example.com" })).toBe(false);
-  });
-});
-
-describe("upcomingConfirmedEvents", () => {
-  const event = (id: string, event_date: string, extra: Partial<{ is_past: boolean; end_date: string | null }> = {}) => ({
-    id,
-    slug: `slug-${id}`,
-    is_past: false,
-    event_date,
-    end_date: null,
-    ...extra,
-  });
-
-  it("keeps confirmed spots on events that aren't over (Berlin day)", () => {
-    const rows = [
-      { status: "confirmed", events: event("today", "2026-12-03") },
-      { status: null, events: [event("legacy", "2026-12-10")] }, // pre-0014 rows are confirmed
-      { status: "waitlisted", events: event("waiting", "2026-12-10") },
-      { status: "confirmed", events: event("over", "2026-12-02") },
-      { status: "confirmed", events: event("flagged", "2026-12-10", { is_past: true }) },
-      { status: "confirmed", events: event("multi", "2026-12-01", { end_date: "2026-12-03" }) },
-      { status: "confirmed", events: null },
-    ];
-    expect(upcomingConfirmedEvents(rows, "2026-12-03")).toEqual([
-      { id: "today", slug: "slug-today" },
-      { id: "legacy", slug: "slug-legacy" },
-      { id: "multi", slug: "slug-multi" },
-    ]);
-  });
-
-  it("reports each event once", () => {
-    const e = event("a", "2026-12-10");
-    expect(upcomingConfirmedEvents([{ events: e }, { events: e }], "2026-12-03")).toHaveLength(1);
   });
 });
 

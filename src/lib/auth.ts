@@ -62,7 +62,8 @@ function createAuth() {
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       backgroundTasks: { handler: (promise) => waitUntil(promise) },
     },
-    session: { expiresIn: SESSION_DAYS * DAY, updateAge: DAY },
+    // No copy of the session in a cookie: a block or a sign-out counts at once.
+    session: { expiresIn: SESSION_DAYS * DAY, updateAge: DAY, cookieCache: { enabled: false } },
     user: {
       additionalFields: {
         // Our own time, so one question answers who it is and whether they are blocked.

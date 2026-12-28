@@ -1,6 +1,6 @@
-import { onlyAdmin, onlyServer, ownOrAdmin, type Actor, type Admin, type Member, type Server } from "./access";
+import { NotAllowed, onlyAdmin, onlyServer, ownOrAdmin, type Actor, type Admin, type Member, type Server } from "./access";
 import { all, batch, decode, first, isDuplicate, list, NOW, sql, update, type Value } from "./client";
-import { dbTime } from "./time";
+import { berlinDay, dbTime } from "./time";
 
 /** Members, their sign-in and the admin seats. */
 
@@ -263,6 +263,14 @@ export async function claimPause(as: Server, key: string, seconds: number, now =
   return Math.min(seconds, Math.max(1, Math.ceil((Number(rows[0]?.last ?? now) + seconds * 1000 - now) / 1000)));
 }
 
+/** A login link ends when a newer one went out. Other rows of this table aren't JSON, hence the CASE. */
+export async function dropOlderLinks(as: Server, email: string): Promise<void> {
+  onlyServer(as);
+  const links = `SELECT id FROM verification
+    WHERE CASE WHEN json_valid(value) THEN json_extract(value, '$.type') = 'magic-link' AND json_extract(value, '$.email') = ?1 END`;
+  await batch(sql(`DELETE FROM verification WHERE id IN (${links}) AND id <> (${links} ORDER BY "createdAt" DESC, rowid DESC LIMIT 1)`, [email]));
+}
+
 /** The action failed, so it may be tried again at once. */
 export async function releasePause(as: Server, key: string): Promise<void> {
   onlyServer(as);
@@ -280,9 +288,10 @@ export async function noteSignIn(as: Server, id: string): Promise<void> {
   await batch(sql(`UPDATE "user" SET last_sign_in_at = ${NOW} WHERE id = ?1`, [id]));
 }
 
-/** Blocks until a day far away and ends every open session, or lifts the block. */
+/** Blocks until a day far away and ends every open session, or lifts the block. Nobody blocks themselves. */
 export async function setBlocked(as: Admin, id: string, until: Date | null): Promise<boolean> {
   onlyAdmin(as);
+  if (until && as.id === id) throw new NotAllowed();
   const [changed] = await batch(
     sql(`UPDATE "user" SET banned_until = ?2 WHERE id = ?1 RETURNING id`, [id, until && dbTime(until)]),
     ...(until ? [sql(`DELETE FROM "session" WHERE "userId" = ?1`, [id])] : []),
@@ -290,27 +299,59 @@ export async function setBlocked(as: Admin, id: string, until: Date | null): Pro
   return changed.length > 0;
 }
 
-/** The whole account: profile, keys, points, sign-ups and check-ins go with it. */
-export async function deleteMember(as: Actor, id: string): Promise<boolean> {
+/** Any seat with the member's Strava number or address, confirmed or not: here it only stops something. */
+const ANY_SEAT = `EXISTS (SELECT 1 FROM admins s, "user" u LEFT JOIN profiles p ON p.id = u.id
+  WHERE u.id = ?1 AND (s.strava_athlete_id = p.strava_athlete_id OR lower(trim(s.email)) = lower(u.email)))`;
+const ADDRESS = `(SELECT lower(email) FROM "user" WHERE id = ?1)`;
+
+export type DeleteResult = { status: "deleted"; freed: string[] } | { status: "seat" | "not_found" };
+
+/**
+ * The whole account: profile, keys, points, sign-ups and check-ins go with it,
+ * also open login links and kept mails. `freed` are the coming events where a
+ * place became free. Refused while the member holds an admin seat.
+ */
+export async function deleteMember(as: Actor, id: string, now?: Date): Promise<DeleteResult> {
   ownOrAdmin(as, id);
-  const [gone] = await batch(sql(`DELETE FROM "user" WHERE id = ?1 RETURNING id`, [id]));
-  return gone.length > 0;
+  const [seat, events, , , gone] = await batch(
+    sql(`SELECT ${ANY_SEAT} AS held`, [id]),
+    sql(
+      `SELECT e.id FROM event_registrations r JOIN events e ON e.id = r.event_id
+       WHERE r.profile_id = ?1 AND r.status = 'confirmed' AND e.is_past = 0 AND ?2 <= coalesce(e.end_date, e.event_date)
+       ORDER BY e.event_date, e.id`,
+      [id, berlinDay(now)],
+    ),
+    // Other rows of this table aren't JSON, hence the CASE.
+    sql(
+      `DELETE FROM verification WHERE NOT ${ANY_SEAT} AND CASE WHEN json_valid(value)
+         THEN json_extract(value, '$.type') = 'magic-link' AND lower(json_extract(value, '$.email')) = ${ADDRESS} END`,
+      [id],
+    ),
+    sql(
+      `DELETE FROM mail_outbox WHERE NOT ${ANY_SEAT} AND EXISTS (SELECT 1 FROM json_each(mail_outbox.recipients) t
+         WHERE lower(t.value) = ${ADDRESS} OR instr(lower(t.value), '<' || ${ADDRESS} || '>') > 0)`,
+      [id],
+    ),
+    sql(`DELETE FROM "user" WHERE id = ?1 AND NOT ${ANY_SEAT} RETURNING id`, [id]),
+  );
+  if (gone.length) return { status: "deleted", freed: events.map((event) => String(event.id)) };
+  return { status: seat[0].held ? "seat" : "not_found" };
 }
 
-export async function noteVerifyMails(as: Member, history: readonly unknown[]): Promise<void> {
-  ownOrAdmin(as, as.id);
-  await batch(sql(`UPDATE "user" SET email_verify_sent_at = ?2 WHERE id = ?1`, [as.id, JSON.stringify(history)]));
+export async function noteVerifyMails(as: Server, id: string, history: readonly unknown[]): Promise<void> {
+  onlyServer(as);
+  await batch(sql(`UPDATE "user" SET email_verify_sent_at = ?2 WHERE id = ?1`, [id, JSON.stringify(history)]));
 }
 
-/** Puts a confirmed address in place of the invented one. A real address stays. */
-export async function setContactEmail(as: Member, email: string): Promise<"ok" | "taken" | "already_set"> {
-  ownOrAdmin(as, as.id);
+/** Puts an address in place of the invented one; the caller has checked the signed link. A real address stays. */
+export async function setContactEmail(as: Server, id: string, email: string): Promise<"ok" | "taken" | "already_set"> {
+  onlyServer(as);
   try {
     const [changed] = await batch(
       sql(
         `UPDATE "user" SET email = ?2, "emailVerified" = 1, "updatedAt" = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), email_confirmed_at = ${NOW}
          WHERE id = ?1 AND email LIKE '${INVENTED}' RETURNING id`,
-        [as.id, email.trim().toLowerCase()],
+        [id, email.trim().toLowerCase()],
       ),
     );
     return changed.length ? "ok" : "already_set";

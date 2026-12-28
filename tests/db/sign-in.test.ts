@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { member, SERVER, type Admin } from "@/db/access";
 import { outbox } from "@/db/mail";
-import { getLogin, seatOf, setBlocked, setContactEmail } from "@/db/members";
+import { deleteMember, getLogin, seatOf, setBlocked, setContactEmail } from "@/db/members";
 import { stravaKeys } from "@/db/strava";
 import { setSwitch } from "@/db/switches";
 import { auth, resetAuthForTests } from "@/lib/auth";
@@ -90,6 +90,45 @@ describe("link by mail", () => {
     expect(Math.round((Date.parse(row.expiresAt) - Date.now()) / 60_000)).toBe(60);
     await query(`UPDATE verification SET "expiresAt" = ?`, new Date(Date.now() - 1000).toISOString());
     expect(await openLoginLink(token, from())).toBeNull();
+  });
+
+  it("works for every address a browser takes", async () => {
+    for (const email of ["mina&ben@example.test", "a/b=c!d%e#f@example.test", "umlaut@example.xn--p1ai"]) expect(await signInByMail(email), email).toBeTruthy();
+  });
+
+  it("ends with the next mail, but not when that one couldn't be sent", async () => {
+    const ask = async () => {
+      await query(`DELETE FROM "rateLimit"`);
+      return requestLoginLink("two@example.test", "/", "good", from());
+    };
+    await requestLoginLink("three@example.test", "/", "good", from());
+    const other = (await lastLink()).token;
+    await query(`INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt") VALUES ('n', 'n', 'not json', '2099', '', '')`);
+    await ask();
+    const { token: one } = await lastLink();
+    await query(`ALTER TABLE mail_outbox RENAME TO away`);
+    expect((await ask()).status).toBe("error");
+    await query(`ALTER TABLE away RENAME TO mail_outbox`);
+    expect(await openLoginLink(one, from())).not.toBeNull();
+
+    await ask();
+    const { token: two } = await lastLink();
+    await query(`DELETE FROM mail_outbox`);
+    await ask();
+    const { token: three } = await lastLink();
+    expect(await openLoginLink(two, from())).toBeNull();
+    expect(await openLoginLink(three, from())).not.toBeNull();
+    expect(await openLoginLink(other, from())).not.toBeNull();
+    expect(await query(`DELETE FROM verification WHERE id = 'n' RETURNING id`)).toHaveLength(1);
+  });
+
+  it("ends with the account: an open link doesn't make it again", async () => {
+    const id = await addMember("Bye", { email: "bye@example.test" });
+    await requestLoginLink("bye@example.test", "/", "good", from());
+    const { token } = await lastLink();
+    await deleteMember(member(id), id);
+    expect(await openLoginLink(token, from())).toBeNull();
+    expect(await query(`SELECT 1 FROM "user" WHERE email = 'bye@example.test'`)).toEqual([]);
   });
 
   it("keeps neither link nor token readable in the database", async () => {
@@ -210,7 +249,7 @@ describe("Strava", () => {
     const made = await memberOfAthlete(strava(501));
     if (typeof made === "string") throw new Error(made);
     expect(await getLogin(SERVER, made.id)).toMatchObject({ email: "strava-501@strava.yasrise.run", email_confirmed_at: expect.any(String) });
-    expect(await setContactEmail(member(made.id), "mina@example.test")).toBe("ok");
+    expect(await setContactEmail(SERVER, made.id, "mina@example.test")).toBe("ok");
     expect(await signInByMail("mina@example.test")).toBe(made.id);
 
     expect(await memberOfAthlete(strava(501, { firstname: "Other" }))).toEqual({ id: made.id });
@@ -222,6 +261,14 @@ describe("Strava", () => {
     expect(await stravaKeys(SERVER, made.id)).toMatchObject({ access_token: "a501", refresh_token: "r501" });
     const accounts = await query(`SELECT "accountId", "accessToken", "refreshToken" FROM account WHERE "userId" = ?`, made.id);
     expect(accounts).toEqual([{ accountId: "501", accessToken: null, refreshToken: null }]);
+  });
+
+  it("lets no blocked member in", async () => {
+    const made = await memberOfAthlete(strava(903));
+    if (typeof made === "string") throw new Error(made);
+    await setBlocked({ kind: "admin", id: await addMember() }, made.id, new Date("2126-01-01"));
+    expect(await memberOfAthlete(strava(903))).toEqual({ id: made.id });
+    expect(await startSessionFor(made.id, from())).toBeNull();
   });
 
   it("makes one member when two tabs come back at once", async () => {

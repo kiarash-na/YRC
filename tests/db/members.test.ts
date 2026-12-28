@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { member, SERVER, type Admin } from "@/db/access";
+import { keepMails, outbox } from "@/db/mail";
 import * as members from "@/db/members";
 import * as strava from "@/db/strava";
 import { adminAdjustPoints, addScoreAction } from "@/db/points";
@@ -71,6 +72,9 @@ describe("own rows only", () => {
         () => members.findByEmail(who as never, "x"),
         () => members.isBlockedNow(who as never, a),
         () => members.noteSignIn(who as never, a),
+        () => members.dropOlderLinks(who as never, "x"),
+        () => members.setContactEmail(who as never, a, "x@example.test"),
+        () => members.noteVerifyMails(who as never, a, []),
         () => strava.stravaKeys(who as never, a),
         () => strava.renewStravaKeys(who as never, a, "", keys()),
         () => strava.saveStravaLink(who as never, a, 1, fields, keys()),
@@ -137,23 +141,60 @@ describe("blocking and deleting", () => {
     await strava.setJoinSync(member(id), true);
     await adminAdjustPoints({ kind: "admin", id }, id, 5, "x");
     await adminAdjustPoints({ kind: "admin", id }, other, 5, "x");
-    expect(await members.deleteMember(member(id), id)).toBe(true);
+    expect(await members.deleteMember(member(id), id)).toEqual({ status: "deleted", freed: [event] });
     for (const table of ["profiles WHERE id", "strava_tokens WHERE profile_id", "strava_join_sync WHERE profile_id", "event_registrations WHERE profile_id",
       "score_entries WHERE profile_id", `"account" WHERE "userId"`]) expect(await query(`SELECT 1 FROM ${table} = ?`, id), table).toEqual([]);
     expect(await query(`SELECT points, created_by FROM score_entries WHERE profile_id = ?`, other)).toEqual([{ points: 5, created_by: null }]);
-    expect(await members.deleteMember(admin, id)).toBe(false);
+    expect(await members.deleteMember(admin, id)).toEqual({ status: "not_found" });
+  });
+
+  it("frees only confirmed places at coming events, and takes login links and kept mails along", async () => {
+    const id = await addMember("Leaves", { email: "leaves@example.test" });
+    const [full, open, over] = [await addEvent(5, { capacity: 1 }), await addEvent(4), await addEvent(0)];
+    await registerForEvent(member(await addMember("First")), full);
+    for (const event of [full, open, over]) await registerForEvent(member(id), event);
+    await query(`UPDATE events SET is_past = 1 WHERE id = ?`, over);
+    const link = (email: string) => JSON.stringify({ type: "magic-link", email });
+    for (const [key, value] of [["a", link("leaves@example.test")], ["b", link("stays@example.test")], ["c", "not json"]])
+      await query(`INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, '2099', '', '')`, key, key, value);
+    const kept = { kind: "x", subject: "", message: {} };
+    await keepMails(SERVER, [
+      { ...kept, recipients: ["Leaves@example.test"] }, { ...kept, recipients: ["L <leaves@example.test>"] },
+      { ...kept, recipients: ["xleaves@example.test"] }, { ...kept, recipients: ["other@example.test"] },
+    ]);
+    expect(await members.deleteMember(member(id), id)).toEqual({ status: "deleted", freed: [open] });
+    expect((await query<{ id: string }>(`SELECT id FROM verification ORDER BY id`)).map((row) => row.id)).toEqual(["b", "c"]);
+    expect((await outbox(SERVER)).flatMap((mail) => mail.recipients).sort()).toEqual(["other@example.test", "xleaves@example.test"]);
+  });
+
+  it("refuses to delete who holds a seat, by number or by any address, and to block oneself", async () => {
+    await query(`DELETE FROM admins`);
+    await members.addSeat(admin, "Holder@example.test");
+    await members.addSeat(admin, "elsewhere@example.test");
+    await members.linkSeat(admin, (await members.seats(admin)).find((seat) => seat.email.startsWith("elsewhere"))!.id, 808);
+    const byAddress = await addMember("H", { email: "holder@example.test", confirmed: false });
+    const byNumber = await addMember("N", { athlete: 808 });
+    await keepMails(SERVER, [{ kind: "x", subject: "", message: {}, recipients: ["holder@example.test"] }]);
+    for (const id of [byAddress, byNumber]) for (const who of [admin, member(id)])
+      expect(await members.deleteMember(who, id)).toEqual({ status: "seat" });
+    expect(await query(`SELECT 1 FROM "user" WHERE id IN (?, ?)`, byAddress, byNumber)).toHaveLength(2);
+    expect((await outbox(SERVER)).flatMap((mail) => mail.recipients)).toContain("holder@example.test");
+    await query(`DELETE FROM admins`);
+
+    await expect(members.setBlocked(admin, admin.id, new Date("2125-01-01"))).rejects.toThrow("Not allowed");
+    expect(await members.setBlocked(admin, admin.id, null)).toBe(true);
   });
 });
 
 describe("a contact address", () => {
   it("takes the place of an invented one, and of nothing else", async () => {
     const id = await addMember("S", { email: "strava-99@strava.yasrise.run", athlete: 99 });
-    expect(await members.setContactEmail(member(id), "admin@example.test")).toBe("taken");
-    expect(await members.setContactEmail(member(id), " Real@Example.test ")).toBe("ok");
+    expect(await members.setContactEmail(SERVER, id, "admin@example.test")).toBe("taken");
+    expect(await members.setContactEmail(SERVER, id, " Real@Example.test ")).toBe("ok");
     expect(await members.getLogin(member(id), id)).toMatchObject({ email: "real@example.test", email_confirmed_at: expect.any(String) });
-    expect(await members.setContactEmail(member(id), "second@example.test")).toBe("already_set");
+    expect(await members.setContactEmail(SERVER, id, "second@example.test")).toBe("already_set");
     expect(await members.findByEmail(SERVER, "REAL@example.test")).toBe(id);
-    await members.noteVerifyMails(member(id), [1, 2]);
+    await members.noteVerifyMails(SERVER, id, [1, 2]);
     expect((await members.getLogin(member(id), id))!.email_verify_sent_at).toEqual([1, 2]);
   });
 });

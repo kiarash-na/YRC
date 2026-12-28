@@ -219,12 +219,15 @@ export async function setUnsubscribed(emailInput: string, unsubscribed: boolean)
   return { email, unsubscribed };
 }
 
-/** Remove completely: DB row + Resend contact. */
+/** Remove completely: DB row + Resend contact. Says so when only the first worked. */
 export async function removeSubscriber(emailInput: string) {
   const email = normalizeEmail(emailInput);
   await db.removeSubscriber(SERVER, email);
   const removed = await client().contacts.remove({ email });
   // A subscriber that was never synced has no Resend contact — that's fine.
+  if (removed.error && removed.error.name !== "not_found") {
+    throw new NewsletterError(`Removed from our database, but not at Resend: ${removed.error.message}`);
+  }
   return { email, removedFromResend: !removed.error };
 }
 

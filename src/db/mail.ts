@@ -1,5 +1,6 @@
 import { onlyAdmin, onlyServer, type Admin, type Server } from "./access";
 import { all, batch, first, sql } from "./client";
+import { dbTime } from "./time";
 
 /** Newsletter addresses, the settings of the mailboxes, and mails that stayed here. */
 
@@ -74,7 +75,7 @@ export async function saveMailSetting(as: Admin | Server, inbox: string, column:
     sql(
       `INSERT INTO mail_settings (inbox, ${column}, updated_by) VALUES (?1, ?2, (SELECT id FROM "user" WHERE id = ?3))
        ON CONFLICT (inbox) DO UPDATE SET ${column} = excluded.${column}, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-      [inbox, value, userId],
+      [inbox, value, as.id ?? userId],
     ),
   );
 }
@@ -92,6 +93,12 @@ export async function claimNotification(as: Server, emailId: string, inbox: stri
 export async function releaseNotification(as: Server, emailId: string): Promise<void> {
   onlyServer(as);
   await batch(sql(`DELETE FROM mail_notifications WHERE email_id = ?1`, [emailId]));
+}
+
+/** They are for looking at, not for keeping: a week is enough. */
+export async function dropOldMails(as: Server, now = new Date()): Promise<void> {
+  onlyServer(as);
+  await batch(sql(`DELETE FROM mail_outbox WHERE created_at < ?1`, [dbTime(new Date(now.getTime() - 7 * 86_400_000))]));
 }
 
 export interface OutboxRow {

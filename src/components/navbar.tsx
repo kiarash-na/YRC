@@ -90,6 +90,9 @@ const Navbar = ({ className }: NavbarProps) => {
         </div>
 
         <div className="z-50 flex items-center gap-6">
+          {/* Never set prefetch={false} here. The prefetch asks /login, where the
+              proxy prolongs the sign-in; public pages come from the cache and
+              can't. Without it, members who only read are signed out one day. */}
           <Button
             size="lg"
             className="tracking-wider uppercase"

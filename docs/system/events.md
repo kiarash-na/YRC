@@ -33,7 +33,7 @@
 - `events.capacity`: null means unlimited; the admin form field is "Capacity".
 - D1 has no row locks: every path counts and inserts in one statement, so 50 people can press Register at once for one place. Free spots go to people already waiting before a newcomer (`promoteWaitlist`).
 - The waitlist is first come, first served (`created_at`; two in the same moment keep their order).
-- Raising a capacity or cancelling a confirmed spot moves people up: `promoted_at` is set, then a "you're in" email goes out via `notifyPromotions()` ([event emails](event-emails.md)).
+- Saving a capacity (`updateEvent`, in the same batch) or cancelling a confirmed spot moves people up: `promoted_at` is set, then a "you're in" email goes out via `notifyPromotions()` ([event emails](event-emails.md)).
 - An admin can move a confirmed member to the waitlist ([admin](admin.md), Event participants).
 - **Availability labels**:
   - Event pages are cached, so the browser asks the Worker when a page opens: `GET /api/registrations` answers with the free places and, for a member, their own state. Never a cache.

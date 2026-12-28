@@ -54,9 +54,9 @@ describe("events", () => {
     await events.setCheckinTokenActive(admin, codes[0].id, false);
     await events.addCheckinToken(admin, made.id);
     expect((await events.checkinTokens(admin, made.id)).map((c) => c.is_active).sort()).toEqual([false, true]);
-    expect(await events.updateEvent(admin, made.id, { title: "New", route_line: null })).toBe(true);
+    expect(await events.updateEvent(admin, made.id, { title: "New", route_line: null })).toEqual({ found: true, promoted: 0 });
     expect(await events.getEvent({ id: made.id })).toMatchObject({ title: "New", route_line: null });
-    expect(await events.updateEvent(admin, crypto.randomUUID(), { title: "New" })).toBe(false);
+    expect(await events.updateEvent(admin, crypto.randomUUID(), { title: "New" })).toMatchObject({ found: false });
   });
 
   it("refuses what the old checks refused, and names the check", async () => {
@@ -165,7 +165,8 @@ describe("mails about an event", () => {
     expect(await events.dueEventMails(SERVER, "promotion", [event])).toEqual([]);
 
     await events.logEventMessage(admin, { event_id: event, kind: "message", subject: "S", body: "B", audience: "all", recipients: 2, sent_by: "gone" });
-    expect(await events.eventMessages(admin, event)).toMatchObject([{ subject: "S", sent_by: null, recipients: 2 }]);
+    // The one who asks counts, whatever the row says.
+    expect(await events.eventMessages(admin, event)).toMatchObject([{ subject: "S", sent_by: admin.id, recipients: 2 }]);
     const people = await events.eventPeople(admin, event);
     expect(people.registrations).toMatchObject([
       { profile_id: a, via_strava: false, added_by: admin.id, profiles: { first_name: "A" } },

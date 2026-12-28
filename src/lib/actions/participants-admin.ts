@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 
 import type { Admin } from "@/db/access";
 import { eventPeople } from "@/db/events";
@@ -180,6 +180,9 @@ export async function adminUndoCheckIn(eventId: string, profileId: string): Prom
   if (result.status !== "undone") return { ok: false, error: "They weren't checked in." };
 
   refresh();
+  // Points that were taken back must not stay on the public leaderboards.
+  revalidatePath("/");
+  revalidatePath("/community");
   const name = await memberName(admin, profileId);
   return {
     ok: true,

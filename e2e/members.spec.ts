@@ -70,6 +70,31 @@ test("registers, sees the place again after a reload, and gives it back", async 
   await context.close();
 });
 
+test("a member keeps their registration when the page can't ask who they are", async ({ browser, baseURL }) => {
+  const { context, page } = await signIn(browser, baseURL!, 41);
+  let asked = 0;
+  await page.route("**/api/registrations?*", (route) => (asked++, route.fulfill({ status: 500 })));
+  const pages: string[] = [];
+  page.on("framenavigated", (frame) => pages.push(new URL(frame.url()).pathname));
+  await page.goto("/events/route-long-run?register=1");
+  await expect(box(page).getByRole("status").filter({ hasText: "You're registered" })).toBeVisible();
+  expect(asked).toBe(2);
+  expect(pages).not.toContain("/login");
+
+  // One failure alone changes nothing: the second question answers.
+  await page.unroute("**/api/registrations?*");
+  await page.route("**/api/registrations?*", (route) => route.fulfill({ status: 500 }), { times: 1 });
+  await page.reload();
+  await expect(box(page).getByRole("button", { name: "Unregister" })).toBeVisible();
+
+  // An action that fails says so and leaves the page as it is.
+  await page.route("**/events/route-long-run*", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await box(page).getByRole("button", { name: "Unregister" }).click();
+  await page.getByRole("button", { name: "Yes, unregister" }).click();
+  await expect(box(page).getByText("Couldn't unregister you. Try again in a minute.")).toBeVisible();
+  await context.close();
+});
+
 test("the first of the waitlist moves up when somebody cancels, and gets a mail", async ({ browser, baseURL }) => {
   const next = await signIn(browser, baseURL!, 15);
   await next.page.goto("/events/full-with-waitlist");

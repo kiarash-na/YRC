@@ -39,13 +39,21 @@ import type { RegistrationView } from "@/lib/viewer";
 const REGISTER_PARAM = "register";
 
 /** Fresh counts and the member's own places, in one request. Null when it failed. */
-async function loadView(ids: string[]): Promise<RegistrationView | null> {
+async function askView(ids: string[]): Promise<RegistrationView | null> {
   try {
     const answer = await fetch(`/api/registrations?ids=${ids.join(",")}`, { cache: "no-store" });
     return answer.ok ? ((await answer.json()) as RegistrationView) : null;
   } catch {
     return null;
   }
+}
+
+/** Asks once more after a short pause: a failure would make a member look like a guest. */
+async function loadView(ids: string[]): Promise<RegistrationView | null> {
+  const view = await askView(ids);
+  if (view) return view;
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  return askView(ids);
 }
 
 /** Guests go to login and come back to this date's page, registering on arrival. */
@@ -190,7 +198,11 @@ export function useEventRegistrations(
     setNotice(null);
     setBusy({ eventId: target.id, action: "register" });
     startTransition(async () => {
-      const result = await registerForEvent(target.id);
+      const result = await registerForEvent(target.id).catch(() => null);
+      if (!result) {
+        setNotice({ eventId: target.id, tone: "error", text: registrationErrorMessage("error", "register") ?? "Couldn't register you." });
+        return;
+      }
       if (result.status === "not_authenticated") {
         router.push(registerLoginHref(target.slug));
         return;
@@ -204,6 +216,7 @@ export function useEventRegistrations(
         });
         return;
       }
+      setViewer("member");
       setMine((current) => ({ ...current, [target.id]: next }));
       setCounts(target.id, result.availability);
       if (result.status === "waitlisted") {
@@ -225,8 +238,12 @@ export function useEventRegistrations(
     setNotice(null);
     setBusy({ eventId: target.id, action: "unregister" });
     startTransition(async () => {
-      const result = await unregisterFromEvent(target.id);
+      const result = await unregisterFromEvent(target.id).catch(() => null);
       onSettled?.();
+      if (!result) {
+        setNotice({ eventId: target.id, tone: "error", text: registrationErrorMessage("error", "unregister") ?? "Couldn't unregister you." });
+        return;
+      }
       if (result.status === "not_authenticated") {
         router.push(registerLoginHref(target.slug));
         return;
@@ -276,7 +293,13 @@ export function useEventRegistrations(
         setViewer("guest");
         // Came from a "Register" button elsewhere: continue to login (and
         // back here, registered) instead of making them click twice.
-        if (wantsRegister && autoTarget) router.push(registerLoginHref(autoTarget.slug));
+        // Without an answer we don't know who it is: the action does, and
+        // sends guests to login itself. Login would send a member straight
+        // back here, in a circle.
+        if (wantsRegister && autoTarget) {
+          if (view) router.push(registerLoginHref(autoTarget.slug));
+          else register(autoTarget);
+        }
         return;
       }
 

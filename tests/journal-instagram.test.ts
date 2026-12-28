@@ -32,6 +32,7 @@ describe("journal post fields", () => {
       [{ title: "x", body: "y", slug: "Bad Slug" }, true],
       [{ cover: "https://x.com/a.jpg" }, false],
       [{ date: "19.12.2026" }, false],
+      [{ date: "2026-02-30" }, false],
       [{ highlights: ["not-a-path"] }, false],
       [{ title: "x".repeat(161) }, false],
     ] as const;

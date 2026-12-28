@@ -39,6 +39,13 @@ test.describe("event registration (guest)", () => {
     expect(new URL(page.url()).searchParams.get("next")).toBe(`/events/${oneOff}?register=1`);
   });
 
+  test("a guest still gets to login, once, when nothing answers", async ({ page }) => {
+    await page.route("**/api/registrations?*", (route) => route.fulfill({ status: 500 }));
+    await page.goto(`/events/${oneOff}?register=1`);
+    await page.waitForURL(/\/login\?/);
+    expect(new URL(page.url()).searchParams.get("next")).toBe(`/events/${oneOff}?register=1`);
+  });
+
   test("shows the spots left, and only a few left", async ({ page }) => {
     await mockAvailability(page, () => ({ capacity: 20, confirmed: 12, waitlisted: 0 }));
     await page.goto(`/events/${oneOff}`);

@@ -72,7 +72,15 @@ describe("jobs", () => {
       await query(`INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, 'x', ?2, ?2, ?2)`, key, iso(days));
     }
     await query(`INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES ('a', 'old', 1, ?), ('b', 'new', 1, ?)`, now.getTime() - 2 * day, now.getTime());
-    await runJob(SCHEDULES.events, now);
+    for (const [subject, days] of [["old", -7.1], ["fresh", -6.9]] as const)
+      await query(`INSERT INTO mail_outbox (kind, recipients, subject, message, created_at) VALUES ('x', '[]', ?, '{}', ?)`, subject, iso(days).replace("Z", "000Z"));
+    for (const mail of [false, true]) {
+      await setSwitch(SERVER, "mail", mail);
+      await runJob(SCHEDULES.events, now);
+      expect(await query(`SELECT subject FROM mail_outbox`)).toEqual([{ subject: "fresh" }]);
+      await query(`INSERT INTO mail_outbox (kind, recipients, subject, message, created_at) VALUES ('x', '[]', 'old', '{}', '2020-01-01T00:00:00.000000Z')`);
+    }
+    await setSwitch(SERVER, "mail", false);
     expect(await query(`SELECT id FROM session`)).toEqual([{ id: "open" }]);
     expect(await query(`SELECT id FROM verification`)).toEqual([{ id: "open" }]);
     expect(await query(`SELECT key FROM "rateLimit"`)).toEqual([{ key: "new" }]);
@@ -228,6 +236,12 @@ describe("/api/registrations", () => {
     const mine = await ask([event]);
     expect(mine.headers.get("set-cookie")).toBe("a=b; Path=/");
     expect(await mine.json()).toMatchObject({ member: { canEmail: false, mine: { [event]: { status: "waitlisted", position: 1 } } } });
+
+    // The Strava offer alone may fail; the places still come.
+    await query(`ALTER TABLE strava_join_sync RENAME TO away`);
+    const without = (await (await ask([event])).json()) as { member: unknown };
+    await query(`ALTER TABLE away RENAME TO strava_join_sync`);
+    expect(without.member).toMatchObject({ mine: { [event]: { status: "waitlisted" } }, strava: { linked: false, enabled: false } });
   });
 });
 

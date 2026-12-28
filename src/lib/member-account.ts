@@ -99,37 +99,6 @@ function one<T>(value: Joined<T>): T | null {
   return (Array.isArray(value) ? value[0] : value) ?? null;
 }
 
-export interface RegistrationEventRow {
-  /** Missing before migration 0014 — every registration was confirmed. */
-  status?: string | null;
-  events: Joined<{
-    id: string;
-    slug: string;
-    is_past: boolean;
-    event_date: string;
-    end_date: string | null;
-  }>;
-}
-
-/**
- * Events where the member holds a confirmed spot and that aren't over yet
- * (same rule as event_is_over() in 0014). After the account is gone, their
- * waitlists move up.
- */
-export function upcomingConfirmedEvents(
-  rows: readonly RegistrationEventRow[],
-  today: string,
-): { id: string; slug: string }[] {
-  const events: { id: string; slug: string }[] = [];
-  for (const row of rows) {
-    const event = one(row.events);
-    if (!event || (row.status ?? "confirmed") !== "confirmed") continue;
-    if (event.is_past || today > (event.end_date ?? event.event_date)) continue;
-    if (!events.some((e) => e.id === event.id)) events.push({ id: event.id, slug: event.slug });
-  }
-  return events;
-}
-
 // ---------------------------------------------------------------------------
 // Download my data
 // ---------------------------------------------------------------------------

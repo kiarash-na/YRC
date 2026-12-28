@@ -24,7 +24,7 @@ New: `user`, `session`, `account`, `verification`, `rateLimit` (Better Auth, `db
 
 | Old view | Now | Proof |
 |---|---|---|
-| `profile_scores`, `community_score_total` | `totalPoints()`, `leaderboard()`, `communityStats()` | `db/points` |
+| `profile_scores`, `community_score_total` | `totalPoints()`, `leaderboard()`, `communityStats()`, asked anew for each page: `unstable_cache` lives in one instance of the Worker and gives old entries, so a hidden or deleted member could come back | `db/points` |
 | `event_attendance_counts`, `event_participant_counts` | `participantCounts()` | `db/registrations`, `db/agent-tools` |
 
 ## Functions
@@ -73,11 +73,23 @@ D1 has no row rules, so every function in `src/db/` takes the actor (`Member`, `
 | `posts_public_read` | `publishedPosts`, `publishedPost` filter by status | `db/content` ("never a draft") |
 | tables without a rule (service role only) | `onlyServer` | `db/content`, `db/members` |
 
+Rules that lived in the old server actions:
+
+| Rule | Now | Proof |
+|---|---|---|
+| More places move the waitlist up | `updateEvent`, in the same batch; for copied weeks the action calls `promoteWaitlist` | `db/registrations`, `db/admin-actions`, `db/agent-tools` |
+| Nobody blocks or deletes their own account as admin | `setBlocked`; the action for deleting | `db/members`, `db/admin-actions` |
+| Who holds a seat (linked athlete, or any address, confirmed or not) can't be deleted or blocked | `deleteMember`, in the same batch; the action for blocking | `db/members`, `db/admin-actions` |
+| Places of a deleted member go to the waitlist | `deleteMember` answers with the events, the action moves people up | `db/members`, `db/admin-actions` |
+| Only mails Resend accepted are marked as sent | `markEventMails` | `db/event-emails` ("only marks the recipients…") |
+| One-time points count once, at the price in `score_actions` | `awardOnce` | `db/points` ("counts one-time actions once") |
+
 ## Ways to sign in
 
 | Way | Proof |
 |---|---|
-| Link by mail: 1 hour, once, also when clicked twice at once | `db/sign-in`, `members.spec` |
+| Link by mail: 1 hour, once, also when clicked twice at once; ends with the next mail and with the account | `db/sign-in`, `members.spec` |
+| Every address a browser takes (`mina&ben@…`): `patches/better-auth…` widens Better Auth's pattern | `db/sign-in` |
 | Strava, new and known, and moved accounts | `db/sign-in`, `db/worker` |
 | Strava linked to a signed-in member | `db/sign-in` |
 | Address added by a Strava-only member | `db/members`, `email-verify`, `members.spec` |
@@ -104,7 +116,7 @@ One `scheduled()` in `worker/index.ts`, one switch each; clocks only in the buil
 
 | Job | Before |
 |---|---|
-| `events`, every 15 minutes | pg_cron `yrc-event-lifecycle` |
+| `events`, every 15 minutes; also clears ended sign-ins and mails kept longer than 7 days | pg_cron `yrc-event-lifecycle` |
 | `strava_joins`, 05:05 and 17:05 UTC | pg_cron `yrc-strava-joins` |
 | `reminders`, 16:00 UTC | Vercel Cron |
 | `instagram`, 04:40 UTC | Vercel Cron |
@@ -138,15 +150,18 @@ Voice notes and document reading: `agent-documents` (12 MB), `agent.spec` (4 MB 
 Visitors and members:
 - A slow click shows no grey skeleton on public pages any more: the old page stays until the new one is there.
 - The sign-in link works on any device, not only in the browser that asked for it. The account of a new address is made when the link is opened.
-- A visit to a cached public page doesn't prolong the sign-in; event pages, the profile and the admin area do.
+- A member exists from the first opened link on, no longer from the request. So the member list, the export and the public number of members don't count addresses that never confirmed.
+- Public pages are cached for everybody, so they can't prolong the sign-in themselves. The "Join YRC" link in their header does: its prefetch asks `/login`. Event pages, the profile and the admin area prolong it too.
 - A blocked member is out at once (before: up to an hour later).
-- Leaderboards on public pages follow a check-in by hand within the page's cache time.
+- Leaderboards on public pages follow a check-in by hand within 5 minutes (taking one back shows at once). The home page is therefore cached for 5 minutes, not 15.
 - GPX links in old mails and calendars that point at Supabase end with the move.
 - `/terms` names Cloudflare instead of Vercel, Supabase and the AI providers.
 
 Admins:
 - The Agent runs on one model at Cloudflare. The model menu, "Auto" and the "picked by" line are gone.
 - The newsletter form says "Only add people who agreed to get the newsletter."
+- Removing a newsletter subscriber says so when Resend didn't take part ("Removed from our database, but not at Resend: …").
+- Dates that don't exist (30 February) are refused in the event form and for journal posts.
 - Searching for `_` finds an underscore, not any character.
 - While a switch is off, its buttons say so ("The connection to Strava is switched off.", "Uploads to the media library are switched off here.").
 - The admin overview shows an error page when the database fails, not a note per card.

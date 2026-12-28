@@ -27,7 +27,14 @@ export async function registrationView(request: Request): Promise<Response> {
   let own: RegistrationView["member"] = null;
   if (user) {
     const as = member(user.id);
-    const [rows, sync] = await Promise.all([myRegistrations(as, ids), myJoinSync(as)]);
+    const [rows, sync] = await Promise.all([
+      myRegistrations(as, ids),
+      // Only the Strava offer depends on it; the member's places don't.
+      myJoinSync(as).catch((error) => {
+        console.error("registrationView: the Strava sync state failed:", error);
+        return { linked: false, enabled: false };
+      }),
+    ]);
     own = {
       canEmail: realEmail(user.email) !== null,
       mine: toMyRegistrationMap(rows),

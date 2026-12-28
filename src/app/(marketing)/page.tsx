@@ -14,7 +14,7 @@ import { getSlotsMedia } from "@/lib/site-media-db";
 
 // ISR: matches the 15-min event-lifecycle cron cadence; admin edits
 // revalidate on demand via revalidateEventPaths().
-export const revalidate = 900;
+export const revalidate = 300;
 
 export default async function Home() {
   const media = await getSlotsMedia(["home.hero.reel", "home.hero.still", "home.about", "home.experiences", "home.story", "home.gallery"]);

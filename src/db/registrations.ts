@@ -108,10 +108,13 @@ export async function cancelRegistration(
   return state(before).open ? { status: "unregistered", promoted: moved.length } : { status: "closed" };
 }
 
+/** For a batch that also changes the event. */
+export const moveUp = (eventId: string, now?: Date) => sql(promote("1"), [eventId, null, berlinDay(now)]);
+
 /** Moves waiting members into free places, for example after the capacity was raised. */
 export async function promoteWaitlist(as: Admin | Server, eventId: string, now?: Date): Promise<number> {
   onlyAdmin(as);
-  const [moved] = await batch(sql(promote("1"), [eventId, null, berlinDay(now)]));
+  const [moved] = await batch(moveUp(eventId, now));
   return moved.length;
 }
 

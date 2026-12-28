@@ -69,7 +69,8 @@ describe("members", () => {
     const event = await addEvent(10, { capacity: 1 });
     await places.registerForEvent(member(a), event);
     await places.registerForEvent(member(b), event);
-    await updateEvent(SERVER, event, { capacity: 2 });
+    // Written past updateEvent, which would move people up by itself.
+    await query(`UPDATE events SET capacity = 2 WHERE id = ?`, event);
     expect(await places.registerForEvent(member(c), event)).toEqual({ status: "waitlisted", position: 1, promoted: 1 });
     expect((await rowOf(event, b)).status).toBe("confirmed");
   });
@@ -121,9 +122,8 @@ describe("many at once", () => {
     const people = await Promise.all(Array.from({ length: 20 }, (_, i) => addMember(`N${i}`)));
     await Promise.all([
       ...people.map((id) => places.registerForEvent(member(id), event)),
-      updateEvent(SERVER, event, { capacity: 7 }).then(() => places.promoteWaitlist(SERVER, event)),
+      updateEvent(SERVER, event, { capacity: 7 }),
     ]);
-    await places.promoteWaitlist(SERVER, event);
     expect(await counts(event)).toMatchObject({ capacity: 7, confirmed: 7, waitlisted: 13 });
   });
 });
@@ -141,8 +141,9 @@ describe("admins", () => {
     // Still full, so nobody moves up.
     expect(await places.adminCancelRegistration(admin, event, b)).toEqual({ status: "cancelled", promoted: 0 });
     expect(await places.adminCancelRegistration(admin, event, b)).toEqual({ status: "not_registered" });
-    await updateEvent(admin, event, { capacity: 5 });
-    expect(await places.promoteWaitlist(admin, event)).toBe(1);
+    expect(await updateEvent(admin, event, { title: "Same places" })).toEqual({ found: true, promoted: 0 });
+    expect(await updateEvent(admin, event, { capacity: 5 })).toEqual({ found: true, promoted: 1 });
+    expect(await places.promoteWaitlist(admin, event)).toBe(0);
     expect(await counts(event)).toMatchObject({ confirmed: 2, waitlisted: 0 });
   });
 

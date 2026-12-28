@@ -19,9 +19,7 @@ export type ActionResult<T = unknown> =
 async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   await requireAdmin();
   try {
-    const data = await fn();
-    revalidatePath("/admin/newsletter");
-    return { ok: true, data };
+    return { ok: true, data: await fn() };
   } catch (error) {
     const message =
       error instanceof newsletter.NewsletterError
@@ -31,6 +29,9 @@ async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
       console.error("newsletter action failed:", error);
     }
     return { ok: false, error: message };
+  } finally {
+    // Also after a failure: the first half may have worked.
+    revalidatePath("/admin/newsletter");
   }
 }
 

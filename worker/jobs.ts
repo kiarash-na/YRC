@@ -1,5 +1,6 @@
 import { SERVER } from "@/db/access";
 import { maintainEvents } from "@/db/events";
+import { dropOldMails } from "@/db/mail";
 import { dropOldSignIns } from "@/db/members";
 import { dropOverJoins } from "@/db/strava";
 import { isOn, type Switch } from "@/db/switches";
@@ -15,6 +16,7 @@ const JOBS: Record<Job, { needs: Switch; run: (now: Date) => Promise<unknown> }>
     needs: "job_events",
     run: async (now) => {
       await dropOldSignIns(SERVER, now);
+      await dropOldMails(SERVER, now);
       return { ...(await maintainEvents(SERVER, now)), joinsDropped: await dropOverJoins(SERVER, now) };
     },
   },

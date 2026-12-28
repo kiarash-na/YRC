@@ -29,11 +29,6 @@ export async function first<T>(text: string, values?: readonly Value[]): Promise
   return sql(text, values).first<T>();
 }
 
-/** Writes and says how many rows the statement itself changed. */
-export async function run(text: string, values?: readonly Value[]): Promise<number> {
-  return (await sql(text, values).all()).meta.changes;
-}
-
 /** All or nothing, one after the other, with nobody in between. */
 export async function batch(...statements: D1PreparedStatement[]): Promise<Record<string, unknown>[][]> {
   return (await env.DB.batch<Record<string, unknown>>(statements)).map((result) => result.results);

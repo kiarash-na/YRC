@@ -21,5 +21,5 @@
   | `strava` | everything at Strava, sign-in included |
   | `job_events`, `job_strava_joins`, `job_reminders`, `job_instagram` | one job each |
 
-- **Jobs**: one clock in the Worker (`worker/schedules.ts`, `worker/jobs.ts`), only in the build of `main`: events every 15 minutes (it also drops ended sign-ins), Strava joins 05:05 and 17:05 UTC, reminders 16:00 UTC, the Instagram key 04:40 UTC.
+- **Jobs**: one clock in the Worker (`worker/schedules.ts`, `worker/jobs.ts`), only in the build of `main`: events every 15 minutes (it also drops ended sign-ins and mails kept in `mail_outbox` for more than 7 days), Strava joins 05:05 and 17:05 UTC, reminders 16:00 UTC, the Instagram key 04:40 UTC.
 - **From before the move**: `supabase/` keeps the old schema for reading, [tools/move](../../tools/move/README.md) copies the data, and [parity](../parity.md) says what became of every old function and rule.

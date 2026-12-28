@@ -1,5 +1,6 @@
 import { onlyAdmin, type Admin, type Server } from "./access";
 import { all, batch, decode, first, insert, list, NOW, sql, update, type Value } from "./client";
+import { moveUp } from "./registrations";
 import { addDays, berlinDay } from "./time";
 
 /** Events, their weekly series and their QR codes. Events are public; writing is for admins. */
@@ -116,10 +117,19 @@ export async function createEvent(as: Admin | Server, row: Record<string, unknow
   return { id, slug: String(row.slug) };
 }
 
-export async function updateEvent(as: Admin | Server, id: string, row: Record<string, unknown>): Promise<boolean> {
+/** With a capacity in `row`, waiting members move into free places at once. */
+export async function updateEvent(
+  as: Admin | Server,
+  id: string,
+  row: Record<string, unknown>,
+  now?: Date,
+): Promise<{ found: boolean; promoted: number }> {
   onlyAdmin(as);
-  const [changed] = await batch(update("events", WRITABLE, id, tidy(row), "WHERE id = ?1 RETURNING id"));
-  return changed.length > 0;
+  const [changed, moved = []] = await batch(
+    update("events", WRITABLE, id, tidy(row), "WHERE id = ?1 RETURNING id"),
+    ...(row.capacity === undefined ? [] : [moveUp(id, now)]),
+  );
+  return { found: changed.length > 0, promoted: moved.length };
 }
 
 export async function deleteEvent(as: Admin | Server, id: string): Promise<boolean> {
@@ -334,7 +344,7 @@ export async function logEventMessage(
     sql(
       `INSERT INTO event_messages (event_id, kind, subject, body, audience, recipients, sent_by)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT id FROM "user" WHERE id = ?7))`,
-      [row.event_id, row.kind, row.subject, row.body, row.audience, row.recipients, row.sent_by],
+      [row.event_id, row.kind, row.subject, row.body, row.audience, row.recipients, as.id ?? row.sent_by],
     ),
   );
 }

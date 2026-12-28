@@ -113,6 +113,9 @@ describe("newsletter", () => {
     await setSwitch(SERVER, "mail", false);
     await setSwitch(SERVER, "resend_writes", false);
     await run("send_broadcast", { id: "b1" }).catch(() => {});
+    await query(`INSERT INTO newsletter_subscribers (email) VALUES ('off@example.test')`);
+    await expect(run("remove_subscriber", { email: "off@example.test" })).rejects.toThrow("Removed from our database, but not at Resend: Changes at Resend are switched off.");
+    expect(await query(`SELECT 1 FROM newsletter_subscribers WHERE email = 'off@example.test'`)).toEqual([]);
     await run("send_email", { to: "kept@example.test", subject: "Hi", body: "Hello", html: "<p>Hello</p>" });
     expect(calls).toEqual([]);
     expect((await outbox(SERVER)).map((row) => row.recipients[0])).toContain("kept@example.test");

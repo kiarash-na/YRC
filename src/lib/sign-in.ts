@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { SERVER } from "@/db/access";
-import { claimPause, loginState, releasePause } from "@/db/members";
+import { claimPause, dropOlderLinks, loginState, releasePause } from "@/db/members";
 import { auth } from "@/lib/auth";
 import { SYNTHETIC_EMAIL_RE } from "@/lib/participants";
 import { SITE_URL } from "@/lib/site";
@@ -53,7 +53,11 @@ export async function requestLoginLink(input: string, next: string, token: strin
       body: JSON.stringify({ email, metadata: { next, known: state === "known" } }),
     }),
   );
-  if (answer.ok) return { status: "sent" };
+  if (answer.ok) {
+    // Only now: a mail that fails must not end the link somebody already has.
+    await dropOlderLinks(SERVER, email).catch((cause) => console.error("dropOlderLinks failed:", cause instanceof Error ? cause.message : cause));
+    return { status: "sent" };
+  }
   await releasePause(SERVER, key);
   if (answer.status === 429) return error("Too many attempts. Wait a minute and try again.");
   if (answer.status === 400) return error("Enter a valid email address.");

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
+import { SERVER } from "@/db/access";
 import { setContactEmail } from "@/db/members";
 import { currentMember } from "@/lib/current-member";
 import { emailVerifyKey, normalizeContactEmail, verifyEmailToken } from "@/lib/email-verify";
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
 
   let outcome: Awaited<ReturnType<typeof setContactEmail>> | "failed";
   try {
-    outcome = await setContactEmail(user.as, parsed.email);
+    outcome = await setContactEmail(SERVER, user.id, parsed.email);
   } catch (error) {
     console.error("verify email update failed:", error);
     outcome = "failed";
