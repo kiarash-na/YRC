@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { setMemberBlocked } from "@/lib/actions/members-admin";
 
 /**
- * Member page: block or unblock the member's sign-in (Supabase Auth ban).
+ * Member page: block or unblock the member's sign-in (user.banned_until).
  * Blocking keeps their account, points and bookings. Server component.
  */
 export function AdminMemberAccess({

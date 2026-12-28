@@ -5,6 +5,7 @@ import { MailCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTurnstile } from "@/hooks/use-turnstile";
 import { sendLoginEmail } from "@/lib/actions/auth-email";
 
 /** Magic-link email form on the login page (secondary to Strava). */
@@ -12,12 +13,13 @@ export function EmailLoginForm({ next }: { next: string }) {
   const [state, setState] = useState<"idle" | "sent" | "error">("idle");
   const [message, setMessage] = useState<string>("");
   const [isPending, startTransition] = useTransition();
+  const { widget, prepare, getToken } = useTurnstile();
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = String(new FormData(event.currentTarget).get("email") ?? "");
     startTransition(async () => {
-      const result = await sendLoginEmail(email, next);
+      const result = await sendLoginEmail(email, next, await getToken());
       setState(result.status === "sent" ? "sent" : "error");
       setMessage(result.status === "sent" ? "" : result.message);
     });
@@ -36,7 +38,7 @@ export function EmailLoginForm({ next }: { next: string }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+    <form onSubmit={handleSubmit} onFocus={prepare} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label htmlFor="email" className="text-caption font-medium">
           Email
@@ -53,6 +55,7 @@ export function EmailLoginForm({ next }: { next: string }) {
       {state === "error" && (
         <p className="text-center text-caption text-destructive">{message}</p>
       )}
+      {widget}
       <Button type="submit" variant="outline" disabled={isPending} className="w-full">
         {isPending ? "Sending…" : "Email me a login link"}
       </Button>

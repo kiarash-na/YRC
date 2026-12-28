@@ -234,6 +234,47 @@ export async function isBlockedNow(as: Server, id: string): Promise<boolean> {
   return (await first(`SELECT 1 AS yes FROM "user" WHERE id = ?1 AND banned_until > ${NOW}`, [id])) !== null;
 }
 
+/** What the login mail needs to know about an address. */
+export async function loginState(as: Server, email: string): Promise<"new" | "known" | "blocked"> {
+  onlyServer(as);
+  const row = await first<{ confirmed: number; blocked: number }>(
+    `SELECT "emailVerified" AS confirmed, coalesce(banned_until > ${NOW}, 0) AS blocked FROM "user" WHERE email = ?1`,
+    [email],
+  );
+  if (row?.blocked) return "blocked";
+  return row?.confirmed ? "known" : "new";
+}
+
+/**
+ * One action per key and time span. Answers 0 when it may go ahead, otherwise
+ * the seconds left. Uses the table of Better Auth's limits, which clears itself.
+ */
+export async function claimPause(as: Server, key: string, seconds: number, now = Date.now()): Promise<number> {
+  onlyServer(as);
+  const [made, rows] = await batch(
+    sql(
+      `INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES (?1, ?2, 1, ?3)
+       ON CONFLICT (key) DO UPDATE SET "lastRequest" = excluded."lastRequest" WHERE "lastRequest" <= ?4 RETURNING key`,
+      [crypto.randomUUID(), key, now, now - seconds * 1000],
+    ),
+    sql(`SELECT "lastRequest" AS last FROM "rateLimit" WHERE key = ?1`, [key]),
+  );
+  if (made.length) return 0;
+  return Math.min(seconds, Math.max(1, Math.ceil((Number(rows[0]?.last ?? now) + seconds * 1000 - now) / 1000)));
+}
+
+/** The action failed, so it may be tried again at once. */
+export async function releasePause(as: Server, key: string): Promise<void> {
+  onlyServer(as);
+  await batch(sql(`DELETE FROM "rateLimit" WHERE key = ?1`, [key]));
+}
+
+/** Signs the member out on every device. */
+export async function endSessions(as: Member): Promise<void> {
+  ownOrAdmin(as, as.id);
+  await batch(sql(`DELETE FROM "session" WHERE "userId" = ?1`, [as.id]));
+}
+
 export async function noteSignIn(as: Server, id: string): Promise<void> {
   onlyServer(as);
   await batch(sql(`UPDATE "user" SET last_sign_in_at = ${NOW} WHERE id = ?1`, [id]));

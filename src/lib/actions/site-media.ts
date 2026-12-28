@@ -2,9 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 
-import type { ActionResult } from "@/lib/action-result";
+import { resetSiteMedia, saveSiteMedia } from "@/db/content";
+import { failureOf, type ActionResult } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
-import { isE2ERequest } from "@/lib/e2e";
 import { SITE_MEDIA_BY_KEY, normalizeSlotItems, type SitePage } from "@/lib/site-media";
 
 const PAGE_PATHS: Record<SitePage, string> = {
@@ -17,7 +17,7 @@ const PAGE_PATHS: Record<SitePage, string> = {
 
 /** Replace a slot's media (validated against the slot) and refresh its page. */
 export async function saveSlotMedia(key: string, items: unknown): Promise<ActionResult> {
-  const { admin, user } = await requireAdmin();
+  const { admin } = await requireAdmin();
   const slot = SITE_MEDIA_BY_KEY.get(key);
   if (!slot) return { ok: false, error: "Unknown slot." };
   const normalized = normalizeSlotItems(slot, items);
@@ -30,17 +30,7 @@ export async function saveSlotMedia(key: string, items: unknown): Promise<Action
           : `This box needs ${slot.min}–${slot.max} items, each with an ImageKit path starting with /.`,
     };
   }
-  const { error } = await admin
-    .from("site_media")
-    .upsert({
-      key,
-      items: normalized,
-      updated_at: new Date().toISOString(),
-      // The e2e test admin isn't a real auth user (FK).
-      updated_by: (await isE2ERequest()) ? null : user.id,
-    });
-  if (error) {
-    console.error("saveSlotMedia failed:", error.message);
+  if (await failureOf("saveSlotMedia", () => saveSiteMedia(admin, key, normalized))) {
     return { ok: false, error: "Couldn't save. Try again in a minute." };
   }
   revalidatePath(PAGE_PATHS[slot.page]);
@@ -53,9 +43,7 @@ export async function resetSlotMedia(key: string): Promise<ActionResult> {
   const { admin } = await requireAdmin();
   const slot = SITE_MEDIA_BY_KEY.get(key);
   if (!slot) return { ok: false, error: "Unknown slot." };
-  const { error } = await admin.from("site_media").delete().eq("key", key);
-  if (error) {
-    console.error("resetSlotMedia failed:", error.message);
+  if (await failureOf("resetSlotMedia", () => resetSiteMedia(admin, key))) {
     return { ok: false, error: "Couldn't reset. Try again in a minute." };
   }
   revalidatePath(PAGE_PATHS[slot.page]);

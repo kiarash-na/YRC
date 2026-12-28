@@ -1,5 +1,6 @@
 import "server-only";
 
+import { listEvents } from "@/db/events";
 import { ToolInputError } from "@/lib/agent/errors";
 import type { DesignPreview, InstagramPreview, JournalPreview } from "@/lib/agent/event-preview";
 import type { AgentTool } from "@/lib/agent/tools";
@@ -18,7 +19,6 @@ import {
 } from "@/lib/journal-admin";
 import { checkCaption, DesignError, designJpegUrl, getDesign, listDesigns, markPosted, saveDesign } from "@/lib/studio/designs";
 import { normalizeSpec, renderUrl, SPEC_SCHEMA, SpecError, TEMPLATES, type DesignSpec } from "@/lib/studio/spec";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * The Agent's content tools: Google Docs/Sheets/Slides links, journal posts
@@ -60,9 +60,9 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
 
 async function eventBySlug(slug: string | undefined): Promise<{ id: string; title: string } | null> {
   if (!slug) return null;
-  const { data } = await createAdminClient().from("events").select("id, title").eq("slug", slug).maybeSingle();
-  if (!data) throw new ToolInputError(`There is no event with the slug "${slug}". Use list_events to find it.`);
-  return { id: data.id as string, title: data.title as string };
+  const [event] = await listEvents({ slugs: [slug] });
+  if (!event) throw new ToolInputError(`There is no event with the slug "${slug}". Use list_events to find it.`);
+  return { id: event.id, title: event.title };
 }
 
 // ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ const getPost: AgentTool = {
       const id = str(input, "id", 40);
       const slug = str(input, "slug", 90);
       if (!id && !slug) throw new ToolInputError('Give "id" or "slug".');
-      const post = await getJournalPost(id ? { id } : { slug });
+      const post = await getJournalPost(id ? { id } : { slug: slug! });
       if (!post) throw new ToolInputError("There is no such post. Use list_journal_posts.");
       return post;
     }),
@@ -301,7 +301,7 @@ const saveDesignTool: AgentTool = {
     guarded(async () => {
       const spec = specOf(input);
       const linked = await eventBySlug(str(input, "event", 120));
-      const design = await saveDesign(spec, { caption: input.caption, eventId: linked?.id ?? null, userId: ctx.userId });
+      const design = await saveDesign(spec, { caption: input.caption, eventId: linked?.id ?? null, userId: ctx.admin.id });
       return { id: design.id, image_path: design.imagePath, format: design.format, caption: design.caption, studio_url: `/admin/studio#design-${design.id}` };
     }),
 };

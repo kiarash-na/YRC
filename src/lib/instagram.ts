@@ -2,9 +2,11 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { SERVER } from "@/db/access";
+import { dropInstagramConnection, instagramConnection, renewInstagramKey, saveInstagramConnection, type InstagramRow } from "@/db/studio";
+import { orElse } from "@/lib/action-result";
 import { isE2ERequest } from "@/lib/e2e";
 import { SITE_URL } from "@/lib/site";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * The Instagram connection (Instagram API with Instagram login): one
@@ -14,10 +16,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
  *
  * - Connect: /admin/studio/instagram/connect sends the admin to Instagram's
  *   consent screen; /admin/studio/instagram/callback swaps the code for a
- *   60-day token and stores it in `instagram_connection` (0020, service-role
- *   only). The OAuth `state` is an HMAC of the admin's user id and a time, so
+ *   60-day token and stores it in `instagram_connection`. The OAuth `state` is an HMAC of the admin's user id and a time, so
  *   no cookie is needed.
- * - Refresh: the daily cron /api/cron/instagram-token renews the token once
+ * - Refresh: the daily job (worker/jobs.ts) renews the token once
  *   it is a week old (Instagram allows that after 24 hours).
  * - Publish: a JPEG URL (ImageKit) → media container → wait until FINISHED →
  *   media_publish. Feed images must be 4:5 to 1.91:1, so story-format
@@ -145,43 +146,37 @@ export async function connectWithCode(code: string, userId: string): Promise<Ins
   const me = await call<{ user_id?: string; id: string; username: string; account_type?: string }>(
     `${GRAPH}/me?${new URLSearchParams({ fields: "user_id,username,account_type", access_token: long.access_token })}`,
   );
-  const row = {
-    id: true,
-    ig_user_id: me.user_id ?? me.id,
-    username: me.username,
-    access_token: long.access_token,
-    token_expires_at: new Date(Date.now() + long.expires_in * 1000).toISOString(),
-    connected_at: new Date().toISOString(),
-    connected_by: userId,
-    refreshed_at: null,
-  };
-  const { error } = await createAdminClient().from("instagram_connection").upsert(row);
-  if (error) {
-    console.error("instagram connect: store failed:", error.message);
+  try {
+    return shown(
+      await saveInstagramConnection(
+        SERVER,
+        {
+          ig_user_id: me.user_id ?? me.id,
+          username: me.username,
+          access_token: long.access_token,
+          token_expires_at: new Date(Date.now() + long.expires_in * 1000).toISOString(),
+        },
+        userId,
+      ),
+    );
+  } catch (error) {
+    console.error("instagram connect: store failed:", error);
     throw new InstagramError("Connected, but the connection couldn't be saved. Try again.");
   }
-  return { igUserId: row.ig_user_id, username: row.username, tokenExpiresAt: row.token_expires_at, connectedAt: row.connected_at, refreshedAt: null };
 }
 
+/** The connection without its key. */
+const shown = (row: InstagramRow): InstagramConnection => ({
+  igUserId: row.ig_user_id,
+  username: row.username,
+  tokenExpiresAt: row.token_expires_at,
+  connectedAt: row.connected_at,
+  refreshedAt: row.refreshed_at,
+});
+
 async function stored(): Promise<Stored | null> {
-  const { data, error } = await createAdminClient()
-    .from("instagram_connection")
-    .select("ig_user_id, username, access_token, token_expires_at, connected_at, refreshed_at")
-    .eq("id", true)
-    .maybeSingle();
-  if (error) {
-    console.error("instagram: load failed:", error.message);
-    return null;
-  }
-  if (!data) return null;
-  return {
-    igUserId: data.ig_user_id,
-    username: data.username,
-    accessToken: data.access_token,
-    tokenExpiresAt: data.token_expires_at,
-    connectedAt: data.connected_at,
-    refreshedAt: data.refreshed_at,
-  };
+  const row = await orElse(instagramConnection(SERVER), null, "instagram: load");
+  return row && { ...shown(row), accessToken: row.access_token };
 }
 
 /** The connected account (no token), or null. Not connected in e2e mode. */
@@ -193,9 +188,10 @@ export async function getConnection(): Promise<InstagramConnection | null> {
 }
 
 export async function disconnect(): Promise<void> {
-  const { error } = await createAdminClient().from("instagram_connection").delete().eq("id", true);
-  if (error) {
-    console.error("instagram disconnect failed:", error.message);
+  try {
+    await dropInstagramConnection(SERVER);
+  } catch (error) {
+    console.error("instagram disconnect failed:", error);
     throw new InstagramError("The connection couldn't be removed. Try again.");
   }
 }
@@ -210,15 +206,7 @@ export async function refreshToken(now = Date.now()): Promise<"none" | "fresh" |
   const next = await call<{ access_token: string; expires_in: number }>(
     `https://graph.instagram.com/refresh_access_token?${new URLSearchParams({ grant_type: "ig_refresh_token", access_token: row.accessToken })}`,
   );
-  const { error } = await createAdminClient()
-    .from("instagram_connection")
-    .update({
-      access_token: next.access_token,
-      token_expires_at: new Date(now + next.expires_in * 1000).toISOString(),
-      refreshed_at: new Date(now).toISOString(),
-    })
-    .eq("id", true);
-  if (error) throw new InstagramError(`The renewed token wasn't saved: ${error.message}`);
+  await renewInstagramKey(SERVER, next.access_token, new Date(now + next.expires_in * 1000).toISOString(), new Date(now));
   return "refreshed";
 }
 

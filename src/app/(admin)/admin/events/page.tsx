@@ -6,6 +6,9 @@ import { AdminUrlTabs } from "@/components/admin-event-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { listEvents } from "@/db/events";
+import { participantCounts } from "@/db/registrations";
+import { orElse } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { EVENT_CATEGORY_LABELS, formatDate, type EventCategory } from "@/lib/content-shared";
 import { berlinToday, isEventOver, NO_COUNTS, type EventCounts } from "@/lib/participants";
@@ -29,27 +32,17 @@ export default async function AdminEventsPage({
   const { admin } = await requireAdmin();
   const { show } = await searchParams;
 
-  const [{ data: events, error }, { data: counts, error: countsError }] = await Promise.all([
-    admin
-      .from("events")
-      .select("id, title, event_date, end_date, city, category, is_past, recurrence")
-      // Newest first, as before: past the API's 1000-row cap the oldest past
-      // events drop out, never the upcoming ones.
-      .order("event_date", { ascending: false }),
-    admin.from("event_participant_counts").select("event_id, capacity, registered, waitlisted, checked_in"),
+  // Newest first.
+  const [events, counts] = await Promise.all([
+    orElse(listEvents({ newestFirst: true }), null, "admin events list"),
+    orElse(participantCounts(admin), [], "admin event counts"),
   ]);
-  if (error) console.error("admin events list failed:", error.message);
-  if (countsError) console.error("admin event counts failed:", countsError.message);
+  const error = events === null;
 
-  const countsByEvent = new Map<string, EventCounts>(
-    (counts ?? []).map((c) => [
-      c.event_id as string,
-      { capacity: c.capacity, registered: c.registered, waitlisted: c.waitlisted, checked_in: c.checked_in },
-    ]),
-  );
+  const countsByEvent = new Map<string, EventCounts>(counts.map((c) => [c.event_id, c]));
 
   const today = berlinToday();
-  const rows = (events ?? []) as EventRow[];
+  const rows: EventRow[] = events ?? [];
   // Upcoming: soonest first. Past: newest first.
   const upcoming = rows.filter((e) => !isEventOver(e, today)).reverse();
   const past = rows.filter((e) => isEventOver(e, today));

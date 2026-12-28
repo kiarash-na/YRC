@@ -1,18 +1,20 @@
 import "server-only";
 
+import { env } from "cloudflare:workers";
+
 import { lineLengthKm, parseGpx, simplifyLine, type LngLat } from "@/lib/gpx";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /*
- * GPX routes of events (0010): the file goes to the public `event-routes`
- * Storage bucket, the simplified track to events.route_line. Shared by the
+ * GPX routes of events: the file goes to our bucket (R2, served at
+ * /routes/…), the simplified track to events.route_line. Shared by the
  * admin event form (src/lib/actions/admin.ts) and the Agent (a GPX dropped
  * in the chat is stored first; create/update_event then read it back by
  * its path).
  */
 
-export const ROUTE_BUCKET = "event-routes";
-export const MAX_GPX_BYTES = 4 * 1024 * 1024; // matches the bucket's file_size_limit
+export const MAX_GPX_BYTES = 4 * 1024 * 1024;
+/** What a stored route is called. */
+export const ROUTE_PATH_RE = /^routes\/[\w.-]+\.gpx$/i;
 
 export interface StoredRoute {
   path: string;
@@ -21,13 +23,10 @@ export interface StoredRoute {
   km: number | null;
 }
 
-type AdminClient = ReturnType<typeof createAdminClient>;
-
 const kmOf = (line: LngLat[]) => Math.round(lineLengthKm(line) * 10) / 10 || null;
 
 /** Checks, parses and stores an uploaded .gpx. */
 export async function storeGpxRoute(
-  admin: AdminClient,
   file: File,
 ): Promise<{ ok: true; route: StoredRoute } | { ok: false; error: string }> {
   if (file.size > MAX_GPX_BYTES || !/\.gpx$/i.test(file.name)) {
@@ -41,24 +40,34 @@ export async function storeGpxRoute(
     return { ok: false, error: "That GPX file has no track or route points." };
   }
   const path = `routes/${crypto.randomUUID()}.gpx`;
-  const { error } = await admin.storage
-    .from(ROUTE_BUCKET)
-    .upload(path, xml, { contentType: "application/gpx+xml", upsert: false });
-  if (error) {
-    console.error("route upload failed:", error.message);
+  try {
+    await env.FILES.put(path, xml, { httpMetadata: { contentType: "application/gpx+xml" } });
+  } catch (error) {
+    console.error("route upload failed:", error);
     return { ok: false, error: "The GPX file couldn't be stored. Try again." };
   }
   return { ok: true, route: { path, line: simplifyLine(line), km: kmOf(line) } };
 }
 
 /** A stored route read back by its path; null when it's missing or unreadable. */
-export async function loadGpxRoute(admin: AdminClient, path: string): Promise<StoredRoute | null> {
-  const { data, error } = await admin.storage.from(ROUTE_BUCKET).download(path);
-  if (error || !data) {
-    if (error) console.error("route download failed:", path, error.message);
-    return null;
-  }
-  const line = parseGpx(await data.text());
+export async function loadGpxRoute(path: string): Promise<StoredRoute | null> {
+  if (!ROUTE_PATH_RE.test(path)) return null;
+  const stored = await env.FILES.get(path);
+  if (!stored) return null;
+  const line = parseGpx(await stored.text());
   if (line.length < 2) return null;
   return { path, line: simplifyLine(line), km: kmOf(line) };
+}
+
+/** The file itself, for /routes/<name>.gpx. A name is used once, so browsers may keep it. */
+export async function routeFile(path: string): Promise<Response> {
+  const stored = ROUTE_PATH_RE.test(path) ? await env.FILES.get(path) : null;
+  if (!stored) return new Response("Not found", { status: 404 });
+  return new Response(stored.body, {
+    headers: {
+      "content-type": "application/gpx+xml",
+      "cache-control": "public, max-age=3600",
+      "x-robots-tag": "noindex",
+    },
+  });
 }

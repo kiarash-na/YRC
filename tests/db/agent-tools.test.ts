@@ -1,61 +1,19 @@
 import type { LanguageModelV4Content, LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Admin } from "@/db/access";
+import { runAgentTurn } from "@/lib/agent/loop";
+import { AGENT_TOOLS, agentLoopTools, ToolInputError } from "@/lib/agent/tools";
+
+import { env } from "../helpers/cloudflare-workers";
+import { addMember, query, withDatabase } from "../helpers/db";
 
 /**
- * The Agent's member / participant / capacity tools against a fake
- * service-role client (no database, no network) and mocked admin actions:
- * input validation, what reaches the database, and that every change-making
- * tool waits for the admin's confirmation.
+ * The Agent's tools on a real D1, with the admin actions, mails and ImageKit
+ * replaced: input checks, what gets written, and that every change waits for
+ * the admin's confirmation.
  */
-
-// ---------------------------------------------------------------------------
-// fakes (hoisted: vi.mock factories run before the imports below)
-// ---------------------------------------------------------------------------
-
-type Call = { kind: "from" | "rpc"; name: string; args?: unknown; ops: [string, unknown[]][] };
-type Result = { data: unknown; error: { code?: string; message?: string } | null };
-
-const db = vi.hoisted(() => {
-  const calls: Call[] = [];
-  let handler: (call: Call) => Result = () => ({ data: null, error: null });
-  // A PostgREST builder: every method chains and is recorded; awaiting it
-  // asks the handler for the result of the whole recorded query.
-  const builder = (call: Call): unknown => {
-    const proxy: unknown = new Proxy(
-      {},
-      {
-        get(_target, prop) {
-          if (prop === "then") {
-            return (resolve: (r: Result) => unknown, reject: (e: unknown) => unknown) =>
-              Promise.resolve()
-                .then(() => handler(call))
-                .then(resolve, reject);
-          }
-          return (...args: unknown[]) => {
-            call.ops.push([String(prop), args]);
-            return proxy;
-          };
-        },
-      },
-    );
-    return proxy;
-  };
-  const record = (call: Call) => {
-    calls.push(call);
-    return builder(call);
-  };
-  return {
-    calls,
-    client: {
-      from: (name: string) => record({ kind: "from", name, ops: [] }),
-      rpc: (name: string, args?: unknown) => record({ kind: "rpc", name, args, ops: [] }),
-    },
-    setHandler(h: (call: Call) => Result) {
-      handler = h;
-    },
-  };
-});
 
 const actions = vi.hoisted(() => ({
   adminRegisterMember: vi.fn(),
@@ -65,29 +23,18 @@ const actions = vi.hoisted(() => ({
   adminUndoCheckIn: vi.fn(),
 }));
 const notifyPromotions = vi.hoisted(() => vi.fn(async () => 0));
-const applyToFollowingWeeks = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
-const getAuthEmails = vi.hoisted(() => vi.fn(async () => new Map<string, string | null>()));
 const revalidatePath = vi.hoisted(() => vi.fn());
 const loadGpxRoute = vi.hoisted(() => vi.fn());
 const missingMedia = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
 
-vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => db.client }));
 vi.mock("@/lib/actions/participants-admin", () => actions);
 vi.mock("@/lib/event-emails", () => ({ notifyPromotions }));
-vi.mock("@/lib/admin-users", () => ({ getAuthEmails }));
-vi.mock("@/lib/event-series", () => ({
-  applyToFollowingWeeks,
-  isSharedColumn: (column: string) => !["slug", "event_date", "end_date"].includes(column),
-  openWeeklyDates: vi.fn(async () => {}),
-}));
 vi.mock("@/lib/agent/media-check", () => ({ missingMedia }));
 vi.mock("@/lib/newsletter", () => ({ NewsletterError: class NewsletterError extends Error {} }));
 vi.mock("@/lib/event-route", () => ({ loadGpxRoute }));
 
-import { runAgentTurn } from "@/lib/agent/loop";
-import { AGENT_TOOLS, agentLoopTools, ToolInputError } from "@/lib/agent/tools";
+withDatabase();
 
 // ---------------------------------------------------------------------------
 // fixtures + helpers
@@ -98,12 +45,18 @@ const MEMBER_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_ID = "33333333-3333-4333-8333-333333333333";
 const WALK_IN_ID = "44444444-4444-4444-8444-444444444444";
 const ADMIN_USER_ID = "99999999-9999-4999-8999-999999999999";
-const ctx = { seatId: "seat-1", userId: ADMIN_USER_ID };
+const admin: Admin = { kind: "admin", id: ADMIN_USER_ID };
+const ctx = { seatId: "seat-1", admin };
 
 const EVENT = {
   id: EVENT_ID,
   slug: "loop-of-love",
   title: "Loop of Love",
+  excerpt: "x",
+  cover: "/x.jpg",
+  location: "Park",
+  city: "Berlin",
+  category: "social",
   event_date: "2026-12-12",
   is_past: false,
   capacity: 2,
@@ -116,38 +69,63 @@ const tool = (name: string) => {
 };
 const run = (name: string, input: Record<string, unknown>) => tool(name).run(input, ctx);
 
-/** Arguments of the first recorded builder call named `op`. */
-const opArgs = (call: Call | undefined, op: string) => call?.ops.find(([name]) => name === op)?.[1];
-const callsTo = (name: string) => db.calls.filter((c) => c.name === name);
+type Row = Record<string, unknown>;
 
-const profile = (id: string, first: string, last: string) => ({
-  id,
-  first_name: first,
-  last_name: last,
-  avatar_url: null,
-});
-
-/** Default world: one event, one named member; everything else empty. */
-function defaultHandler(call: Call): Result {
-  if (call.kind === "from" && call.name === "events") {
-    const slug = (opArgs(call, "eq") as [string, string] | undefined)?.[1];
-    if (opArgs(call, "update")) return { data: [], error: null };
-    return { data: slug === EVENT.slug ? EVENT : null, error: null };
-  }
-  if (call.kind === "from" && call.name === "profiles") {
-    const id = (opArgs(call, "eq") as [string, string] | undefined)?.[1];
-    return { data: id === MEMBER_ID ? { first_name: "Sara", last_name: "Kim" } : null, error: null };
-  }
-  return { data: null, error: null };
+/** Puts a row in as the database keeps it. */
+async function put(table: string, row: Row) {
+  const keys = Object.keys(row);
+  const values = Object.values(row).map((v) => (typeof v === "boolean" ? Number(v) : v && typeof v === "object" ? JSON.stringify(v) : v));
+  await query(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, ...values);
 }
+/** Exactly these events. */
+async function eventsWorld(rows: Row[]) {
+  await query(`DELETE FROM events`);
+  for (const row of rows) await put("events", row);
+}
+async function person(id: string, first: string, last: string, more: Row = {}) {
+  const made = await addMember(first, { email: `${id}@example.com` });
+  await query(`UPDATE profiles SET last_name = ? WHERE id = ?`, last, made);
+  // The tables follow the id of the member.
+  await query(`DELETE FROM "user" WHERE id = ?`, made);
+  const at = "2026-01-01T00:00:00.000Z";
+  await put('"user"', { id, email: `${id}@example.com`, emailVerified: 1, createdAt: at, updatedAt: at });
+  const { email, ...profile } = more;
+  const columns: Row = { first_name: first, last_name: last, ...profile };
+  for (const [key, value] of Object.entries(columns)) await query(`UPDATE profiles SET ${key} = ? WHERE id = ?`, value, id);
+  if (email) await query(`UPDATE "user" SET email = ? WHERE id = ?`, email, id);
+}
+const eventRow = async (slug: string) => (await query(`SELECT * FROM events WHERE slug = ?`, slug))[0];
+const everything = async () =>
+  JSON.stringify(
+    await Promise.all(["events", "event_registrations", "event_attendance", "score_entries", "score_actions"].map((t) => query(`SELECT * FROM ${t} ORDER BY 1`))),
+  );
+const prepare = (name: string, input: Row) => tool(name).prepare!(input, ctx);
+/** Every query fails, as when D1 is down. */
+async function withoutDatabase<T>(work: () => Promise<T>): Promise<T> {
+  const database = env.DB;
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  env.DB = { prepare: () => { throw new Error("D1_ERROR: secret table"); } };
+  try {
+    return await work();
+  } finally {
+    env.DB = database;
+    spy.mockRestore();
+  }
+}
+const summary = (name: string, input: Row) => tool(name).summarize(input, ctx);
 
-beforeEach(() => {
-  db.calls.length = 0;
-  db.setHandler(defaultHandler);
+beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T10:00:00Z") }));
+afterAll(() => void vi.useRealTimers());
+beforeAll(() => put("score_actions", { key: "admin_adjustment", points: 0, description: "By an admin" }));
+
+/** The world of most tests: one event, one named member. */
+beforeEach(async () => {
+  await query(`DELETE FROM "user"`);
+  await person(MEMBER_ID, "Sara", "Kim", { city: "Berlin", country: "DE", email: "sara@example.com" });
+  await person(ADMIN_USER_ID, "Ada", "Min");
+  await eventsWorld([EVENT]);
   vi.clearAllMocks();
-  applyToFollowingWeeks.mockResolvedValue([]);
   missingMedia.mockResolvedValue([]);
-  getAuthEmails.mockResolvedValue(new Map());
 });
 
 // ---------------------------------------------------------------------------
@@ -196,69 +174,37 @@ describe("tool declarations", () => {
 });
 
 describe("find_members", () => {
-  const rows = [
-    {
-      id: MEMBER_ID,
-      first_name: "Sara",
-      last_name: "Kim",
-      city: "Berlin",
-      country: "DE",
-      email: "sara@example.com",
-      banned_until: null,
-      is_admin: true,
-      total_points: 120,
-      registrations: 4,
-      check_ins: 3,
-    },
-    {
-      id: OTHER_ID,
-      first_name: "Sara",
-      last_name: "Lee",
-      city: "Hamburg",
-      country: "DE",
-      email: "strava-123@strava.yasrise.run",
-      banned_until: "2999-01-01T00:00:00Z",
-      is_admin: false,
-      total_points: null,
-      registrations: 0,
-      check_ins: 0,
-    },
-  ];
-
-  it("strips filter syntax, searches the longest word and keeps rows matching every word", async () => {
-    db.setHandler((call) => (call.name === "admin_members" ? { data: rows, error: null } : defaultHandler(call)));
-    const result = (await run("find_members", { query: 'kim, (sara)*:"' })) as { members: unknown[] };
-    const [search] = callsTo("admin_members");
-    const filter = opArgs(search, "or")?.[0] as string;
-    expect(filter).toBe(
-      "first_name.ilike.*sara*,last_name.ilike.*sara*,email.ilike.*sara*,city.ilike.*sara*",
-    );
-    expect(result.members).toEqual([
-      {
-        id: MEMBER_ID,
-        name: "Sara Kim",
-        email: "sara@example.com",
-        city: "Berlin",
-        points: 120,
-        registrations: 4,
-        check_ins: 3,
-        is_admin: true,
-        blocked: false,
-      },
-    ]);
+  it("strips punctuation and keeps members matching every word", async () => {
+    await put("admins", { email: "sara@example.com" });
+    await person(OTHER_ID, "Sara", "Lee", { city: "Hamburg" });
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID });
+    const result = await run("find_members", { query: 'kim, (sara)*:"' });
+    await query(`DELETE FROM admins`);
+    expect(result).toEqual({
+      members: [
+        { id: MEMBER_ID, name: "Sara Kim", email: "sara@example.com", city: "Berlin", points: 0, registrations: 1, check_ins: 0, is_admin: true, blocked: false },
+      ],
+    });
   });
 
   it("hides Strava placeholder emails and flags blocked accounts", async () => {
-    db.setHandler((call) => (call.name === "admin_members" ? { data: rows, error: null } : defaultHandler(call)));
-    const result = (await run("find_members", { query: "Lee" })) as { members: Record<string, unknown>[] };
+    await person(OTHER_ID, "Sara", "Lee", { email: "strava-123@strava.yasrise.run" });
+    await query(`UPDATE "user" SET banned_until = '2999-01-01T00:00:00.000000Z' WHERE id = ?`, OTHER_ID);
+    const result = (await run("find_members", { query: "Lee" })) as { members: Row[] };
     expect(result.members).toHaveLength(1);
     expect(result.members[0]).toMatchObject({ id: OTHER_ID, email: null, blocked: true, points: 0 });
   });
 
+  it("finds upper-case umlauts and sorts like an alphabet", async () => {
+    await person(OTHER_ID, "Özlem", "Ärger");
+    await person(WALK_IN_ID, "Zoe", "Ärger");
+    const result = (await run("find_members", { query: "ärger" })) as { members: Row[] };
+    expect(result.members.map((m) => m.name)).toEqual(["Özlem Ärger", "Zoe Ärger"]);
+  });
+
   it("caps the list at 20 and says there are more", async () => {
-    const many = Array.from({ length: 25 }, (_, i) => ({ ...rows[0], id: `${i}`, last_name: `Kim ${i}` }));
-    db.setHandler((call) => (call.name === "admin_members" ? { data: many, error: null } : defaultHandler(call)));
-    const result = (await run("find_members", { query: "kim" })) as { members: unknown[]; note?: string };
+    for (let i = 0; i < 25; i++) await addMember(`Kimble ${i}`);
+    const result = (await run("find_members", { query: "kimble" })) as { members: unknown[]; note?: string };
     expect(result.members).toHaveLength(20);
     expect(result.note).toMatch(/25 match/);
   });
@@ -266,59 +212,37 @@ describe("find_members", () => {
   it("needs at least two letters and never sends raw database errors to the model", async () => {
     await expect(run("find_members", { query: "a" })).rejects.toBeInstanceOf(ToolInputError);
     await expect(run("find_members", { query: "%," })).rejects.toBeInstanceOf(ToolInputError);
-    expect(callsTo("admin_members")).toHaveLength(0);
-
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    db.setHandler(() => ({ data: null, error: { code: "PGRST202", message: "function public.admin_members secret" } }));
-    const error = await run("find_members", { query: "sara" }).catch((e: unknown) => e);
-    spy.mockRestore();
-    expect(error).toBeInstanceOf(ToolInputError);
-    expect((error as Error).message).not.toMatch(/admin_members/);
+    await withoutDatabase(async () => {
+      const error = await run("find_members", { query: "sara" }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ToolInputError);
+      expect((error as Error).message).not.toMatch(/secret/);
+    });
   });
 });
 
 describe("existing read tools keep their output", () => {
   it("list_members: same fields and name search, plus the member id", async () => {
-    db.setHandler((call) => {
-      if (call.name === "profiles") {
-        return {
-          data: [
-            {
-              id: MEMBER_ID,
-              first_name: "Sara",
-              last_name: "O'Brien",
-              city: "Berlin",
-              country: "DE",
-              strava_athlete_id: 7,
-              leaderboard_opt_out: false,
-              created_at: "2026-01-01T00:00:00Z",
-            },
-          ],
-          error: null,
-        };
-      }
-      if (call.name === "profile_scores") return { data: [{ profile_id: MEMBER_ID, total_points: 7 }], error: null };
-      return defaultHandler(call);
-    });
-    const result = await run("list_members", { search: "O'Brien" });
-    expect(opArgs(callsTo("profiles")[0], "or")?.[0]).toBe("first_name.ilike.%O'Brien%,last_name.ilike.%O'Brien%");
-    expect(result).toEqual([
+    await person(OTHER_ID, "Sara", "O'Brien", { city: "Berlin", country: "DE", strava_athlete_id: 7, created_at: "2026-01-01T00:00:00.000000Z" });
+    await put("score_entries", { profile_id: OTHER_ID, action_key: "admin_adjustment", points: 7, note: "x" });
+    expect(await run("list_members", { search: "O'Brien" })).toEqual([
       {
-        id: MEMBER_ID,
+        id: OTHER_ID,
         name: "Sara O'Brien",
         city: "Berlin",
         country: "DE",
         strava_linked: true,
         points: 7,
         hidden_from_leaderboard: false,
-        joined: "2026-01-01T00:00:00Z",
+        joined: "2026-01-01T00:00:00.000000Z",
       },
     ]);
   });
 
   it("list_events: same fields, plus capacity and confirmed / waitlisted counts", async () => {
-    const row = {
-      id: EVENT_ID,
+    await eventsWorld([{ ...EVENT, capacity: null, start_time: "09:00:00" }, { ...EVENT, id: OTHER_ID, slug: "other", title: "Ötztal", event_date: "2026-12-11" }]);
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID });
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: ADMIN_USER_ID, status: "waitlisted" });
+    const loop = {
       slug: "loop-of-love",
       title: "Loop of Love",
       event_date: "2026-12-12",
@@ -329,48 +253,32 @@ describe("existing read tools keep their output", () => {
       is_past: false,
       recurrence: null,
       registration_url: null,
-      capacity: null,
+      capacity: "unlimited",
+      confirmed: 1,
+      waitlisted: 1,
     };
-    db.setHandler((call) => {
-      if (call.name === "events") return { data: [row], error: null };
-      if (call.name === "event_participant_counts") {
-        return { data: [{ event_id: EVENT_ID, registered: 4, waitlisted: 1 }], error: null };
-      }
-      return defaultHandler(call);
-    });
-    const { id: _id, ...kept } = row;
-    void _id;
-    expect(await run("list_events", {})).toEqual([{ ...kept, capacity: "unlimited", confirmed: 4, waitlisted: 1 }]);
+    expect(await run("list_events", { search: "love loop" })).toEqual([loop]);
+    expect(((await run("list_events", {})) as Row[]).map((e) => e.slug)).toEqual(["other", "loop-of-love"]);
+    expect(((await run("list_events", { search: "ötz" })) as Row[]).map((e) => e.slug)).toEqual(["other"]);
+    expect(await run("list_events", { scope: "past" })).toEqual([]);
   });
 });
 
 describe("list_event_people", () => {
   it("splits confirmed, waitlist (in order), checked-in and walk-ins, with capacity and counts", async () => {
-    const registrations = [
-      { profile_id: MEMBER_ID, created_at: "2026-12-01T10:00:00Z", status: "confirmed", added_by: null, profiles: profile(MEMBER_ID, "Sara", "Kim") },
-      { profile_id: OTHER_ID, created_at: "2026-12-01T11:00:00Z", status: "waitlisted", added_by: ADMIN_USER_ID, profiles: profile(OTHER_ID, "Lena", "Ott") },
-      { profile_id: "w2", created_at: "2026-12-01T12:00:00Z", status: "waitlisted", added_by: null, profiles: profile("w2", "Max", "Ray") },
-    ];
-    const attendance = [
-      { profile_id: MEMBER_ID, checked_in_at: "2026-12-12T08:00:00Z", checked_in_by: ADMIN_USER_ID, profiles: profile(MEMBER_ID, "Sara", "Kim") },
-      { profile_id: WALK_IN_ID, checked_in_at: "2026-12-12T08:05:00Z", checked_in_by: null, profiles: profile(WALK_IN_ID, "Walk", "In") },
-    ];
-    db.setHandler((call) => {
-      if (call.name === "event_registrations") return { data: registrations, error: null };
-      if (call.name === "event_attendance") return { data: attendance, error: null };
-      return defaultHandler(call);
-    });
-    getAuthEmails.mockResolvedValue(
-      new Map([
-        [MEMBER_ID, "sara@example.com"],
-        [OTHER_ID, "strava-9@strava.yasrise.run"],
-      ]),
-    );
+    const LAST_ID = "77777777-7777-4777-8777-777777777777";
+    await person(OTHER_ID, "Lena", "Ott", { email: "strava-9@strava.yasrise.run" });
+    await person(LAST_ID, "Max", "Ray");
+    await person(WALK_IN_ID, "Walk", "In", { email: "strava-8@strava.yasrise.run" });
+    const at = (day: string) => `2026-12-${day}:00.000000Z`;
+    const signUp = { event_id: EVENT_ID, status: "waitlisted" };
+    await put("event_registrations", { ...signUp, profile_id: MEMBER_ID, created_at: at("01T10:00"), status: "confirmed" });
+    await put("event_registrations", { ...signUp, profile_id: OTHER_ID, created_at: at("01T11:00"), added_by: ADMIN_USER_ID });
+    await put("event_registrations", { ...signUp, profile_id: LAST_ID, created_at: at("01T12:00") });
+    await put("event_attendance", { event_id: EVENT_ID, profile_id: MEMBER_ID, checked_in_at: at("12T08:00"), checked_in_by: ADMIN_USER_ID });
+    await put("event_attendance", { event_id: EVENT_ID, profile_id: WALK_IN_ID, checked_in_at: at("12T08:05") });
 
-    const people = (await run("list_event_people", { slug: "loop-of-love" })) as Record<string, unknown>;
-    expect(opArgs(callsTo("event_registrations")[0], "select")?.[0]).toContain("status");
-    expect(opArgs(callsTo("event_attendance")[0], "select")?.[0]).toContain("checked_in_by");
-
+    const people = (await run("list_event_people", { slug: "loop-of-love" })) as Row;
     expect(people).toMatchObject({
       event: { slug: "loop-of-love", title: "Loop of Love", date: "2026-12-12", is_past: false },
       capacity: 2,
@@ -381,39 +289,28 @@ describe("list_event_people", () => {
 
     // The original lists stay: every registration and every check-in, { name, at } first.
     expect(people.registered).toEqual([
-      { name: "Sara Kim", at: "2026-12-01T10:00:00Z", member_id: MEMBER_ID, status: "confirmed" },
-      { name: "Lena Ott", at: "2026-12-01T11:00:00Z", member_id: OTHER_ID, status: "waitlisted", waitlist_position: 1 },
-      { name: "Max Ray", at: "2026-12-01T12:00:00Z", member_id: "w2", status: "waitlisted", waitlist_position: 2 },
+      { name: "Sara Kim", at: at("01T10:00"), member_id: MEMBER_ID, status: "confirmed" },
+      { name: "Lena Ott", at: at("01T11:00"), member_id: OTHER_ID, status: "waitlisted", waitlist_position: 1 },
+      { name: "Max Ray", at: at("01T12:00"), member_id: LAST_ID, status: "waitlisted", waitlist_position: 2 },
     ]);
     expect(people.checked_in).toEqual([
-      { name: "Sara Kim", at: "2026-12-12T08:00:00Z", member_id: MEMBER_ID, manual: true, walk_in: false },
-      { name: "Walk In", at: "2026-12-12T08:05:00Z", member_id: WALK_IN_ID, manual: false, walk_in: true },
+      { name: "Sara Kim", at: at("12T08:00"), member_id: MEMBER_ID, manual: true, walk_in: false },
+      { name: "Walk In", at: at("12T08:05"), member_id: WALK_IN_ID, manual: false, walk_in: true },
     ]);
-
     expect(people.confirmed).toEqual([
       expect.objectContaining({ member_id: MEMBER_ID, name: "Sara Kim", email: "sara@example.com", checked_in: true }),
     ]);
     expect(people.waitlisted).toEqual([
       expect.objectContaining({ position: 1, member_id: OTHER_ID, email: null, added_by_admin: true }),
-      expect.objectContaining({ position: 2, member_id: "w2", added_by_admin: false }),
+      expect.objectContaining({ position: 2, member_id: LAST_ID, added_by_admin: false }),
     ]);
-    expect(people.walk_ins).toEqual([
-      { member_id: WALK_IN_ID, name: "Walk In", email: null, at: "2026-12-12T08:05:00Z", manual: false },
-    ]);
+    expect(people.walk_ins).toEqual([{ member_id: WALK_IN_ID, name: "Walk In", email: null, at: at("12T08:05"), manual: false }]);
   });
 
   it("says unlimited when there's no capacity, and counts no-shows once it's over", async () => {
-    db.setHandler((call) =>
-      call.name === "events"
-        ? { data: { ...EVENT, capacity: null, is_past: true }, error: null }
-        : call.name === "event_registrations"
-          ? {
-              data: [{ profile_id: MEMBER_ID, created_at: "2026-12-01T10:00:00Z", status: "confirmed", added_by: null, profiles: profile(MEMBER_ID, "Sara", "Kim") }],
-              error: null,
-            }
-          : { data: [], error: null },
-    );
-    const people = (await run("list_event_people", { slug: "loop-of-love" })) as Record<string, unknown>;
+    await eventsWorld([{ ...EVENT, capacity: null, is_past: true }]);
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID });
+    const people = (await run("list_event_people", { slug: "loop-of-love" })) as Row;
     expect(people.capacity).toBe("unlimited");
     expect(people).not.toHaveProperty("spots_left");
     expect(people.counts).toMatchObject({ confirmed: 1, no_shows: 1 });
@@ -475,17 +372,17 @@ describe("participant tools", () => {
   });
 
   it("names the member and event on the approval card", async () => {
-    expect(await tool("register_member").summarize({ slug: "loop-of-love", member_id: MEMBER_ID })).toBe(
+    expect(await summary("register_member", { slug: "loop-of-love", member_id: MEMBER_ID })).toBe(
       "Register Sara Kim for “Loop of Love” (2026-12-12)",
     );
     expect(
-      await tool("register_member").summarize({ slug: "loop-of-love", member_id: MEMBER_ID, confirm_over_capacity: true }),
+      await summary("register_member", { slug: "loop-of-love", member_id: MEMBER_ID, confirm_over_capacity: true }),
     ).toMatch(/confirmed even if full$/);
-    expect(await tool("cancel_registration").summarize({ slug: "loop-of-love", member_id: OTHER_ID })).toBe(
+    expect(await summary("cancel_registration", { slug: "loop-of-love", member_id: OTHER_ID })).toBe(
       `Remove unknown member ${OTHER_ID} from “Loop of Love” (2026-12-12)`,
     );
     expect(
-      await tool("set_registration_status").summarize({ slug: "loop-of-love", member_id: MEMBER_ID, status: "confirmed" }),
+      await summary("set_registration_status", { slug: "loop-of-love", member_id: MEMBER_ID, status: "confirmed" }),
     ).toBe("Give a confirmed spot to Sara Kim at “Loop of Love” (2026-12-12)");
   });
 });
@@ -506,46 +403,34 @@ describe("adjust_points", () => {
     ["a bad member id", { member_id: "sara" }],
   ])("rejects %s without writing", async (_label, patch) => {
     await expect(run("adjust_points", { ...valid, ...patch })).rejects.toBeInstanceOf(ToolInputError);
-    expect(callsTo("admin_adjust_points")).toHaveLength(0);
+    expect(await query(`SELECT * FROM score_entries`)).toEqual([]);
   });
 
   it("records the acting admin and the trimmed reason", async () => {
-    db.setHandler((call) =>
-      call.name === "admin_adjust_points" ? { data: { status: "adjusted", points: 50 }, error: null } : defaultHandler(call),
-    );
     expect(await run("adjust_points", valid)).toEqual({
       done: "Awarded +50 pts to Sara Kim",
       reason: "Paced the Sunday long run",
     });
-    expect(callsTo("admin_adjust_points")[0].args).toEqual({
-      p_profile_id: MEMBER_ID,
-      p_points: 50,
-      p_note: "Paced the Sunday long run",
-      p_admin_id: ADMIN_USER_ID,
-    });
+    expect(await query(`SELECT profile_id, action_key, points, note, created_by FROM score_entries`)).toEqual([
+      { profile_id: MEMBER_ID, action_key: "admin_adjustment", points: 50, note: "Paced the Sunday long run", created_by: ADMIN_USER_ID },
+    ]);
     expect(revalidatePath).toHaveBeenCalledWith(`/admin/members/${MEMBER_ID}`);
   });
 
   it("accepts deductions and the ±10000 bounds, and explains a missing member", async () => {
-    db.setHandler((call) =>
-      call.name === "admin_adjust_points" ? { data: { status: "adjusted" }, error: null } : defaultHandler(call),
-    );
     expect(await run("adjust_points", { ...valid, points: -20 })).toMatchObject({ done: "Deducted 20 pts from Sara Kim" });
     await run("adjust_points", { ...valid, points: 10_000 });
     await run("adjust_points", { ...valid, points: -10_000 });
     await run("adjust_points", { ...valid, reason: "x".repeat(300) });
 
-    db.setHandler((call) =>
-      call.name === "admin_adjust_points" ? { data: { status: "no_profile" }, error: null } : defaultHandler(call),
-    );
-    await expect(run("adjust_points", valid)).rejects.toThrow(/find_members/);
+    await expect(run("adjust_points", { ...valid, member_id: OTHER_ID })).rejects.toThrow(/find_members/);
   });
 
   it("shows the change and the reason on the approval card", async () => {
-    expect(await tool("adjust_points").summarize({ ...valid, points: -20, reason: "Late" })).toBe(
+    expect(await summary("adjust_points", { ...valid, points: -20, reason: "Late" })).toBe(
       "Deduct 20 pts from Sara Kim: “Late”",
     );
-    expect(await tool("adjust_points").summarize(valid)).toBe(
+    expect(await summary("adjust_points", valid)).toBe(
       "Award +50 pts to Sara Kim: “Paced the Sunday long run”",
     );
   });
@@ -553,16 +438,24 @@ describe("adjust_points", () => {
 
 describe("score actions", () => {
   it("keeps the ledger-only admin_adjustment action off the menu", async () => {
-    db.setHandler(() => ({ data: [], error: null }));
-    await run("list_score_actions", {});
-    expect(opArgs(callsTo("score_actions")[0], "neq")).toEqual(["key", "admin_adjustment"]);
+    await run("set_score_action", { key: "event_attendance", points: 20 });
+    const keys = ((await run("list_score_actions", {})) as Row[]).map((action) => action.key);
+    expect(keys).toEqual(["event_attendance"]);
+  });
+
+  it("changes one, adds one, and wants points for a new one", async () => {
+    await expect(run("set_score_action", { key: "brought_cake", description: "Cake" })).rejects.toThrow("New actions need points.");
+    expect(await run("set_score_action", { key: "brought_cake", points: 5, description: "Cake" })).toMatchObject({ key: "brought_cake" });
+    await run("set_score_action", { key: "brought_cake", is_active: false });
+    expect((await run("list_score_actions", {})) as Row[]).toContainEqual(
+      expect.objectContaining({ key: "brought_cake", points: 5, description: "Cake", is_active: false }),
+    );
   });
 
   it("refuses to edit admin_adjustment and points to adjust_points", async () => {
     await expect(run("set_score_action", { key: "admin_adjustment", points: 10 })).rejects.toThrow(
       /set per entry with adjust_points/,
     );
-    expect(db.calls).toHaveLength(0);
   });
 });
 
@@ -571,52 +464,41 @@ describe("event capacity", () => {
     await expect(run("update_event", { slug: "loop-of-love", changes: { capacity } })).rejects.toBeInstanceOf(
       ToolInputError,
     );
-    expect(db.calls.some((c) => opArgs(c, "update"))).toBe(false);
+    expect((await eventRow("loop-of-love")).capacity).toBe(2);
   });
 
   it("saves null as unlimited", async () => {
     await run("update_event", { slug: "loop-of-love", changes: { capacity: null }, apply_to_following_weeks: false });
-    const update = db.calls.find((c) => opArgs(c, "update"));
-    expect(opArgs(update, "update")?.[0]).toMatchObject({ capacity: null });
+    expect((await eventRow("loop-of-love")).capacity).toBeNull();
   });
 
   it("moves the waitlist up on this and the following weeks, then emails the promoted", async () => {
     const WEEK_2 = "55555555-5555-4555-8555-555555555555";
-    applyToFollowingWeeks.mockResolvedValue(["loop-of-love-20261219"]);
-    db.setHandler((call) => {
-      if (call.kind === "rpc" && call.name === "promote_waitlist") {
-        const id = (call.args as { p_event_id: string }).p_event_id;
-        return { data: id === EVENT_ID ? 2 : 0, error: null };
-      }
-      if (call.name === "events" && opArgs(call, "in")) return { data: [{ id: WEEK_2 }], error: null };
-      // laterWeeks: the series' upcoming weeks after this one.
-      if (call.name === "events" && opArgs(call, "gt")) return { data: [{ slug: "loop-of-love-20261219" }], error: null };
-      if (call.name === "events" && !opArgs(call, "update")) {
-        return { data: { ...EVENT, series_slug: "loop-of-love", recurrence: "weekly" }, error: null };
-      }
-      return defaultHandler(call);
-    });
+    const weekly = { recurrence: "weekly", series_slug: "loop-of-love" };
+    await eventsWorld([
+      { ...EVENT, ...weekly, capacity: 1 },
+      { ...EVENT, ...weekly, id: WEEK_2, slug: "loop-of-love-20261219", event_date: "2026-12-19", title: "Special week", capacity: 1 },
+    ]);
+    await person(OTHER_ID, "Lena", "Ott");
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID });
+    for (const id of [ADMIN_USER_ID, OTHER_ID]) await put("event_registrations", { event_id: EVENT_ID, profile_id: id, status: "waitlisted" });
 
     const result = await run("update_event", { slug: "loop-of-love", changes: { capacity: 30 } });
-    const update = db.calls.find((c) => opArgs(c, "update"));
-    expect(opArgs(update, "update")?.[0]).toMatchObject({ capacity: 30 });
     // Only the changed field goes to the later weeks.
-    expect(applyToFollowingWeeks).toHaveBeenCalledWith(EVENT_ID, ["capacity"]);
-    expect(callsTo("promote_waitlist").map((c) => c.args)).toEqual([{ p_event_id: EVENT_ID }, { p_event_id: WEEK_2 }]);
+    expect(await eventRow("loop-of-love-20261219")).toMatchObject({ capacity: 30, title: "Special week" });
     expect(notifyPromotions).toHaveBeenCalledTimes(1);
     expect(notifyPromotions).toHaveBeenCalledWith(EVENT_ID);
+    expect(await query(`SELECT 1 FROM event_registrations WHERE status = 'waitlisted'`)).toEqual([]);
     expect(result).toMatchObject({ movedUpFromWaitlist: 2, alsoUpdatedWeeks: ["loop-of-love-20261219"] });
   });
 
-  it("doesn't touch the waitlist when neither capacity nor other weeks changed", async () => {
+  it("doesn't touch the waitlist when the capacity didn't change", async () => {
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID, status: "waitlisted" });
     await run("update_event", { slug: "loop-of-love", changes: { title: "Loop of Love II" } });
-    expect(callsTo("promote_waitlist")).toHaveLength(0);
+    expect(await query(`SELECT status FROM event_registrations`)).toEqual([{ status: "waitlisted" }]);
   });
 
   it("creates events with a capacity", async () => {
-    db.setHandler((call) =>
-      call.name === "events" && opArgs(call, "insert") ? { data: { id: EVENT_ID, slug: "new-run" }, error: null } : defaultHandler(call),
-    );
     await run("create_event", {
       title: "New Run",
       slug: "new-run",
@@ -628,8 +510,7 @@ describe("event capacity", () => {
       category: "training",
       capacity: 25,
     });
-    const insert = db.calls.find((c) => c.name === "events" && opArgs(c, "insert"));
-    expect(opArgs(insert, "insert")?.[0]).toMatchObject({ capacity: 25 });
+    expect((await eventRow("new-run")).capacity).toBe(25);
   });
 });
 
@@ -674,6 +555,7 @@ describe("confirmation gating", () => {
   ];
 
   it.each(changes)("%s pauses for the admin and runs nothing", async (name, input) => {
+    const before = await everything();
     const result = await runAgentTurn({
       model: playback(step(callTool("c1", name, input))),
       instructions: "test",
@@ -684,7 +566,7 @@ describe("confirmation gating", () => {
     expect(result.pending).toHaveLength(1);
     expect(result.pending[0]).toMatchObject({ id: "c1", name, input });
     expect(Object.values(actions).every((fn) => fn.mock.calls.length === 0)).toBe(true);
-    expect(db.calls.some((c) => c.kind === "rpc" || opArgs(c, "update") || opArgs(c, "insert"))).toBe(false);
+    expect(await everything()).toBe(before);
   });
 
   it("runs the registration once the admin confirms", async () => {
@@ -712,7 +594,6 @@ describe("confirmation gating", () => {
   });
 
   it("runs the member search straight away (read-only)", async () => {
-    db.setHandler((call) => (call.name === "admin_members" ? { data: [], error: null } : defaultHandler(call)));
     const result = await runAgentTurn({
       model: playback(step(callTool("r1", "find_members", { query: "sara" })), step(say("No one."))),
       instructions: "test",
@@ -720,21 +601,18 @@ describe("confirmation gating", () => {
       history: [{ role: "user", content: "find sara" }],
     });
     expect(result.ok && result.pending).toEqual([]);
-    expect(callsTo("admin_members")).toHaveLength(1);
+    expect(JSON.stringify(result.messages)).toContain("sara@example.com");
   });
 
   it("falls back to the tool name when a summary lookup fails", async () => {
-    db.setHandler(() => {
-      throw new Error("db down");
-    });
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const result = await runAgentTurn({
-      model: playback(step(callTool("c1", "check_in_member", { slug: "loop-of-love", member_id: MEMBER_ID }))),
-      instructions: "test",
-      tools: agentLoopTools(ctx),
-      history: [{ role: "user", content: "check her in" }],
-    });
-    spy.mockRestore();
+    const result = await withoutDatabase(() =>
+      runAgentTurn({
+        model: playback(step(callTool("c1", "check_in_member", { slug: "loop-of-love", member_id: MEMBER_ID }))),
+        instructions: "test",
+        tools: agentLoopTools(ctx),
+        history: [{ role: "user", content: "check her in" }],
+      }),
+    );
     if (!result.ok) throw new Error(result.error);
     expect(result.pending[0].summary).toBe("check in member");
   });
@@ -744,7 +622,6 @@ describe("confirmation gating", () => {
 // event drafts and edits: checks before the admin confirms, previews, writes
 // ---------------------------------------------------------------------------
 
-const NEW_ID = "66666666-6666-4666-8666-666666666666";
 const TRAIL = {
   id: EVENT_ID,
   slug: "trail-session-20270109",
@@ -764,7 +641,7 @@ const TRAIL = {
   meeting_point: "Thalkirchen",
   finish_point: null,
   capacity: null,
-  distance_km: "10.00",
+  distance_km: 10,
   elevation_gain_m: null,
   route_notes: null,
   what_to_bring: null,
@@ -775,8 +652,6 @@ const TRAIL = {
   route_gpx_path: null,
   route_line: null,
   is_past: false,
-  created_at: "2026-12-01T00:00:00Z",
-  updated_at: "2026-12-01T00:00:00Z",
 };
 const NEW_EVENT = {
   title: "Sunday Long Run",
@@ -789,48 +664,20 @@ const NEW_EVENT = {
   category: "Long run",
 };
 
-type Row = Record<string, unknown>;
-/** A small events table: lookups by slug, later weeks of a series, writes recorded. */
-function eventsWorld(rows: Row[], extra: (call: Call) => Result | undefined = () => undefined) {
-  db.setHandler((call) => {
-    const special = extra(call);
-    if (special) return special;
-    if (call.kind === "from" && call.name === "events") {
-      const insert = opArgs(call, "insert")?.[0] as Row | undefined;
-      if (insert) return { data: { id: NEW_ID, slug: insert.slug }, error: null };
-      if (opArgs(call, "update")) return { data: [], error: null };
-      const eqs = call.ops.filter(([n]) => n === "eq").map(([, a]) => a as [string, unknown]);
-      const bySlug = eqs.find(([k]) => k === "slug");
-      if (bySlug) return { data: rows.find((r) => r.slug === bySlug[1]) ?? null, error: null };
-      const series = eqs.find(([k]) => k === "series_slug");
-      if (series && String(opArgs(call, "select")?.[0]).includes("recurrence")) {
-        // Newest weeks first (the delete check).
-        const weeks = rows.filter((r) => r.series_slug === series[1]);
-        weeks.sort((a, b) => String(b.event_date).localeCompare(String(a.event_date)));
-        return { data: weeks.map((r) => ({ id: r.id, recurrence: r.recurrence ?? null })), error: null };
-      }
-      if (series) {
-        const after = String(opArgs(call, "gt")?.[1] ?? "");
-        return {
-          data: rows.filter((r) => r.series_slug === series[1] && String(r.event_date) > after).map((r) => ({ slug: r.slug })),
-          error: null,
-        };
-      }
-      return { data: [], error: null };
-    }
-    if (call.name === "event_registrations" || call.name === "event_attendance") {
-      return { data: null, error: null, count: call.name === "event_registrations" ? 12 : 1 } as Result;
-    }
-    return { data: null, error: null };
-  });
-}
-const prepare = (name: string, input: Record<string, unknown>) => tool(name).prepare!(input);
-const writes = (op: "insert" | "update") =>
-  db.calls.filter((c) => c.name === "events" && opArgs(c, op)).map((c) => opArgs(c, op)?.[0] as Row);
+/** A week of the weekly run "trail-session". */
+const week = (date: string, more: Row = {}): Row => ({
+  ...TRAIL,
+  id: crypto.randomUUID(),
+  slug: `trail-session-${date.replaceAll("-", "")}`,
+  event_date: date,
+  recurrence: "weekly",
+  series_slug: "trail-session",
+  ...more,
+});
 
 describe("create_event drafts", () => {
   it("previews the normalized draft with its issues, writing nothing", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     const { summary, preview } = await prepare("create_event", { ...NEW_EVENT, start_time: "8:00", capacity: "20" });
     expect(summary).toBe("Create event “Sunday Long Run” on Sun 10 Jan 2027 (/events/sunday-long-run-20270110)");
     expect(preview).toMatchObject({
@@ -839,11 +686,11 @@ describe("create_event drafts", () => {
       draft: { category: "long-run", start_time: "08:00", capacity: 20, gallery: [], body: "", recurrence: null },
       issues: expect.arrayContaining(["No meeting point.", 'No "Explore the details" body.']),
     });
-    expect(writes("insert")).toEqual([]);
+    expect(await eventRow(NEW_EVENT.slug)).toBeUndefined();
   });
 
   it("refuses a taken slug before the admin sees it, suggesting a free one", async () => {
-    eventsWorld([TRAIL, { ...TRAIL, id: OTHER_ID, slug: "sunday-long-run" }]);
+    await eventsWorld([TRAIL, { ...TRAIL, id: OTHER_ID, slug: "sunday-long-run" }]);
     await expect(prepare("create_event", { ...NEW_EVENT, slug: "sunday-long-run" })).rejects.toThrow(
       'The slug "sunday-long-run" is already used by another event. Use another one, e.g. "sunday-long-run-20270110".',
     );
@@ -853,7 +700,7 @@ describe("create_event drafts", () => {
   });
 
   it("refuses a weekly run that starts in the past or would join another series", async () => {
-    eventsWorld([{ ...TRAIL, recurrence: "weekly", series_slug: "trail-session" }]);
+    await eventsWorld([{ ...TRAIL, recurrence: "weekly", series_slug: "trail-session" }]);
     await expect(
       prepare("create_event", { ...NEW_EVENT, recurrence: "weekly", event_date: "2026-01-04", slug: "sunday-long-run-20260104" }),
     ).rejects.toThrow(/A weekly run can't start in the past \(2026-01-04\)/);
@@ -865,55 +712,54 @@ describe("create_event drafts", () => {
   });
 
   it("creates an event that is already over as past (added for its photos)", async () => {
-    eventsWorld([]);
+    await eventsWorld([]);
     await run("create_event", { ...NEW_EVENT, event_date: "2026-01-04", slug: "sunday-long-run-20260104" });
     await run("create_event", NEW_EVENT);
-    expect(writes("insert").map((r) => r.is_past)).toEqual([true, false]);
+    expect((await eventRow("sunday-long-run-20260104")).is_past).toBe(1);
+    expect((await eventRow(NEW_EVENT.slug)).is_past).toBe(0);
   });
 
   it("uses a GPX uploaded in the chat: route columns, and the distance when none is given", async () => {
-    eventsWorld([]);
+    await eventsWorld([]);
     const path = "routes/00000000-0000-4000-8000-000000000001.gpx";
     loadGpxRoute.mockResolvedValue({ path, line: [[11.5, 48.1], [11.6, 48.2]], km: 14.2 });
     const { preview } = await prepare("create_event", { ...NEW_EVENT, route_gpx_path: path });
     expect(preview).toMatchObject({ route: { action: "set", km: 14.2, points: 2 }, draft: { distance_km: 14.2 } });
     await run("create_event", { ...NEW_EVENT, route_gpx_path: path, distance_km: 13 });
-    expect(writes("insert")[0]).toMatchObject({ route_gpx_path: path, route_line: [[11.5, 48.1], [11.6, 48.2]], distance_km: 13 });
+    expect(await eventRow(NEW_EVENT.slug)).toMatchObject({ route_gpx_path: path, route_line: "[[11.5,48.1],[11.6,48.2]]", distance_km: 13 });
 
     loadGpxRoute.mockResolvedValue(null);
-    await expect(prepare("create_event", { ...NEW_EVENT, route_gpx_path: path })).rejects.toThrow(/no readable GPX/);
+    await expect(prepare("create_event", { ...NEW_EVENT, slug: "other", route_gpx_path: path })).rejects.toThrow(/no readable GPX/);
   });
 
   it("saves with a QR token and links to the page and its admin page", async () => {
-    eventsWorld([]);
+    await eventsWorld([]);
     const result = await run("create_event", { ...NEW_EVENT, recurrence: "weekly" });
-    expect(writes("insert")[0]).toMatchObject({ category: "long-run", recurrence: "weekly", body: "" });
-    expect(callsTo("event_checkin_tokens")).toHaveLength(1);
+    const made = await eventRow(NEW_EVENT.slug);
+    expect(made).toMatchObject({ category: "long-run", recurrence: "weekly", series_slug: "sunday-long-run", body: "" });
+    // Six weeks open at once, each with its own code.
+    expect(await query(`SELECT count(*) AS n FROM events`)).toEqual([{ n: 6 }]);
+    expect(await query(`SELECT count(DISTINCT token) AS n FROM event_checkin_tokens`)).toEqual([{ n: 6 }]);
     expect(result).toEqual({
       created: "sunday-long-run-20270110",
       url: "/events/sunday-long-run-20270110",
-      admin_url: `/admin/events/${NEW_ID}`,
+      admin_url: `/admin/events/${made.id}`,
     });
     expect(revalidatePath).toHaveBeenCalledWith("/events/sunday-long-run-20270110");
   });
 
-  it("words database refusals for the model and says when the QR token is missing", async () => {
+  it("words database refusals for the model", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    eventsWorld([], (call) =>
-      call.name === "events" && opArgs(call, "insert") ? { data: null, error: { code: "23505", message: "dup" } } : undefined,
-    );
+    await eventsWorld([]);
+    await run("create_event", NEW_EVENT);
     await expect(run("create_event", NEW_EVENT)).rejects.toThrow("That slug is already taken. Choose another one.");
-    eventsWorld([], (call) =>
-      call.name === "event_checkin_tokens" ? { data: null, error: { code: "42501", message: "denied" } } : undefined,
-    );
-    expect(await run("create_event", NEW_EVENT)).toMatchObject({ warning: expect.stringMatching(/No QR check-in code/) });
     spy.mockRestore();
   });
 });
 
 describe("update_event proposals", () => {
   it("shows only what really changes, before and after", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     const { summary, preview } = await prepare("update_event", {
       slug: TRAIL.slug,
       changes: {
@@ -943,14 +789,14 @@ describe("update_event proposals", () => {
   });
 
   it("refuses a change that changes nothing (e.g. the time as get_event shows it)", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     await expect(prepare("update_event", { slug: TRAIL.slug, changes: { start_time: "08:30:00", title: " Trail Session " } })).rejects.toThrow(
       "Nothing would change: “Trail Session” already has these values (see get_event).",
     );
   });
 
   it("takes changes as a JSON string or as top-level fields", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     for (const input of [
       { slug: TRAIL.slug, changes: '{"title":"Trail Club"}' },
       { slug: TRAIL.slug, title: "Trail Club" },
@@ -961,14 +807,14 @@ describe("update_event proposals", () => {
   });
 
   it("checks dates against the event as it is", async () => {
-    eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
+    await eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
     await expect(prepare("update_event", { slug: TRAIL.slug, changes: { end_date: "2027-01-08" } })).rejects.toThrow(
       "end_date (2027-01-08) can't be before the event date (2027-01-09).",
     );
   });
 
   it("moves the end date with the start date, so the event keeps its length", async () => {
-    eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
+    await eventsWorld([{ ...TRAIL, end_date: "2027-01-10" }]);
     const earlier = await prepare("update_event", { slug: TRAIL.slug, changes: { event_date: "2027-01-02" } });
     expect(earlier.preview).toMatchObject({
       changes: [
@@ -982,17 +828,17 @@ describe("update_event proposals", () => {
   });
 
   it("sets is_past from the new dates when an event moves (and leaves it alone otherwise)", async () => {
-    eventsWorld([{ ...TRAIL, event_date: "2026-01-03", is_past: true }]);
+    await eventsWorld([{ ...TRAIL, event_date: "2026-01-03", is_past: true }]);
     await run("update_event", { slug: TRAIL.slug, changes: { event_date: "2027-02-06" } });
-    expect(writes("update")[0]).toMatchObject({ event_date: "2027-02-06", is_past: false });
-    db.calls.length = 0;
+    expect(await eventRow(TRAIL.slug)).toMatchObject({ event_date: "2027-02-06", is_past: 0 });
+    await query(`UPDATE events SET is_past = 1`);
     await run("update_event", { slug: TRAIL.slug, changes: { title: "Trail Session (photos)" } });
-    expect(writes("update")[0]).not.toHaveProperty("is_past");
+    expect((await eventRow(TRAIL.slug)).is_past).toBe(1);
   });
 
   it("refuses making a one-off weekly when another weekly run has its slug's name", async () => {
-    eventsWorld([
-      { ...TRAIL, id: "copy", slug: "trail-session-20270109", recurrence: null, series_slug: null },
+    await eventsWorld([
+      { ...TRAIL, id: OTHER_ID, slug: "trail-session-20270109", recurrence: null, series_slug: null },
       { ...TRAIL, slug: "trail-session-20270116", event_date: "2027-01-16", recurrence: "weekly", series_slug: "trail-session" },
     ]);
     await expect(prepare("update_event", { slug: "trail-session-20270109", changes: { recurrence: "weekly" } })).rejects.toThrow(
@@ -1001,8 +847,7 @@ describe("update_event proposals", () => {
   });
 
   it("counts the later weeks from the week's new date", async () => {
-    const week = (date: string) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session" });
-    eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
+    await eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
     const { preview } = await prepare("update_event", {
       slug: "trail-session-20270109",
       changes: { event_date: "2027-01-17", start_time: "08:00" },
@@ -1011,8 +856,7 @@ describe("update_event proposals", () => {
   });
 
   it("names the later weeks of a weekly run that get the change too", async () => {
-    const week = (date: string) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session" });
-    eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
+    await eventsWorld([week("2027-01-09"), week("2027-01-16"), week("2027-01-23")]);
     const { summary, preview } = await prepare("update_event", { slug: "trail-session-20270109", changes: { start_time: "08:00" } });
     expect(summary).toMatch(/\(and 2 later weeks\)/);
     expect(preview).toMatchObject({ following: ["trail-session-20270116", "trail-session-20270123"] });
@@ -1025,8 +869,7 @@ describe("update_event proposals", () => {
   });
 
   it("copies only the changed fields to later weeks, and keeps an edit to a week that is over on that week", async () => {
-    const week = (date: string, extra: Row = {}) => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence: "weekly", series_slug: "trail-session", ...extra });
-    eventsWorld([week("2027-01-02", { is_past: true }), week("2027-01-09"), week("2027-01-16")]);
+    await eventsWorld([week("2027-01-02", { is_past: true }), week("2027-01-09"), week("2027-01-16")]);
     const photos = { add_to_gallery: ["/YRC/Events/new.jpg"] };
     const past = await prepare("update_event", { slug: "trail-session-20270102", changes: photos });
     expect(past.preview).toMatchObject({ following: [] });
@@ -1036,58 +879,56 @@ describe("update_event proposals", () => {
     const renamed = await prepare("update_event", { slug: "trail-session-20270109", changes: { slug: "trail-session-x-20270109" } });
     expect(renamed.preview).toMatchObject({ following: [] });
 
-    applyToFollowingWeeks.mockResolvedValue(["trail-session-20270116"]);
     const result = await run("update_event", { slug: "trail-session-20270109", changes: { start_time: "08:00" } });
-    expect(applyToFollowingWeeks).toHaveBeenCalledWith("w-2027-01-09", ["start_time"]);
+    expect((await eventRow("trail-session-20270116")).start_time).toBe("08:00:00");
     expect(result).toMatchObject({ alsoUpdatedWeeks: ["trail-session-20270116"] });
-    applyToFollowingWeeks.mockClear();
     await run("update_event", { slug: "trail-session-20270109", changes: { start_time: "07:30" }, apply_to_following_weeks: "no" });
-    expect(applyToFollowingWeeks).not.toHaveBeenCalled();
+    expect((await eventRow("trail-session-20270116")).start_time).toBe("08:00:00");
   });
 
   it("refuses cover or gallery paths that aren't on ImageKit, checking only what's new", async () => {
-    eventsWorld([]);
+    await eventsWorld([]);
     missingMedia.mockResolvedValue(["/YRC/Events/IMG_1.jpg"]);
     await expect(prepare("create_event", NEW_EVENT)).rejects.toThrow(
       "Not found on ImageKit: /YRC/Events/IMG_1.jpg. Use only paths from the attached files or from get_event; never make one up.",
     );
     missingMedia.mockClear();
     missingMedia.mockResolvedValue([]);
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     await prepare("update_event", { slug: TRAIL.slug, changes: { add_to_gallery: ["/YRC/Events/new.jpg"], start_time: "08:00" } });
     expect(missingMedia).toHaveBeenCalledWith(["/YRC/Events/new.jpg"]);
   });
 
   it("writes only the changed columns", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
+    const before = { ...(await eventRow(TRAIL.slug)), updated_at: null };
     const result = await run("update_event", {
       slug: TRAIL.slug,
       changes: { start_time: "08:00", city: "Munich", remove_from_gallery: ["/YRC/Events/trail-1.jpg"] },
       apply_to_following_weeks: false,
     });
-    const [update] = writes("update");
-    expect(Object.keys(update).sort()).toEqual(["gallery", "start_time", "updated_at"]);
-    expect(update).toMatchObject({ start_time: "08:00", gallery: [] });
+    const after = { ...(await eventRow(TRAIL.slug)), updated_at: null };
+    expect(after).toEqual({ ...before, start_time: "08:00:00", gallery: "[]" });
     expect(result).toEqual({ updated: TRAIL.slug, url: `/events/${TRAIL.slug}`, fields: ["start_time", "gallery"] });
   });
 
   it("adds and removes the route", async () => {
     const path = "routes/00000000-0000-4000-8000-000000000001.gpx";
     loadGpxRoute.mockResolvedValue({ path, line: [[1, 2], [3, 4]], km: 9.8 });
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
     const added = await prepare("update_event", { slug: TRAIL.slug, changes: { route_gpx_path: path } });
     // The event has a distance already: the route doesn't overwrite it.
     expect(added.preview).toMatchObject({ changes: [{ field: "route", before: null, after: "new GPX route (9.8 km)" }] });
     await expect(prepare("update_event", { slug: TRAIL.slug, changes: { remove_route: true } })).rejects.toThrow(/Nothing would change/);
-    eventsWorld([{ ...TRAIL, route_gpx_path: "routes/old.gpx", route_line: [[1, 2], [3, 4]] }]);
+    await eventsWorld([{ ...TRAIL, route_gpx_path: "routes/old.gpx", route_line: [[1, 2], [3, 4]] }]);
     await run("update_event", { slug: TRAIL.slug, changes: { remove_route: true } });
-    expect(writes("update")[0]).toMatchObject({ route_gpx_path: null, route_line: null });
+    expect(await eventRow(TRAIL.slug)).toMatchObject({ route_gpx_path: null, route_line: null });
   });
 });
 
 describe("get_event, duplicate_event, delete_event", () => {
   it("get_event gives times as HH:MM, links, later weeks and the issues to fix", async () => {
-    eventsWorld([{ ...TRAIL, gallery: [{ src: "/YRC/Events/clip.mp4", type: "video" }] }]);
+    await eventsWorld([{ ...TRAIL, gallery: [{ src: "/YRC/Events/clip.mp4", type: "video" }] }]);
     const result = (await run("get_event", { slug: TRAIL.slug })) as Row;
     expect(result).toMatchObject({
       start_time: "08:30",
@@ -1102,17 +943,22 @@ describe("get_event, duplicate_event, delete_event", () => {
   });
 
   it("duplicate_event checks the new slug, previews, and copies without the old series", async () => {
-    eventsWorld([{ ...TRAIL, end_date: "2027-01-10", recurrence: "weekly", series_slug: "trail-session" }]);
+    await eventsWorld([{ ...TRAIL, end_date: "2027-01-10", recurrence: "weekly", series_slug: "trail-session" }]);
     await expect(
       prepare("duplicate_event", { slug: TRAIL.slug, new_slug: TRAIL.slug, new_event_date: "2027-02-06" }),
     ).rejects.toThrow(/already used/);
     const { summary } = await prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "Trail Camp", new_event_date: "2027-02-06" });
     expect(summary).toBe("Copy “Trail Session” to Sat 6 – Sun 7 Feb 2027 as /events/trail-camp");
     await run("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-camp", new_event_date: "2027-02-06" });
-    const [insert] = writes("insert");
     // A copy of a weekly run is a one-off unless asked for.
-    expect(insert).toMatchObject({ slug: "trail-camp", event_date: "2027-02-06", end_date: "2027-02-07", is_past: false, recurrence: null });
-    for (const key of ["id", "series_slug", "created_at", "updated_at"]) expect(insert).not.toHaveProperty(key);
+    expect(await eventRow("trail-camp")).toMatchObject({
+      event_date: "2027-02-06",
+      end_date: "2027-02-07",
+      is_past: 0,
+      recurrence: null,
+      series_slug: null,
+      gallery: JSON.stringify(TRAIL.gallery),
+    });
     const weekly = await prepare("duplicate_event", { slug: TRAIL.slug, new_slug: "trail-camp-20270206", new_event_date: "2027-02-06", weekly: true });
     expect(weekly.preview).toMatchObject({ kind: "event-duplicate", to: { slug: "trail-camp-20270206", weekly: true } });
     await expect(
@@ -1124,20 +970,22 @@ describe("get_event, duplicate_event, delete_event", () => {
   });
 
   it("delete_event refuses the newest week of a weekly run alone (the site would add it back)", async () => {
-    const week = (date: string, recurrence: string | null = "weekly") => ({ ...TRAIL, id: `w-${date}`, slug: `trail-session-${date.replaceAll("-", "")}`, event_date: date, recurrence, series_slug: "trail-session" });
-    eventsWorld([week("2027-01-09"), week("2027-01-16")]);
+    await eventsWorld([week("2027-01-09"), week("2027-01-16")]);
     await expect(prepare("delete_event", { slug: "trail-session-20270116" })).rejects.toThrow(/newest week of its weekly run/);
     await expect(run("delete_event", { slug: "trail-session-20270116" })).rejects.toThrow(/newest week/);
     await expect(prepare("delete_event", { slug: "trail-session-20270109" })).resolves.toMatchObject({ preview: { kind: "event-delete" } });
     // The run ended (the week before isn't weekly any more): it sticks.
-    eventsWorld([week("2027-01-09", null), week("2027-01-16", null)]);
+    await eventsWorld([week("2027-01-09", { recurrence: null }), week("2027-01-16", { recurrence: null })]);
     await expect(run("delete_event", { slug: "trail-session-20270116" })).resolves.toEqual({ deleted: "trail-session-20270116" });
   });
 
   it("delete_event says how many registrations and check-ins go with it", async () => {
-    eventsWorld([TRAIL]);
+    await eventsWorld([TRAIL]);
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: MEMBER_ID });
+    await put("event_registrations", { event_id: EVENT_ID, profile_id: ADMIN_USER_ID, status: "waitlisted" });
+    await put("event_attendance", { event_id: EVENT_ID, profile_id: MEMBER_ID });
     const { summary, preview } = await prepare("delete_event", { slug: TRAIL.slug });
-    expect(summary).toBe("DELETE “Trail Session” (Sat 9 Jan 2027) with 12 registrations and 1 check-in. Irreversible.");
-    expect(preview).toMatchObject({ kind: "event-delete", registrations: 12, checkIns: 1 });
+    expect(summary).toBe("DELETE “Trail Session” (Sat 9 Jan 2027) with 2 registrations and 1 check-in. Irreversible.");
+    expect(preview).toMatchObject({ kind: "event-delete", registrations: 2, checkIns: 1 });
   });
 });

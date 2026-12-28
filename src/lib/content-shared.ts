@@ -130,9 +130,9 @@ export function normalizeEventGallery(raw: unknown): EventMedia[] {
   return out;
 }
 
-/** Public URL of a GPX object in the `event-routes` Storage bucket. */
+/** Address of a stored GPX file ("routes/<name>.gpx") on this site. */
 export function routeGpxUrl(path: string): string {
-  return `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/event-routes/${path}`;
+  return `/${path}`;
 }
 
 /** EventItem without the MDX body — safe to pass to client components. */

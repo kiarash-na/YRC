@@ -14,7 +14,7 @@ interface ProfileSettingsFormProps {
     city: string | null;
     country: string | null;
     avatar_url: string | null;
-    strava_athlete_id: number;
+    strava_athlete_id: number | null;
     leaderboard_opt_out: boolean;
   };
 }

@@ -1,6 +1,9 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { refresh } from "next/cache";
+
+import { checkInWithToken } from "@/db/points";
+import { currentMember } from "@/lib/current-member";
 
 export type CheckInResult = {
   status:
@@ -17,27 +20,19 @@ export type CheckInResult = {
 };
 
 /**
- * Check the signed-in member into an event via its QR token.
- * All validation happens inside the `check_in_with_token` database function —
- * the token secret is never exposed to the client.
+ * Check the signed-in member into an event via its QR token. All validation
+ * happens in the database (`checkInWithToken`); the token's event is never
+ * given to anybody without it.
  */
 export async function checkIn(token: string): Promise<CheckInResult> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("check_in_with_token", {
-    qr_token: token,
-  });
-
-  if (error || !data) return { status: "error" };
-
-  const result = data as {
-    status: CheckInResult["status"];
-    points?: number;
-    event?: { title?: string };
-  };
-
-  return {
-    status: result.status ?? "error",
-    points: result.points,
-    eventTitle: result.event?.title,
-  };
+  const user = await currentMember();
+  if (!user) return { status: "not_authenticated" };
+  try {
+    const result = await checkInWithToken(user.as, String(token));
+    if (result.status === "checked_in") refresh();
+    return { status: result.status, points: result.points, eventTitle: result.event?.title };
+  } catch (error) {
+    console.error("checkIn failed:", error);
+    return { status: "error" };
+  }
 }

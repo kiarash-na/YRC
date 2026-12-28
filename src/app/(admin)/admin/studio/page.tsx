@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { deleteDesignAction, disconnectInstagramAction, publishDesignAction, updateCaptionAction } from "@/lib/actions/studio";
+import { listEvents } from "@/db/events";
+import { orElse } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { BRAND_FORMATS } from "@/lib/brand";
 import { isE2ERequest } from "@/lib/e2e";
@@ -37,7 +39,7 @@ export default async function AdminStudioPage({
 }: {
   searchParams: Promise<{ template?: string; from?: string; instagram?: string }>;
 }) {
-  const { admin } = await requireAdmin();
+  await requireAdmin();
   const params = await searchParams;
   const e2e = await isE2ERequest();
 
@@ -49,12 +51,9 @@ export default async function AdminStudioPage({
     getConnection(),
     e2e
       ? Promise.resolve([] as StudioEvent[])
-      : admin
-          .from("events")
-          .select("id, title, event_date")
-          .order("event_date", { ascending: false })
-          .limit(60)
-          .then(({ data }) => (data ?? []).map((e) => ({ id: e.id as string, title: e.title as string, date: String(e.event_date).slice(0, 10) }))),
+      : orElse(listEvents({ newestFirst: true, limit: 60 }), [], "studio events").then((rows) =>
+          rows.map((e) => ({ id: e.id, title: e.title, date: e.event_date })),
+        ),
     params.from ? getDesign(params.from) : Promise.resolve(null),
   ]);
 

@@ -11,8 +11,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { listEvents } from "@/db/events";
+import { getLogin, getProfile, memberAttendance, memberPoints, memberRegistrations, namesOf, seats } from "@/db/members";
+import { totalPoints } from "@/db/points";
+import { participantCounts } from "@/db/registrations";
 import { requireAdmin } from "@/lib/admin";
 import { setMemberLeaderboardHidden, updateMember } from "@/lib/actions/members-admin";
+import { holdsAdminSeat } from "@/lib/member-account";
 import {
   berlinToday,
   buildMemberBookings,
@@ -21,15 +26,9 @@ import {
   isEventOver,
   memberLocation,
   UUID_RE,
-  waitlistPositions,
-  type BookingAttendanceInput,
-  type BookingRegistrationInput,
-  type WaitlistRow,
 } from "@/lib/members";
 import { displayName, initialsOf, realEmail } from "@/lib/participants";
-import { ledgerEntryView, type LedgerEntryInput } from "@/lib/points-ledger";
-
-const EVENT_FIELDS = "id, title, slug, event_date, end_date, is_past";
+import { ledgerEntryView } from "@/lib/points-ledger";
 
 export default async function AdminMemberDetailPage({
   params,
@@ -43,94 +42,39 @@ export default async function AdminMemberDetailPage({
   const { admin, user } = await requireAdmin();
   const today = berlinToday();
 
-  const [
-    { data: profile },
-    { data: authData },
-    { data: score },
-    { data: ledger },
-    { data: registrations },
-    { data: attendance },
-    { data: seats },
-    { data: openEvents },
-  ] = await Promise.all([
-    admin.from("profiles").select("*").eq("id", id).maybeSingle(),
-    admin.auth.admin.getUserById(id),
-    admin.from("profile_scores").select("total_points").eq("profile_id", id).maybeSingle(),
-    admin
-      .from("score_entries")
-      .select("id, action_key, points, note, created_by, created_at, events(title, slug)")
-      .eq("profile_id", id)
-      .order("created_at", { ascending: false })
-      .limit(LEDGER_LIMIT),
-    admin
-      .from("event_registrations")
-      .select(`event_id, status, created_at, added_by, via_strava, events(${EVENT_FIELDS})`)
-      .eq("profile_id", id),
-    admin
-      .from("event_attendance")
-      .select(`event_id, checked_in_at, checked_in_by, events(${EVENT_FIELDS})`)
-      .eq("profile_id", id),
-    admin.from("admins").select("email, strava_athlete_id"),
-    admin
-      .from("events")
-      .select("id, title, event_date, end_date, is_past, capacity")
-      .eq("is_past", false)
-      .order("event_date", { ascending: true })
-      .limit(200),
+  const [profile, login, score, ledger, registrationRows, attendanceRows, seatRows, openEvents] = await Promise.all([
+    getProfile(admin, id),
+    getLogin(admin, id),
+    totalPoints(admin, id),
+    memberPoints(admin, id, LEDGER_LIMIT),
+    memberRegistrations(admin, id),
+    memberAttendance(admin, id),
+    seats(admin),
+    listEvents({ past: false, limit: 200 }),
   ]);
 
   if (!profile) notFound();
 
-  const registrationRows = (registrations ?? []) as BookingRegistrationInput[];
-  const attendanceRows = (attendance ?? []) as BookingAttendanceInput[];
   const booked = new Set(registrationRows.map((r) => r.event_id));
-  const upcomingEvents = (openEvents ?? []).filter((event) => !isEventOver(event, today));
+  const upcomingEvents = openEvents.filter((event) => !isEventOver(event, today));
   const bookable = upcomingEvents.filter((event) => !booked.has(event.id));
-  const waitlistedEventIds = registrationRows.filter((r) => r.status === "waitlisted").map((r) => r.event_id);
 
-  // Second round: waitlist positions, free spots, and the names of admins
-  // who adjusted points / booked / checked the member in.
+  // Second round: free spots, and the names of admins who adjusted points /
+  // booked / checked the member in.
   const adminIds = [
-    ...new Set(
-      [
-        ...(ledger ?? []).map((e) => e.created_by as string | null),
-        ...registrationRows.map((r) => r.added_by ?? null),
-        ...attendanceRows.map((a) => a.checked_in_by ?? null),
-      ].filter((v): v is string => Boolean(v)),
-    ),
-  ];
-  const [{ data: waitlist }, { data: counts }, { data: adminProfiles }] = await Promise.all([
-    waitlistedEventIds.length
-      ? admin
-          .from("event_registrations")
-          .select("id, event_id, profile_id, created_at")
-          .in("event_id", waitlistedEventIds)
-          .eq("status", "waitlisted")
-      : Promise.resolve({ data: [] as WaitlistRow[] }),
-    bookable.some((event) => event.capacity != null)
-      ? admin
-          .from("event_participant_counts")
-          .select("event_id, capacity, registered")
-          .in(
-            "event_id",
-            bookable.filter((event) => event.capacity != null).map((event) => event.id),
-          )
-      : Promise.resolve({ data: [] as { event_id: string; capacity: number | null; registered: number }[] }),
-    adminIds.length
-      ? admin.from("profiles").select("id, first_name, last_name").in("id", adminIds)
-      : Promise.resolve({ data: [] as { id: string; first_name: string; last_name: string }[] }),
+    ...ledger.map((e) => e.created_by),
+    ...registrationRows.map((r) => r.added_by),
+    ...attendanceRows.map((a) => a.checked_in_by),
+  ].filter((v): v is string => Boolean(v));
+  const limited = bookable.filter((event) => event.capacity != null).map((event) => event.id);
+  const [counts, adminProfiles] = await Promise.all([
+    limited.length ? participantCounts(admin, limited) : [],
+    adminIds.length ? namesOf(admin, adminIds) : new Map<string, never>(),
   ]);
 
-  const { upcoming, past } = buildMemberBookings(
-    registrationRows,
-    attendanceRows,
-    waitlistPositions((waitlist ?? []) as WaitlistRow[], id),
-    today,
-  );
+  const { upcoming, past } = buildMemberBookings(registrationRows, attendanceRows, today);
   const fullEvents = new Set(
-    (counts ?? [])
-      .filter((c) => c.capacity != null && c.registered >= c.capacity)
-      .map((c) => c.event_id),
+    counts.filter((c) => c.capacity != null && c.registered >= c.capacity).map((c) => c.event_id),
   );
   const registerable: RegisterableEvent[] = bookable.map((event) => ({
     id: event.id,
@@ -138,21 +82,16 @@ export default async function AdminMemberDetailPage({
     event_date: event.event_date,
     full: fullEvents.has(event.id),
   }));
-  const adminNames = new Map((adminProfiles ?? []).map((p) => [p.id, displayName(p)]));
-  const ledgerEntries = ((ledger ?? []) as LedgerEntryInput[]).map((entry) => ledgerEntryView(entry, adminNames));
+  const adminNames = new Map([...adminProfiles].map(([adminId, person]) => [adminId, displayName(person)]));
+  const ledgerEntries = ledger.map((entry) => ledgerEntryView(entry, adminNames));
 
-  const authUser = authData?.user ?? null;
-  const email = authUser?.email ?? null;
+  const email = login?.email ?? null;
   const shownEmail = realEmail(email);
   const name = `${profile.first_name} ${profile.last_name}`.trim();
   const memberName = displayName(profile);
-  const blocked = isBlocked(authUser?.banned_until);
+  const blocked = isBlocked(login?.banned_until);
 
-  const isAdmin = (seats ?? []).some(
-    (s) =>
-      (profile.strava_athlete_id != null && s.strava_athlete_id === profile.strava_athlete_id) ||
-      (email != null && s.email.toLowerCase() === email.toLowerCase()),
-  );
+  const isAdmin = holdsAdminSeat(seatRows, { athleteId: profile.strava_athlete_id, email });
   const isSelf = user.id === id;
   const cantBlockReason = isSelf
     ? "This is your own account, so it can't be blocked."
@@ -179,7 +118,7 @@ export default async function AdminMemberDetailPage({
       ),
     ],
     ["Joined", formatBerlinDate(profile.created_at)],
-    ["Last sign-in", authUser?.last_sign_in_at ? formatBerlinDate(authUser.last_sign_in_at) : "—"],
+    ["Last sign-in", login?.last_sign_in_at ? formatBerlinDate(login.last_sign_in_at) : "—"],
     ["Member ID", <code key="id" className="text-caption break-all">{profile.id}</code>],
   ];
 
@@ -210,7 +149,7 @@ export default async function AdminMemberDetailPage({
           </div>
         </div>
         <div className="text-right">
-          <p className="text-h2 font-bold text-yrc-accent">{score?.total_points ?? 0}</p>
+          <p className="text-h2 font-bold text-yrc-accent">{score}</p>
           <p className="text-caption text-muted-foreground">points</p>
         </div>
       </div>
@@ -240,7 +179,7 @@ export default async function AdminMemberDetailPage({
         events={registerable}
       />
 
-      <AdminMemberPoints profileId={profile.id} total={score?.total_points ?? 0} entries={ledgerEntries} />
+      <AdminMemberPoints profileId={profile.id} total={score} entries={ledgerEntries} />
 
       {/* Edit profile */}
       <Card>

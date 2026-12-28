@@ -6,6 +6,7 @@ import { ChevronLeft } from "lucide-react";
 import { JournalPostForm } from "@/components/admin-journal-form";
 import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx";
 import { Badge } from "@/components/ui/badge";
+import { listEvents } from "@/db/events";
 import { requireAdmin } from "@/lib/admin";
 import { getJournalPost, type JournalPost } from "@/lib/journal-admin";
 import { renderMarkdown } from "@/lib/markdown/render";
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 /** /admin/journal/new or /admin/journal/<id>: the post editor, with a preview of the saved body. */
 export default async function AdminJournalPostPage({ params }: { params: Promise<{ id: string }> }) {
-  const { admin } = await requireAdmin();
+  await requireAdmin();
   const { id } = await params;
   let post: JournalPost | null = null;
   if (id !== "new") {
@@ -23,7 +24,7 @@ export default async function AdminJournalPostPage({ params }: { params: Promise
     post = await getJournalPost({ id });
     if (!post) notFound();
   }
-  const { data: events } = await admin.from("events").select("id, title, event_date").order("event_date", { ascending: false }).limit(60);
+  const events = await listEvents({ newestFirst: true, limit: 60 });
 
   let preview: React.ReactNode = null;
   if (post?.body.trim()) {
@@ -50,7 +51,7 @@ export default async function AdminJournalPostPage({ params }: { params: Promise
       </header>
       <JournalPostForm
         post={post}
-        events={(events ?? []).map((e) => ({ id: e.id as string, title: e.title as string, date: String(e.event_date).slice(0, 10) }))}
+        events={events.map((e) => ({ id: e.id, title: e.title, date: e.event_date }))}
       />
       {preview && (
         <section aria-labelledby="journal-preview" className="flex flex-col gap-3 border-t border-border pt-6">

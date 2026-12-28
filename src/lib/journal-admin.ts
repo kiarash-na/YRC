@@ -2,16 +2,17 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 
+import { SERVER } from "@/db/access";
+import * as db from "@/db/content";
+import type { PostRow } from "@/db/content";
 import { dbErrorMessage } from "@/lib/action-result";
 import { isE2ERequest } from "@/lib/e2e";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { fileUploads } from "@/lib/media-library";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
- * Journal posts for the admin: drafts and published posts in `posts`
- * (0006, `status` and `event_id` from 0020). The public pages read only
- * published posts (RLS). Used by /admin/journal and the Agent's journal
+ * Journal posts for the admin: drafts and published posts in `posts`.
+ * The public pages read only published posts. Used by /admin/journal and the Agent's journal
  * tools; callers run requireAdmin() first. Bodies are Markdown (the public
  * page compiles them as plain Markdown, so a post can't break the page).
  * In e2e test mode writes are checked but never sent (e2e/README.md).
@@ -50,25 +51,7 @@ export interface JournalInput {
   eventId?: string | null;
 }
 
-const SELECT = "id, slug, title, excerpt, cover, date, author, tags, highlights, body, status, event_id, updated_at";
-
-type Row = {
-  id: string;
-  slug: string;
-  title: string;
-  excerpt: string;
-  cover: string;
-  date: string;
-  author: string;
-  tags: string[] | null;
-  highlights: string[] | null;
-  body: string;
-  status: string;
-  event_id: string | null;
-  updated_at: string;
-};
-
-function toPost(row: Row): JournalPost {
+function toPost(row: PostRow): JournalPost {
   return {
     id: row.id,
     slug: row.slug,
@@ -87,8 +70,8 @@ function toPost(row: Row): JournalPost {
 }
 
 /** A database error as a JournalError with a human reason; the raw one is logged. */
-function dbFailure(what: string, error: { code?: string; message?: string } | null): JournalError {
-  console.error(`journal: ${what}:`, error?.message ?? "no row returned");
+function dbFailure(what: string, error: unknown): JournalError {
+  console.error(`journal: ${what}:`, error);
   return new JournalError(`${what}: ${dbErrorMessage(error, { unique: "that slug is already taken." })}`);
 }
 
@@ -162,21 +145,20 @@ export function journalFields(input: JournalInput, { creating }: { creating: boo
 }
 
 export async function listJournalPosts(limit = 100): Promise<JournalPost[]> {
-  const { data, error } = await createAdminClient()
-    .from("posts")
-    .select(SELECT)
-    .order("date", { ascending: false })
-    .order("updated_at", { ascending: false })
-    .limit(limit);
-  if (error) throw dbFailure("Couldn't load the journal", error);
-  return (data as Row[]).map(toPost);
+  try {
+    return (await db.allPosts(SERVER, limit)).map(toPost);
+  } catch (error) {
+    throw dbFailure("Couldn't load the journal", error);
+  }
 }
 
-export async function getJournalPost(key: { id?: string; slug?: string }): Promise<JournalPost | null> {
-  const query = createAdminClient().from("posts").select(SELECT);
-  const { data, error } = await (key.id ? query.eq("id", key.id) : query.eq("slug", key.slug ?? "")).maybeSingle();
-  if (error) throw dbFailure("Couldn't load the post", error);
-  return data ? toPost(data as Row) : null;
+export async function getJournalPost(key: { id: string } | { slug: string }): Promise<JournalPost | null> {
+  try {
+    const row = await db.getPost(SERVER, key);
+    return row ? toPost(row) : null;
+  } catch (error) {
+    throw dbFailure("Couldn't load the post", error);
+  }
 }
 
 function revalidateJournal(slugs: string[]) {
@@ -222,18 +204,16 @@ export async function createJournalPost(input: JournalInput, status: PostStatus 
   const fields = journalFields(input, { creating: true });
   if (await isE2ERequest()) return dryRun(fields, status);
   const slug = fields.slug as string;
-  const admin = createAdminClient();
-  const { data: taken } = await admin.from("posts").select("id").eq("slug", slug).maybeSingle();
-  if (taken) throw new JournalError(`A post with the slug "${slug}" already exists. Pick another slug or edit that post.`);
+  if (await db.getPost(SERVER, { slug })) throw new JournalError(`A post with the slug "${slug}" already exists. Pick another slug or edit that post.`);
   const filed = await fileMedia(fields, slug);
-  const { data, error } = await admin
-    .from("posts")
-    .insert({ date: new Date().toISOString().slice(0, 10), author: "Yas Rise Community", ...filed, status })
-    .select(SELECT)
-    .single();
-  if (error || !data) throw dbFailure("The post wasn't saved", error);
+  let saved: PostRow;
+  try {
+    saved = await db.createPost(SERVER, { date: new Date().toISOString().slice(0, 10), author: "Yas Rise Community", ...filed, status });
+  } catch (error) {
+    throw dbFailure("The post wasn't saved", error);
+  }
   revalidateJournal([slug]);
-  return toPost(data as Row);
+  return toPost(saved);
 }
 
 export async function updateJournalPost(id: string, input: JournalInput, status?: PostStatus): Promise<JournalPost> {
@@ -242,28 +222,29 @@ export async function updateJournalPost(id: string, input: JournalInput, status?
   const fields = journalFields(input, { creating: false });
   if (await isE2ERequest()) return dryRun(fields, status ?? before.status, before);
   const slug = (fields.slug as string | undefined) ?? before.slug;
-  const admin = createAdminClient();
-  if (slug !== before.slug) {
-    const { data: taken } = await admin.from("posts").select("id").eq("slug", slug).maybeSingle();
-    if (taken) throw new JournalError(`A post with the slug "${slug}" already exists.`);
+  if (slug !== before.slug && (await db.getPost(SERVER, { slug }))) {
+    throw new JournalError(`A post with the slug "${slug}" already exists.`);
   }
   const filed = await fileMedia(fields, slug);
-  const { data, error } = await admin
-    .from("posts")
-    .update({ ...filed, ...(status ? { status } : {}), updated_at: new Date().toISOString() })
-    .eq("id", id)
-    .select(SELECT)
-    .single();
-  if (error || !data) throw dbFailure("The post wasn't saved", error);
+  let saved: PostRow | null;
+  try {
+    saved = await db.updatePost(SERVER, id, { ...filed, ...(status ? { status } : {}) });
+  } catch (error) {
+    throw dbFailure("The post wasn't saved", error);
+  }
+  if (!saved) throw dbFailure("The post wasn't saved", "no such post");
   revalidateJournal([...new Set([before.slug, slug])]);
-  return toPost(data as Row);
+  return toPost(saved);
 }
 
 export async function deleteJournalPost(id: string): Promise<void> {
   if (await isE2ERequest()) return;
   const before = await getJournalPost({ id });
   if (!before) return;
-  const { error } = await createAdminClient().from("posts").delete().eq("id", id);
-  if (error) throw dbFailure("The post wasn't deleted", error);
+  try {
+    await db.deletePost(SERVER, id);
+  } catch (error) {
+    throw dbFailure("The post wasn't deleted", error);
+  }
   revalidateJournal([before.slug]);
 }

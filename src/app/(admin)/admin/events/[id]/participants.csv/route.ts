@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { getEvent } from "@/db/events";
 import { requireAdmin } from "@/lib/admin";
 import { csvHeaders, toCsv } from "@/lib/csv";
 import { PARTICIPANT_CSV_HEADER, participantCsvRows } from "@/lib/participants";
@@ -17,7 +18,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/admin/events/[i
   const { id } = await ctx.params;
   if (!UUID_RE.test(id)) notFound();
 
-  const { data: event } = await admin.from("events").select("id, slug").eq("id", id).maybeSingle();
+  const event = await getEvent({ id: id.toLowerCase() });
   if (!event) notFound();
 
   const { participants, failed } = await loadEventParticipants(admin, event.id);

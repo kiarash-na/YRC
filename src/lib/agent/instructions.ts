@@ -98,7 +98,6 @@ The admin often sends a voice note or a few lines after a run or before an event
 ${brandBrief()}`;
 
 const VISION = `You can see the attached photos and video posters: use what's in them (a flyer's details, which shot makes the best cover).`;
-const NO_VISION = `This model can't see images: rely on the attachment list (orientation, file names) and the admin's words, and ask which photo should be the cover if it isn't clear.`;
 
 /** "Mon 21 Dec 2026"-style days of the next weeks, so weekdays and dates never need working out. */
 function calendar(today: string, weeks = 8): string {
@@ -115,7 +114,7 @@ function calendar(today: string, weeks = 8): string {
   return lines.join("\n");
 }
 
-export function agentInstructions({ now = new Date(), vision }: { now?: Date; vision: boolean }): string {
+export function agentInstructions({ now = new Date() }: { now?: Date } = {}): string {
   const today = berlinToday(now);
   const todayLabel = new Intl.DateTimeFormat("en-GB", {
     timeZone: "UTC",
@@ -125,7 +124,7 @@ export function agentInstructions({ now = new Date(), vision }: { now?: Date; vi
     day: "numeric",
   }).format(new Date(`${today}T12:00:00Z`));
   return `${SYSTEM}
-${vision ? VISION : NO_VISION}
+${VISION}
 
 # Dates
 Today is ${todayLabel} (${today}), Europe/Berlin. Times are Europe/Berlin. A date without a year is the next one to come. Use this calendar for weekdays; if the admin's weekday and date don't match, ask which is right:

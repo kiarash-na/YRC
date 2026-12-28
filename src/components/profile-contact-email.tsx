@@ -5,6 +5,7 @@ import { useId, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTurnstile } from "@/hooks/use-turnstile";
 import { sendEmailVerification } from "@/lib/actions/account";
 
 /**
@@ -19,6 +20,7 @@ export function ProfileContactEmail({ email }: { email: string | null }) {
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const { widget, prepare, getToken } = useTurnstile();
 
   if (email) {
     return (
@@ -65,6 +67,7 @@ export function ProfileContactEmail({ email }: { email: string | null }) {
     setError(null);
     startTransition(async () => {
       try {
+        formData.set("turnstile", await getToken());
         const result = await sendEmailVerification(formData);
         if (result.ok) setSentTo(typed);
         else setError(result.error);
@@ -75,7 +78,7 @@ export function ProfileContactEmail({ email }: { email: string | null }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+    <form onSubmit={handleSubmit} onFocus={prepare} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label htmlFor={inputId} className="text-caption font-medium">
           Email address
@@ -102,6 +105,7 @@ export function ProfileContactEmail({ email }: { email: string | null }) {
           {error}
         </p>
       )}
+      {widget}
       <Button type="submit" variant="outline" disabled={isPending} className="h-11 w-full sm:h-9">
         {isPending ? "Sending…" : "Send confirmation link"}
       </Button>

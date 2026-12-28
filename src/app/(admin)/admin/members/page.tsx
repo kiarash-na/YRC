@@ -8,6 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { memberList } from "@/db/members";
+import { orElse } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import {
   formatBerlinDate,
@@ -17,14 +19,12 @@ import {
   memberLocation,
   MEMBERS_PER_PAGE,
   membersHref,
-  pageRange,
   parseMembersQuery,
+  selectMembers,
   type MemberRow,
 } from "@/lib/members";
 import { displayName, initialsOf } from "@/lib/participants";
 import { cn } from "@/lib/utils";
-
-import { fetchMembers } from "./members-query";
 
 const selectClass =
   "h-11 rounded-lg border border-input bg-background px-2.5 text-body-small outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-10";
@@ -38,24 +38,18 @@ export default async function AdminMembersPage({
   const query = parseMembersQuery(await searchParams);
   const now = new Date();
 
-  const { rows, count, error } = await fetchMembers(admin, query, pageRange(query.page), { count: true });
-  // PGRST103: the page is past the last row (an old link after deletions, or
-  // a hand-edited URL). Go to the last page that has rows (page 1 never
-  // raises it, so this can't loop).
-  if (error?.code === "PGRST103") {
-    const { count: all } = await fetchMembers(admin, query, { from: 0, to: 0 }, { count: true });
-    redirect(membersHref(query, { page: Math.max(1, Math.ceil((all ?? 0) / MEMBERS_PER_PAGE)) }));
-  }
-  if (error) console.error("admin members list failed:", error.code, error.message);
-  // Exactly one page past the end (offset == total) doesn't raise PGRST103:
-  // it answers with no rows and the full count.
-  if (!error && rows.length === 0 && query.page > 1 && (count ?? 0) > 0) {
-    redirect(membersHref(query, { page: Math.max(1, Math.ceil((count ?? 0) / MEMBERS_PER_PAGE)) }));
+  const all = await orElse(memberList(admin), null, "admin members list");
+  const error = all === null;
+  const found = selectMembers(all ?? [], query, now);
+  const total = found.length;
+  // Past the last page (an old link after deletions, or a hand-edited URL).
+  if (query.page > 1 && !error && (query.page - 1) * MEMBERS_PER_PAGE >= total) {
+    redirect(membersHref(query, { page: Math.max(1, Math.ceil(total / MEMBERS_PER_PAGE)) }));
   }
 
-  const total = count ?? 0;
   const pages = Math.max(1, Math.ceil(total / MEMBERS_PER_PAGE));
-  const { from } = pageRange(query.page);
+  const from = (query.page - 1) * MEMBERS_PER_PAGE;
+  const rows: MemberRow[] = found.slice(from, from + MEMBERS_PER_PAGE);
   const narrowed = Boolean(query.q) || query.filter !== "all";
   const csvHref = membersHref(query, { page: 1 }, "/admin/members/members.csv");
 

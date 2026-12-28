@@ -1,5 +1,6 @@
 import { cache } from "react";
 
+import { getEvent, listEvents, type EventRow, type EventSummaryRow } from "@/db/events";
 import {
   formatTime,
   normalizeEventGallery,
@@ -10,55 +11,13 @@ import {
   type SeriesDate,
   WEEKLY_HORIZON,
 } from "@/lib/content-shared";
-import { createPublicClient } from "@/lib/supabase/public";
 
 /**
- * Events data layer — reads from the Supabase `events` table (source of
- * truth; the old content/events/*.mdx files were migrated into the seed).
- * Returns the same shapes the MDX loader did, so UI components are unchanged.
- *
- * List queries use a slim SELECT (no MDX body, no brief fields) and filter
- * is_past in PostgREST; only getEventBySlug fetches the body and the
- * technical-brief columns.
+ * Events as the pages use them, read from the `events` table (src/db/events.ts).
+ * Lists come without the long texts and the track; only getEventBySlug has them.
  */
 
-interface EventRow {
-  id: string;
-  slug: string;
-  title: string;
-  excerpt: string;
-  cover: string;
-  event_date: string;
-  end_date: string | null;
-  location: string;
-  city: string;
-  category: string;
-  registration_url: string | null;
-  body: string;
-  is_past: boolean;
-  recurrence: string | null;
-  series_slug?: string | null;
-  start_time: string | null;
-  duration_minutes: number | null;
-  meeting_point: string | null;
-  finish_point: string | null;
-  /** PostgREST may serialize numeric as a string. */
-  distance_km: number | string | null;
-  elevation_gain_m: number | null;
-  route_notes: string | null;
-  what_to_bring: string | null;
-  coach_tips: string | null;
-  route_gpx_path?: string | null;
-  route_line?: [number, number][] | null;
-  overview?: string | null;
-  gallery?: unknown;
-}
-
-const EVENT_SELECT_SUMMARY =
-  "id, slug, title, excerpt, cover, event_date, end_date, location, city, category, registration_url, is_past, recurrence, series_slug, start_time, gallery";
-const EVENT_SELECT_FULL = `${EVENT_SELECT_SUMMARY}, body, duration_minutes, meeting_point, finish_point, distance_km, elevation_gain_m, route_notes, what_to_bring, coach_tips, route_gpx_path, route_line, overview`;
-
-function toEventItem(row: EventRow): EventItem {
+function toEventItem(row: EventSummaryRow & Partial<EventRow>): EventItem {
   return {
     id: row.id,
     slug: row.slug,
@@ -78,7 +37,7 @@ function toEventItem(row: EventRow): EventItem {
     durationMinutes: row.duration_minutes ?? undefined,
     meetingPoint: row.meeting_point ?? undefined,
     finishPoint: row.finish_point ?? undefined,
-    distanceKm: row.distance_km == null ? undefined : Number(row.distance_km),
+    distanceKm: row.distance_km ?? undefined,
     elevationGainM: row.elevation_gain_m ?? undefined,
     routeNotes: row.route_notes ?? undefined,
     whatToBring: row.what_to_bring ?? undefined,
@@ -94,33 +53,12 @@ function toEventItem(row: EventRow): EventItem {
   };
 }
 
-function configured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-  );
-}
-
-/** Slim event list. `isPast` filters server-side; undefined = no filter. */
-async function fetchEvents(isPast?: boolean): Promise<EventItem[]> {
-  if (!configured()) return []; // Supabase not configured yet (e.g. fresh preview env)
+/** Slim event list. `past` undefined = no filter. An empty list when the database doesn't answer. */
+async function fetchEvents(past?: boolean): Promise<EventItem[]> {
   try {
-    let query = createPublicClient()
-      .from("events")
-      .select(EVENT_SELECT_SUMMARY)
-      .order("event_date", { ascending: isPast ? false : true });
-    if (isPast !== undefined) query = query.eq("is_past", isPast);
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error("Failed to load events from Supabase:", error.message);
-      return [];
-    }
-    return (data as Omit<EventRow, "body">[]).map((row) =>
-      toEventItem({ ...row, body: "" }),
-    );
+    return (await listEvents({ past, newestFirst: past === true })).map(toEventItem);
   } catch (error) {
-    console.error("Failed to load events from Supabase:", error);
+    console.error("Failed to load events:", error);
     return [];
   }
 }
@@ -144,41 +82,26 @@ export async function getPastEvents(): Promise<EventItem[]> {
  * Full event incl. MDX body. Wrapped in React cache() so generateMetadata
  * and the page share one query per request.
  */
-export const getEventBySlug = cache(
-  async (slug: string): Promise<EventItem | undefined> => {
-    if (!configured()) return undefined;
-    try {
-      const { data, error } = await createPublicClient()
-        .from("events")
-        .select(EVENT_SELECT_FULL)
-        .eq("slug", slug)
-        .maybeSingle();
-
-      if (error || !data) return undefined;
-      return toEventItem(data as EventRow);
-    } catch {
-      return undefined;
-    }
-  },
-);
+export const getEventBySlug = cache(async (slug: string): Promise<EventItem | undefined> => {
+  try {
+    const row = await getEvent({ slug });
+    return row ? toEventItem(row) : undefined;
+  } catch (error) {
+    console.error("Failed to load an event:", error);
+    return undefined;
+  }
+});
 
 /**
  * The upcoming dates of a weekly series, soonest first (the DB keeps
  * WEEKLY_HORIZON of them open). Shared by every date's page in one request.
  */
 export const getSeriesDates = cache(async (seriesSlug: string): Promise<SeriesDate[]> => {
-  if (!configured()) return [];
   try {
-    const { data, error } = await createPublicClient()
-      .from("events")
-      .select("id, slug, event_date")
-      .eq("series_slug", seriesSlug)
-      .eq("is_past", false)
-      .order("event_date", { ascending: true })
-      .limit(WEEKLY_HORIZON);
-    if (error || !data) return [];
-    return data.map((row) => ({ id: row.id, slug: row.slug, date: row.event_date }));
-  } catch {
+    const rows = await listEvents({ series: seriesSlug, past: false, limit: WEEKLY_HORIZON });
+    return rows.map((row) => ({ id: row.id, slug: row.slug, date: row.event_date }));
+  } catch (error) {
+    console.error("Failed to load the dates of a series:", error);
     return [];
   }
 });

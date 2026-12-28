@@ -1,10 +1,12 @@
 import "server-only";
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import type { CSSProperties, ReactNode } from "react";
 
+import mansalva from "@/assets/fonts/Mansalva.woff?inline";
+import poppins300 from "@/assets/fonts/Poppins-300.woff?inline";
+import poppins400 from "@/assets/fonts/Poppins-400.woff?inline";
+import poppins700 from "@/assets/fonts/Poppins-700.woff?inline";
 import { BRAND, BRAND_FORMATS, BRAND_HANDLE, BRAND_SITE } from "@/lib/brand";
 import type { DesignSpec } from "@/lib/studio/spec";
 
@@ -21,19 +23,17 @@ import type { DesignSpec } from "@/lib/studio/spec";
 
 type Font = { name: string; data: Buffer; weight: 300 | 400 | 700; style: "normal" };
 
-let fonts: Promise<Font[]> | null = null;
+let fonts: Font[] | null = null;
 
-function loadFonts(): Promise<Font[]> {
-  const file = (name: string) => readFile(join(process.cwd(), "src/assets/fonts", name));
-  fonts ??= Promise.all([
-    file("Mansalva.woff").then((data) => ({ name: "Mansalva", data, weight: 400 as const, style: "normal" as const })),
-    file("Poppins-300.woff").then((data) => ({ name: "Poppins", data, weight: 300 as const, style: "normal" as const })),
-    file("Poppins-400.woff").then((data) => ({ name: "Poppins", data, weight: 400 as const, style: "normal" as const })),
-    file("Poppins-700.woff").then((data) => ({ name: "Poppins", data, weight: 700 as const, style: "normal" as const })),
-  ]).catch((error) => {
-    fonts = null;
-    throw error;
-  });
+/** A Worker has no files to read: the build puts the fonts into the code. */
+function loadFonts(): Font[] {
+  const data = (inline: string) => Buffer.from(inline.slice(inline.indexOf(",") + 1), "base64");
+  fonts ??= [
+    { name: "Mansalva", data: data(mansalva), weight: 400, style: "normal" },
+    { name: "Poppins", data: data(poppins300), weight: 300, style: "normal" },
+    { name: "Poppins", data: data(poppins400), weight: 400, style: "normal" },
+    { name: "Poppins", data: data(poppins700), weight: 700, style: "normal" },
+  ];
   return fonts;
 }
 
@@ -473,7 +473,7 @@ export async function renderDesign(spec: DesignSpec, init: { headers?: Record<st
         </Frame>
       </div>
     ),
-    { width, height, fonts: await loadFonts(), headers: init.headers },
+    { width, height, fonts: loadFonts(), headers: init.headers },
   );
 }
 

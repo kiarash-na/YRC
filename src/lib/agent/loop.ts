@@ -13,7 +13,6 @@ import {
 
 import type { ChangePreview } from "@/lib/agent/event-preview";
 import { DECLINED, HELD_BACK, MOVED_ON, REPLIED } from "@/lib/agent/notes";
-import type { AgentGatewayOptions } from "@/lib/agent/models";
 
 /**
  * The admin Agent's tool loop, provider-neutral (any AI SDK language model:
@@ -94,15 +93,13 @@ export interface TurnOptions {
   timeBudgetMs?: number;
   /** Errors a tool may throw that are the model's fault (shown to it, not logged). */
   isExpectedToolError?: (error: unknown) => boolean;
-  /** AI Gateway routing (providerOptions.gateway), e.g. which providers may serve the model. */
-  gateway?: AgentGatewayOptions;
 }
 
 export { DECLINED, HELD_BACK, MOVED_ON, REPLIED };
 export const STEP_LIMIT_TEXT = "I stopped after many steps. Tell me how you'd like to continue.";
 export const TIME_LIMIT_TEXT = "This is taking a while, so I paused here. Say “continue” and I'll carry on.";
 export const EMPTY_STEP_TEXT =
-  "The model sent back nothing. Try again, or pick another model in the menu above.";
+  "The model sent back nothing. Try again.";
 export const CUT_OFF_TEXT =
   "My answer was cut off because it got too long. Ask again for a shorter version, or one part at a time.";
 const MAX_RESULT_CHARS = 60_000;
@@ -322,11 +319,7 @@ const hasContent = (message: ModelMessage) =>
 const isTimeout = (error: unknown) =>
   error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 
-/**
- * The HTTP status of a model error: an APICallError's, or a gateway
- * error's (the AI Gateway turns every failure into a GatewayError, which
- * carries the status itself and keeps the APICallError only as its cause).
- */
+/** The HTTP status of a model error, also of one that only wraps an APICallError. */
 function statusOf(error: unknown): number | undefined {
   if (APICallError.isInstance(error)) return error.statusCode;
   if (error instanceof Error && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
@@ -340,16 +333,13 @@ const isRequestRefusal = (error: unknown) => {
 };
 
 function describeError(error: unknown): string {
-  if (isTimeout(error)) return "The model took too long to answer. Try again, or pick a faster model.";
+  if (isTimeout(error)) return "The model took too long to answer. Try again.";
   if (APICallError.isInstance(error) || statusOf(error) != null) {
     const status = statusOf(error) ?? "network";
     if (status === 401 || status === 403) {
-      return "The AI Gateway rejected the request. Check VERCEL_AI_GATEWAY (or AI_GATEWAY_API_KEY).";
+      return "Cloudflare's AI rejected the request. Check the AI Gateway “yrc”.";
     }
     return `Model error (${status}): ${(error as Error).message}`;
-  }
-  if (error instanceof Error && /api key|oidc|unauthori[sz]ed/i.test(error.message)) {
-    return "No AI Gateway credentials. Set VERCEL_AI_GATEWAY (or AI_GATEWAY_API_KEY).";
   }
   return "The agent failed. Check the server logs.";
 }
@@ -366,7 +356,6 @@ export async function runAgentTurn({
   maxSteps = 12,
   timeBudgetMs = 240_000,
   isExpectedToolError = () => false,
-  gateway,
 }: TurnOptions): Promise<TurnResult> {
   let messages = [...history];
   const deadline = Date.now() + timeBudgetMs;
@@ -414,7 +403,6 @@ export async function runAgentTurn({
         maxRetries: 2,
         // Leave time to answer even when a slow model runs into the budget.
         abortSignal: AbortSignal.timeout(Math.max(30_000, deadline - Date.now())),
-        ...(gateway ? { providerOptions: { gateway } } : {}),
       });
     const say = (text: string): TurnResult => {
       messages.push({ role: "assistant", content: [{ type: "text", text }] });

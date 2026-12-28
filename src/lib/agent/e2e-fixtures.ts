@@ -331,10 +331,10 @@ export function fixtureAgentTools(): Map<string, LoopTool> {
       run: async (input) => ({ updated: input.slug, slug: input.slug }),
     },
     // The real mail tools: in test mode mailService() is the in-memory mailbox.
-    ...mailTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", userId: "e2e-user" })),
+    ...mailTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", admin: { kind: "admin", id: "e2e-user" } })),
     // The real content tools: in test mode their writes are dry runs
     // (src/lib/journal-admin.ts, src/lib/studio/designs.ts).
-    ...contentTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", userId: "e2e-user" })),
+    ...contentTools.map((t) => loopToolOf(t, { seatId: "e2e-seat", admin: { kind: "admin", id: "e2e-user" } })),
   ];
   return new Map(tools.map((t) => [t.name, t]));
 }

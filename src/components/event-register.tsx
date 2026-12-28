@@ -19,7 +19,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { registerForEvent, unregisterFromEvent } from "@/lib/actions/registration";
 import { checkMyStravaJoins, setMyStravaJoinSync } from "@/lib/actions/strava-joins";
-import { realEmail } from "@/lib/participants";
 import {
   availabilityNote,
   isFewSpots,
@@ -27,19 +26,27 @@ import {
   registerCta,
   registerState,
   registrationErrorMessage,
-  toAvailabilityMap,
-  toMyRegistrationMap,
   waitlistMessage,
   waitlistPlace,
   type Availability,
   type MyRegistration,
 } from "@/lib/registration-state";
 import { joinNotice, type JoinChange } from "@/lib/strava-joins";
-import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import type { RegistrationView } from "@/lib/viewer";
 
 /** Query flag the login round-trip carries back: "register me on arrival". */
 const REGISTER_PARAM = "register";
+
+/** Fresh counts and the member's own places, in one request. Null when it failed. */
+async function loadView(ids: string[]): Promise<RegistrationView | null> {
+  try {
+    const answer = await fetch(`/api/registrations?ids=${ids.join(",")}`, { cache: "no-store" });
+    return answer.ok ? ((await answer.json()) as RegistrationView) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Guests go to login and come back to this date's page, registering on arrival. */
 export function registerLoginHref(slug: string): string {
@@ -96,9 +103,8 @@ export interface EventRegistrationOptions {
 
 /**
  * Registration state for one event or a weekly series' open dates, loaded
- * in one batch: fresh availability for everyone (get_event_availability is
- * public) and, for members, their own registrations + waitlist places
- * (get_my_registrations). Also runs the login round-trip: a guest arriving
+ * in one request: fresh availability for everyone and, for members, their own
+ * registrations + waitlist places. Also runs the login round-trip: a guest arriving
  * with ?register=1 continues to login; a member arriving with it is
  * registered for `autoTarget` (the page's own date). The flag is then
  * stripped from the URL so a refresh or share doesn't carry it along.
@@ -129,13 +135,10 @@ export function useEventRegistrations(
 
   /** Re-read the member's registrations and the counts after a Strava change. */
   const reloadOwn = async (ids: string[]) => {
-    const supabase = createClient();
-    const [own, counts] = await Promise.all([
-      supabase.rpc("get_my_registrations", { p_event_ids: ids }),
-      supabase.rpc("get_event_availability", { p_event_ids: ids }),
-    ]);
-    if (!own.error) setMine(toMyRegistrationMap(own.data));
-    if (!counts.error) setAvailability((current) => ({ ...current, ...toAvailabilityMap(counts.data) }));
+    const view = await loadView(ids);
+    if (!view) return;
+    if (view.member) setMine(view.member.mine);
+    setAvailability((current) => ({ ...current, ...view.availability }));
   };
 
   /** Tell the member about the first change among this page's events. */
@@ -263,21 +266,13 @@ export function useEventRegistrations(
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
 
-    const supabase = createClient();
     (async () => {
-      const [{ data: sessionData }, fresh] = await Promise.all([
-        supabase.auth.getSession(),
-        // The page may be up to one ISR window old: refresh the counts.
-        supabase.rpc("get_event_availability", { p_event_ids: ids }),
-      ]);
+      // The page may be up to one cache window old: fresh counts for everyone.
+      const view = await loadView(ids);
       if (cancelled) return;
-      if (!fresh.error) {
-        const counts = toAvailabilityMap(fresh.data);
-        setAvailability((current) => ({ ...current, ...counts }));
-      }
+      if (view) setAvailability((current) => ({ ...current, ...view.availability }));
 
-      const session = sessionData.session;
-      if (!session) {
+      if (!view?.member) {
         setViewer("guest");
         // Came from a "Register" button elsewhere: continue to login (and
         // back here, registered) instead of making them click twice.
@@ -285,20 +280,15 @@ export function useEventRegistrations(
         return;
       }
 
-      const { data, error } = await supabase.rpc("get_my_registrations", { p_event_ids: ids });
-      if (cancelled) return;
-      if (error) console.error("get_my_registrations failed:", error.code, error.message);
-      const own = error ? {} : toMyRegistrationMap(data);
-      setCanEmail(realEmail(session.user.email) !== null);
+      const own = view.member.mine;
+      setCanEmail(view.member.canEmail);
       setMine(own);
       setViewer("member");
       if (wantsRegister && autoTarget && !own[autoTarget.id]) register(autoTarget);
 
       if (!stravaJoinable) return;
-      const sync = await supabase.rpc("get_my_strava_join_sync");
-      if (cancelled || sync.error) return;
-      const state = (sync.data ?? {}) as { linked?: boolean; enabled?: boolean };
-      setStrava({ linked: Boolean(state.linked), enabled: Boolean(state.enabled) });
+      const state = view.member.strava;
+      setStrava(state);
       if (!state.enabled) return;
       // Joined (or left) on Strava since the last check? Apply it now.
       const check = await checkMyStravaJoins();

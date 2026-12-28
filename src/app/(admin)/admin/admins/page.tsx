@@ -4,16 +4,14 @@ import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { seats } from "@/db/members";
 import { addAdminSeat, linkAdminSeat, removeAdminSeat } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
 
 export default async function AdminSeatsPage() {
   const { admin, seat: mySeat } = await requireAdmin();
 
-  const { data: seats } = await admin
-    .from("admins")
-    .select("*")
-    .order("created_at", { ascending: true });
+  const seatRows = await seats(admin);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -27,10 +25,10 @@ export default async function AdminSeatsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-body font-semibold">Seats ({seats?.length ?? 0}/3)</CardTitle>
+          <CardTitle className="text-body font-semibold">Seats ({seatRows.length}/3)</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col divide-y divide-border">
-          {(seats ?? []).map((seat) => {
+          {seatRows.map((seat) => {
             const isMe = seat.id === mySeat.id;
             const linked = seat.strava_athlete_id !== null;
             return (
@@ -82,7 +80,7 @@ export default async function AdminSeatsPage() {
         </CardContent>
       </Card>
 
-      {(seats?.length ?? 0) < 3 && (
+      {(seatRows.length) < 3 && (
         <Card>
           <CardHeader>
             <CardTitle className="text-body font-semibold">Add seat</CardTitle>

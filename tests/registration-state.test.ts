@@ -4,12 +4,9 @@ import {
   availabilityNote,
   isFewSpots,
   mineAfterRegister,
-  parseCancelRpc,
-  parseRegisterRpc,
   registerCta,
   registerState,
   registrationErrorMessage,
-  shouldNotifyAfterCancel,
   spotsLeft,
   toAvailabilityMap,
   toMyRegistrationMap,
@@ -139,51 +136,6 @@ describe("RPC rows → maps", () => {
       c: { status: "waitlisted", position: null },
     });
     expect(toMyRegistrationMap(undefined)).toEqual({});
-  });
-});
-
-describe("parseRegisterRpc", () => {
-  it("maps each status", () => {
-    expect(parseRegisterRpc({ status: "registered", position: null, promoted: 0 })).toEqual({
-      status: "registered",
-      position: null,
-      promoted: 0,
-    });
-    expect(parseRegisterRpc({ status: "waitlisted", position: 3, promoted: 0 })).toEqual({
-      status: "waitlisted",
-      position: 3,
-      promoted: 0,
-    });
-    expect(parseRegisterRpc({ status: "registered", position: null, promoted: 2 }).promoted).toBe(2);
-    expect(parseRegisterRpc({ status: "closed" })).toEqual({ status: "closed", position: null, promoted: 0 });
-    expect(parseRegisterRpc({ status: "not_authenticated" }).status).toBe("not_authenticated");
-    expect(parseRegisterRpc({ status: "no_profile" }).status).toBe("no_profile");
-  });
-  it("treats anything else as an error", () => {
-    expect(parseRegisterRpc(null).status).toBe("error");
-    expect(parseRegisterRpc({ status: "nope" }).status).toBe("error");
-    expect(parseRegisterRpc("registered").status).toBe("error");
-  });
-});
-
-describe("parseCancelRpc + promotion emails", () => {
-  it("notifies when the function reports promotions", () => {
-    const result = parseCancelRpc({ status: "unregistered", promoted: 1 });
-    expect(result).toEqual({ status: "unregistered", promoted: 1 });
-    expect(shouldNotifyAfterCancel(result)).toBe(true);
-  });
-  it("skips the email sweep when nobody moved up", () => {
-    expect(shouldNotifyAfterCancel(parseCancelRpc({ status: "unregistered", promoted: 0 }))).toBe(false);
-  });
-  it("runs the (idempotent) sweep when the count isn't reported", () => {
-    const result = parseCancelRpc({ status: "unregistered" });
-    expect(result.promoted).toBeNull();
-    expect(shouldNotifyAfterCancel(result)).toBe(true);
-  });
-  it("never notifies for closed / failed cancels", () => {
-    expect(shouldNotifyAfterCancel(parseCancelRpc({ status: "closed" }))).toBe(false);
-    expect(parseCancelRpc({ status: "weird" }).status).toBe("error");
-    expect(shouldNotifyAfterCancel(parseCancelRpc(undefined))).toBe(false);
   });
 });
 

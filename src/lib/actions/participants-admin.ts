@@ -1,59 +1,41 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refresh } from "next/cache";
 
-import { GENERIC_ERROR, type ActionResult } from "@/lib/action-result";
+import type { Admin } from "@/db/access";
+import { eventPeople } from "@/db/events";
+import { getProfile, memberList } from "@/db/members";
+import * as points from "@/db/points";
+import * as db from "@/db/registrations";
+import { GENERIC_ERROR, orElse, type ActionResult } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { notifyPromotions } from "@/lib/event-emails";
-import { memberSearchOr, memberSearchWords } from "@/lib/members";
+import { compareMembers, memberMatches, memberSearchWords } from "@/lib/members";
 import { displayName, type RegistrationStatus } from "@/lib/participants";
 
 /**
  * Admin participant management for one event: register a member (or put
  * them on the waitlist), remove a registration, move between confirmed and
  * waitlist, check in by hand and undo a check-in. Every action re-checks
- * requireAdmin() and runs one service-role-only database function
- * (supabase/migrations/0014), which does the work in a single transaction
- * and records the admin in the audit columns. Results feed <ActionForm> /
+ * requireAdmin() and runs one function of src/db, which does the work all or
+ * nothing and records the admin in the audit columns. Nothing here clears
+ * the page cache: free places are asked for when a page opens, and the
+ * leaderboards follow within their usual minutes. Results feed <ActionForm> /
  * useRunAction() toasts.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Admin = Awaited<ReturnType<typeof requireAdmin>>["admin"];
-type RpcResult = { status?: string; registration_status?: RegistrationStatus; position?: number | null; points?: number; points_removed?: number; promoted?: number };
-
 function validIds(...ids: string[]): boolean {
   return ids.every((id) => UUID_RE.test(id));
 }
 
-async function memberName(admin: Admin, profileId: string): Promise<string> {
-  const { data } = await admin.from("profiles").select("first_name, last_name").eq("id", profileId).maybeSingle();
-  return displayName(data ?? null);
+async function memberName(as: Admin, profileId: string): Promise<string> {
+  return displayName(await getProfile(as, profileId));
 }
 
-/** Pages that show participants, counts, points or the member. */
-async function revalidateParticipantPaths(admin: Admin, eventId: string, profileId: string) {
-  revalidatePath(`/admin/events/${eventId}`);
-  revalidatePath("/admin/events");
-  revalidatePath("/admin");
-  revalidatePath(`/admin/members/${profileId}`);
-  revalidatePath("/admin/members");
-  // Leaderboards (points, events attended) and the public event page.
-  revalidatePath("/");
-  revalidatePath("/community");
-  const { data } = await admin.from("events").select("slug").eq("id", eventId).maybeSingle();
-  if (data?.slug) revalidatePath(`/events/${data.slug}`);
-}
-
-async function rpc(admin: Admin, fn: string, args: Record<string, unknown>): Promise<RpcResult | null> {
-  const { data, error } = await admin.rpc(fn, args);
-  if (error) {
-    console.error(`${fn} failed:`, error.code, error.message);
-    return null;
-  }
-  return (data ?? {}) as RpcResult;
-}
+/** What a database function answered; null when it failed. */
+const answerOf = <T>(answer: Promise<T>, what: string): Promise<T | null> => orElse(answer, null, what);
 
 const NOT_FOUND = "That event or member doesn't exist any more.";
 
@@ -67,15 +49,10 @@ export async function adminRegisterMember(
   profileId: string,
   options: { confirm?: boolean; checkIn?: boolean } = {},
 ): Promise<ActionResult> {
-  const { admin, user } = await requireAdmin();
+  const { admin } = await requireAdmin();
   if (!validIds(eventId, profileId)) return { ok: false, error: NOT_FOUND };
 
-  const result = await rpc(admin, "admin_register_member", {
-    p_event_id: eventId,
-    p_profile_id: profileId,
-    p_admin_id: user.id,
-    p_confirm: Boolean(options.confirm),
-  });
+  const result = await answerOf(db.adminRegisterMember(admin, eventId, profileId, Boolean(options.confirm)), "adminRegisterMember");
   if (!result) return { ok: false, error: GENERIC_ERROR };
 
   const name = await memberName(admin, profileId);
@@ -100,16 +77,12 @@ export async function adminRegisterMember(
       : `${name} registered`;
 
   if (options.checkIn) {
-    const checkIn = await rpc(admin, "admin_check_in", {
-      p_event_id: eventId,
-      p_profile_id: profileId,
-      p_admin_id: user.id,
-    });
+    const checkIn = await answerOf(points.adminCheckIn(admin, eventId, profileId), "adminCheckIn");
     if (checkIn?.status === "checked_in") message = `${name} registered and checked in`;
     else if (checkIn?.status === "not_started") message += " (check-in opens on the event day)";
   }
 
-  await revalidateParticipantPaths(admin, eventId, profileId);
+  refresh();
   return { ok: true, message };
 }
 
@@ -118,16 +91,13 @@ export async function adminCancelRegistration(eventId: string, profileId: string
   const { admin } = await requireAdmin();
   if (!validIds(eventId, profileId)) return { ok: false, error: NOT_FOUND };
 
-  const result = await rpc(admin, "admin_cancel_registration", {
-    p_event_id: eventId,
-    p_profile_id: profileId,
-  });
+  const result = await answerOf(db.adminCancelRegistration(admin, eventId, profileId), "adminCancelRegistration");
   if (!result) return { ok: false, error: GENERIC_ERROR };
   if (result.status === "not_registered") return { ok: false, error: "They weren't registered." };
 
   const promoted = result.promoted ?? 0;
   if (promoted > 0) await notifyPromotions(eventId);
-  await revalidateParticipantPaths(admin, eventId, profileId);
+  refresh();
   const name = await memberName(admin, profileId);
   return {
     ok: true,
@@ -148,11 +118,7 @@ export async function adminSetRegistrationStatus(
     return { ok: false, error: NOT_FOUND };
   }
 
-  const result = await rpc(admin, "admin_set_registration_status", {
-    p_event_id: eventId,
-    p_profile_id: profileId,
-    p_status: status,
-  });
+  const result = await answerOf(db.adminSetRegistrationStatus(admin, eventId, profileId, status), "adminSetRegistrationStatus");
   if (!result) return { ok: false, error: GENERIC_ERROR };
   // 0019: a waitlist move only makes sense when the event is full.
   if (result.status === "unlimited") {
@@ -166,7 +132,7 @@ export async function adminSetRegistrationStatus(
   // Confirming emails them; moving someone back can promote the next in line.
   const promoted = result.promoted ?? 0;
   if (status === "confirmed" || promoted > 0) await notifyPromotions(eventId);
-  await revalidateParticipantPaths(admin, eventId, profileId);
+  refresh();
   const name = await memberName(admin, profileId);
   return {
     ok: true,
@@ -181,20 +147,16 @@ export async function adminSetRegistrationStatus(
 
 /** Check a member in by hand (event day or later); awards the usual points. */
 export async function adminCheckIn(eventId: string, profileId: string): Promise<ActionResult> {
-  const { admin, user } = await requireAdmin();
+  const { admin } = await requireAdmin();
   if (!validIds(eventId, profileId)) return { ok: false, error: NOT_FOUND };
 
-  const result = await rpc(admin, "admin_check_in", {
-    p_event_id: eventId,
-    p_profile_id: profileId,
-    p_admin_id: user.id,
-  });
+  const result = await answerOf(points.adminCheckIn(admin, eventId, profileId), "adminCheckIn");
   if (!result) return { ok: false, error: GENERIC_ERROR };
 
   const name = await memberName(admin, profileId);
   switch (result.status) {
     case "checked_in":
-      await revalidateParticipantPaths(admin, eventId, profileId);
+      refresh();
       return {
         ok: true,
         message: result.points ? `${name} checked in (+${result.points} pts)` : `${name} checked in`,
@@ -213,14 +175,11 @@ export async function adminUndoCheckIn(eventId: string, profileId: string): Prom
   const { admin } = await requireAdmin();
   if (!validIds(eventId, profileId)) return { ok: false, error: NOT_FOUND };
 
-  const result = await rpc(admin, "admin_undo_check_in", {
-    p_event_id: eventId,
-    p_profile_id: profileId,
-  });
+  const result = await answerOf(points.adminUndoCheckIn(admin, eventId, profileId), "adminUndoCheckIn");
   if (!result) return { ok: false, error: GENERIC_ERROR };
   if (result.status !== "undone") return { ok: false, error: "They weren't checked in." };
 
-  await revalidateParticipantPaths(admin, eventId, profileId);
+  refresh();
   const name = await memberName(admin, profileId);
   return {
     ok: true,
@@ -250,33 +209,15 @@ export async function searchMembers(query: string, eventId?: string): Promise<Me
   const words = memberSearchWords(String(query ?? "").slice(0, 60));
   if (words.join("").length < 2) return [];
 
-  let search = admin.rpc("admin_members");
-  for (const or of memberSearchOr(words)) search = search.or(or);
-  const { data, error } = await search.order("first_name").limit(10);
-  if (error) {
-    console.error("searchMembers failed:", error.code, error.message);
-    return [];
-  }
-
-  const rows = (data ?? []) as {
-    id: string;
-    first_name: string | null;
-    last_name: string | null;
-    avatar_url: string | null;
-    email: string | null;
-  }[];
+  const all = await orElse(memberList(admin), [], "searchMembers");
+  const rows = all
+    .filter((row) => memberMatches(row, words))
+    .sort(compareMembers("name"))
+    .slice(0, 10);
 
   const registrations = new Map<string, RegistrationStatus>();
   if (eventId && UUID_RE.test(eventId) && rows.length) {
-    const { data: regs } = await admin
-      .from("event_registrations")
-      .select("profile_id, status")
-      .eq("event_id", eventId)
-      .in(
-        "profile_id",
-        rows.map((r) => r.id),
-      );
-    for (const r of regs ?? []) registrations.set(r.profile_id, (r.status ?? "confirmed") as RegistrationStatus);
+    for (const r of (await eventPeople(admin, eventId)).registrations) registrations.set(r.profile_id, r.status);
   }
 
   return rows.map((r) => ({

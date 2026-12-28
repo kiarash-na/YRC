@@ -12,14 +12,10 @@ import {
   isEventOver,
   MEMBER_CSV_HEADER,
   memberCsvRow,
-  memberFilterConditions,
   membersHref,
-  memberSearchOr,
   memberSearchWords,
-  memberSortOrder,
-  pageRange,
   parseMembersQuery,
-  waitlistPositions,
+  selectMembers,
   type BookingEvent,
   type MemberRow,
 } from "@/lib/members";
@@ -84,50 +80,68 @@ describe("member search", () => {
     expect(memberSearchWords("anna@example.com")).toEqual(["anna@example", "com"]);
     expect(memberSearchWords("one two three four five")).toHaveLength(4);
   });
-
-  it("builds one .or() per word over name, email and city", () => {
-    expect(memberSearchOr(["ana"])).toEqual([
-      "first_name.ilike.*ana*,last_name.ilike.*ana*,email.ilike.*ana*,city.ilike.*ana*",
-    ]);
-    expect(memberSearchOr([])).toEqual([]);
-    for (const or of memberSearchOr(memberSearchWords("x),id.eq.1"))) {
-      expect(or).not.toMatch(/[()]/);
-    }
-  });
 });
 
-describe("filters and sort", () => {
+describe("search, filters and sort", () => {
   const now = new Date("2026-12-03T12:00:00Z");
+  const make = (id: string, more: Partial<MemberRow> = {}): MemberRow => ({
+    id,
+    first_name: id,
+    last_name: null,
+    avatar_url: null,
+    city: null,
+    country: null,
+    created_at: "2026-11-01T10:00:00.000000Z",
+    leaderboard_opt_out: false,
+    strava_athlete_id: null,
+    email: null,
+    last_sign_in_at: null,
+    banned_until: null,
+    is_admin: false,
+    total_points: 0,
+    registrations: 0,
+    check_ins: 0,
+    last_check_in_at: null,
+    ...more,
+  });
+  const ids = (rows: MemberRow[], query: Partial<Parameters<typeof selectMembers>[1]>) =>
+    selectMembers(rows, { q: "", filter: "all", sort: "name", ...query }, now).map((r) => r.id);
 
-  it("maps each filter to conditions", () => {
-    expect(memberFilterConditions("all", now)).toEqual([]);
-    expect(memberFilterConditions("email", now)).toEqual([{ op: "not_null", column: "email" }]);
-    expect(memberFilterConditions("strava", now)).toEqual([{ op: "not_null", column: "strava_athlete_id" }]);
-    expect(memberFilterConditions("no-strava", now)).toEqual([{ op: "is_null", column: "strava_athlete_id" }]);
-    expect(memberFilterConditions("blocked", now)).toEqual([
-      { op: "gt", column: "banned_until", value: "2026-12-03T12:00:00.000Z" },
-    ]);
-    expect(memberFilterConditions("admins", now)).toEqual([{ op: "eq", column: "is_admin", value: true }]);
-    expect(memberFilterConditions("hidden", now)).toEqual([
-      { op: "eq", column: "leaderboard_opt_out", value: true },
-    ]);
+  it("wants every word in the name, email or city, in any case and script", () => {
+    const rows = [
+      make("a", { first_name: "Özlem", last_name: "Ärger", city: "Berlin" }),
+      make("b", { first_name: "Анна", email: "anna@example.test" }),
+    ];
+    expect(ids(rows, { q: "özlem BERLIN" })).toEqual(["a"]);
+    expect(ids(rows, { q: "анна" })).toEqual(["b"]);
+    expect(ids(rows, { q: "anna berlin" })).toEqual([]);
+    expect(ids(rows, { q: "x),id.eq.1" })).toEqual([]);
   });
 
-  it("maps each sort to columns, always ending with the id", () => {
-    expect(memberSortOrder("newest").map((o) => o.column)).toEqual(["created_at", "id"]);
-    expect(memberSortOrder("name").map((o) => o.column)).toEqual(["first_name", "last_name", "id"]);
-    expect(memberSortOrder("points")[0]).toEqual({ column: "total_points", ascending: false });
-    expect(memberSortOrder("last-check-in")[0]).toEqual({
-      column: "last_check_in_at",
-      ascending: false,
-      nullsFirst: false,
-    });
+  it("knows each filter", () => {
+    const rows = [
+      make("email", { email: "a@example.test" }),
+      make("strava", { strava_athlete_id: 1 }),
+      make("blocked", { banned_until: "2026-12-04T00:00:00.000000Z" }),
+      make("free-again", { banned_until: "2026-12-01T00:00:00.000000Z" }),
+      make("admins", { is_admin: true }),
+      make("hidden", { leaderboard_opt_out: true }),
+    ];
+    for (const filter of ["email", "strava", "blocked", "admins", "hidden"] as const) expect(ids(rows, { filter })).toEqual([filter]);
+    expect(ids(rows, { filter: "no-strava" })).not.toContain("strava");
+    expect(ids(rows, { filter: "all" })).toHaveLength(6);
   });
 
-  it("computes page ranges", () => {
-    expect(pageRange(1)).toEqual({ from: 0, to: 49 });
-    expect(pageRange(3)).toEqual({ from: 100, to: 149 });
-    expect(pageRange(0)).toEqual({ from: 0, to: 49 });
+  it("sorts names like an alphabet, numbers and days from the top, ties by newest and id", () => {
+    const rows = [
+      make("1", { first_name: "Zoe", total_points: 5 }),
+      make("2", { first_name: "Özlem", total_points: 9, last_check_in_at: "2026-11-02T00:00:00.000000Z" }),
+      make("3", { first_name: "Otto", total_points: 5, created_at: "2026-11-09T10:00:00.000000Z" }),
+    ];
+    expect(ids(rows, { sort: "name" })).toEqual(["3", "2", "1"]);
+    expect(ids(rows, { sort: "points" })).toEqual(["2", "3", "1"]);
+    expect(ids(rows, { sort: "newest" })).toEqual(["3", "1", "2"]);
+    expect(ids(rows, { sort: "last-check-in" })).toEqual(["2", "3", "1"]);
   });
 });
 
@@ -214,7 +228,7 @@ describe("buildMemberBookings", () => {
   const { upcoming, past } = buildMemberBookings(
     [
       { event_id: "a", created_at: "2026-12-01T10:00:00Z", status: "confirmed", added_by: "admin-1", events: upcomingConfirmed },
-      { event_id: "b", created_at: "2026-12-01T11:00:00Z", status: "waitlisted", events: [upcomingWaitlisted] },
+      { event_id: "b", created_at: "2026-12-01T11:00:00Z", status: "waitlisted", waitlist_position: 2, events: [upcomingWaitlisted] },
       { event_id: "c", created_at: "2026-11-10T10:00:00Z", status: null, events: pastCheckedIn },
       { event_id: "d", created_at: "2026-11-11T10:00:00Z", status: "confirmed", events: pastNoShow },
       { event_id: "f", created_at: "2026-11-12T10:00:00Z", status: "waitlisted", events: pastMissed },
@@ -226,7 +240,6 @@ describe("buildMemberBookings", () => {
       { event_id: "e", checked_in_at: "2026-11-01T09:00:00Z", checked_in_by: "admin-2", events: pastWalkIn },
       { event_id: "g", checked_in_at: "2026-12-03T07:00:00Z", events: todayCheckedIn },
     ],
-    new Map([["b", 2]]),
     today,
   );
 
@@ -271,20 +284,3 @@ describe("buildMemberBookings", () => {
   });
 });
 
-describe("waitlistPositions", () => {
-  it("orders by created_at (microseconds), then id", () => {
-    const rows = [
-      { id: "b", event_id: "e1", profile_id: "me", created_at: "2026-12-01T10:00:00.000002+00:00" },
-      { id: "a", event_id: "e1", profile_id: "p1", created_at: "2026-12-01T10:00:00.000001+00:00" },
-      { id: "c", event_id: "e2", profile_id: "p2", created_at: "2026-12-01T09:00:00+00:00" },
-      { id: "a", event_id: "e2", profile_id: "me", created_at: "2026-12-01T09:00:00+00:00" },
-      { id: "x", event_id: "e3", profile_id: "p3", created_at: "2026-12-01T09:00:00+00:00" },
-    ];
-    expect(waitlistPositions(rows, "me")).toEqual(
-      new Map([
-        ["e1", 2],
-        ["e2", 1],
-      ]),
-    );
-  });
-});

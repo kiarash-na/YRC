@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { EventItem, EventSummary, PostSummary } from "@/lib/content-shared";
 
 // The DB loaders aren't called here — only their pure helpers.
-vi.mock("@/lib/supabase/public", () => ({ createPublicClient: () => ({}) }));
 const { splitWeekly, toEventSummary } = await import("@/lib/events-db");
 const { getAllTags, getPostsByTag } = await import("@/lib/posts-db");
 

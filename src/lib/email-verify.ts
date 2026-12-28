@@ -9,7 +9,7 @@ import { SYNTHETIC_EMAIL_RE } from "@/lib/participants";
  * route makes that address the account's auth email — so they get event
  * emails and can also sign in by email.
  *
- * Pure helpers (no Next / Supabase imports) so they are unit-tested in
+ * Pure helpers (no Next / database imports) so they are unit-tested in
  * tests/email-verify.test.ts. Server-side use only: the key comes from
  * server env vars.
  */
@@ -24,8 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const MAX_EMAIL_LENGTH = 254;
 
-// The WHATWG "valid email address" pattern — the same check Supabase Auth
-// runs on update — plus a dot in the domain. Anything we send a link to must
+// The WHATWG "valid email address" pattern — plus a dot in the domain. Anything we send a link to must
 // also be accepted when the link is opened.
 const EMAIL_RE =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -44,17 +43,10 @@ export function normalizeContactEmail(input: unknown): NormalizedEmail {
   return { ok: true, email };
 }
 
-/**
- * The HMAC key: EMAIL_VERIFY_SECRET, or — when unset — a key derived from the
- * service-role key (server-only; a fixed label keeps it distinct from any
- * other use of that key). Null when neither is configured.
- */
+/** The HMAC key, from EMAIL_VERIFY_SECRET. Null when it isn't set. */
 export function emailVerifyKey(env: Record<string, string | undefined> = process.env): Buffer | null {
   const secret = env.EMAIL_VERIFY_SECRET?.trim();
-  if (secret) return Buffer.from(secret, "utf8");
-  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!serviceKey) return null;
-  return createHmac("sha256", serviceKey).update("yrc:email-verify-key:v1").digest();
+  return secret ? Buffer.from(secret, "utf8") : null;
 }
 
 export interface EmailTokenPayload {
@@ -124,7 +116,7 @@ export type SendDecision =
 
 /**
  * Rate limit for verification emails. `previous` is what the member's
- * app_metadata.email_verify_sent_at holds (ISO timestamps of earlier sends;
+ * row holds in email_verify_sent_at (ISO timestamps of earlier sends;
  * anything unreadable is ignored). Allowed → `history` is the value to store
  * back (the last 24 hours plus this send).
  */

@@ -1,10 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
-import { Resend } from "resend";
+import { cookies, headers } from "next/headers";
 
+import { SERVER } from "@/db/access";
+import { deleteMember, getLogin, getProfile, memberRegistrations, noteVerifyMails, seats } from "@/db/members";
+import { promoteWaitlist } from "@/db/registrations";
+import { stravaKeys, type StravaKeys } from "@/db/strava";
 import { type ActionResult, GENERIC_ERROR } from "@/lib/action-result";
+import { currentMember } from "@/lib/current-member";
 import {
   EMAIL_VERIFY_TTL_MS,
   emailVerifyKey,
@@ -14,23 +18,18 @@ import {
   verifySendDecision,
 } from "@/lib/email-verify";
 import { notifyPromotions } from "@/lib/event-emails";
-import {
-  type AdminSeatRow,
-  type RegistrationEventRow,
-  berlinToday,
-  holdsAdminSeat,
-  upcomingConfirmedEvents,
-} from "@/lib/member-account";
+import { berlinToday, holdsAdminSeat, upcomingConfirmedEvents } from "@/lib/member-account";
 import { removeSubscriber } from "@/lib/newsletter";
 import { realEmail } from "@/lib/participants";
+import { mailWorks, resend } from "@/lib/resend";
 import { SITE_URL } from "@/lib/site";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { revokeStrava } from "@/lib/strava-login";
+import { NOT_CHECKED, passedTurnstile } from "@/lib/turnstile";
 
 /*
  * Member self-service on /profile/settings. Every action identifies the
- * member from their OWN session; the service role is used only for their own
- * records (auth user, Strava tokens, newsletter row) and the waitlist.
+ * member from their OWN session and touches only their own records (account,
+ * Strava keys, newsletter row) and the waitlist.
  */
 
 const SIGNED_OUT = "You're signed out. Sign in again and retry.";
@@ -47,13 +46,10 @@ function wait(seconds: number): string {
  * Email a verification link for a contact address. Only for members whose
  * account still has the Strava placeholder email; the link
  * (/profile/email/verify) makes the address their auth email. Rate-limited
- * per member (1 per minute, 5 per 24 hours, kept in app_metadata).
+ * per member (1 per minute, 5 per 24 hours, kept in their user row).
  */
 export async function sendEmailVerification(formData: FormData): Promise<ActionResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) return { ok: false, error: SIGNED_OUT };
   if (realEmail(user.email)) {
     return { ok: false, error: "Your account already has an email address." };
@@ -62,9 +58,12 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
   const parsed = normalizeContactEmail(formData.get("email"));
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
+  if (!(await passedTurnstile(String(formData.get("turnstile") ?? ""), (await headers()).get("cf-connecting-ip")))) {
+    return { ok: false, error: NOT_CHECKED };
+  }
+
   const key = emailVerifyKey();
-  const resendKey = process.env.RESEND_API_KEY;
-  if (!key || !resendKey) {
+  if (!key || !(await mailWorks())) {
     console.error("sendEmailVerification: RESEND_API_KEY or the verification key is not set.");
     return {
       ok: false,
@@ -73,7 +72,7 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
   }
 
   const now = Date.now();
-  const decision = verifySendDecision(user.app_metadata?.email_verify_sent_at, now);
+  const decision = verifySendDecision((await getLogin(user.as, user.id))?.email_verify_sent_at, now);
   if (!decision.allowed) {
     return {
       ok: false,
@@ -85,12 +84,10 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
   }
 
   // Count the send before making it: a failing send still uses up a slot.
-  const admin = createAdminClient();
-  const { error: recordError } = await admin.auth.admin.updateUserById(user.id, {
-    app_metadata: { email_verify_sent_at: decision.history },
-  });
-  if (recordError) {
-    console.error("sendEmailVerification record failed:", recordError.status, recordError.code);
+  try {
+    await noteVerifyMails(user.as, decision.history);
+  } catch (error) {
+    console.error("sendEmailVerification record failed:", error);
     return { ok: false, error: GENERIC_ERROR };
   }
 
@@ -102,7 +99,7 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
   const { subject, html, text } = renderVerifyEmail({ url, email: parsed.email });
 
   try {
-    const { error } = await new Resend(resendKey).emails.send({
+    const { error } = await resend("confirm-address").emails.send({
       from: process.env.EVENT_EMAIL_FROM || DEFAULT_FROM,
       to: parsed.email,
       subject,
@@ -124,42 +121,6 @@ export async function sendEmailVerification(formData: FormData): Promise<ActionR
   };
 }
 
-interface StravaTokenRow {
-  access_token: string;
-  refresh_token: string;
-  expires_at: string;
-}
-
-/** Revoke our Strava access (best effort, never throws). */
-async function deauthorizeStrava(tokens: StravaTokenRow): Promise<void> {
-  try {
-    let accessToken = tokens.access_token;
-    if (!(Date.parse(tokens.expires_at) > Date.now() + 60_000)) {
-      const res = await fetch("https://www.strava.com/oauth/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          client_id: process.env.STRAVA_CLIENT_ID,
-          client_secret: process.env.STRAVA_CLIENT_SECRET,
-          grant_type: "refresh_token",
-          refresh_token: tokens.refresh_token,
-        }),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) throw new Error(`token refresh answered ${res.status}`);
-      accessToken = ((await res.json()) as { access_token: string }).access_token;
-    }
-    const res = await fetch("https://www.strava.com/oauth/deauthorize", {
-      method: "POST",
-      body: new URLSearchParams({ access_token: accessToken }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) throw new Error(`deauthorize answered ${res.status}`);
-  } catch (error) {
-    console.error("deleteMyAccount: Strava deauthorization failed:", (error as Error).message);
-  }
-}
-
 /** Remove the member's newsletter subscription (best effort, never throws). */
 async function leaveNewsletter(email: string): Promise<void> {
   try {
@@ -171,7 +132,7 @@ async function leaveNewsletter(email: string): Promise<void> {
 
 /**
  * Delete the signed-in member's account. Refused for admin seat holders (the
- * same broad rule as the admin deleteMember). Removing the auth user
+ * same broad rule as the admin deleteMember). Removing the user
  * cascades to the profile, Strava tokens, points, registrations and
  * check-ins; afterwards Strava access is revoked, the newsletter subscription
  * removed, freed spots go to the waitlist, and the session cookies are
@@ -182,78 +143,56 @@ export async function deleteMyAccount(confirmation: string): Promise<ActionResul
     return { ok: false, error: 'Type "DELETE" to confirm.' };
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) return { ok: false, error: SIGNED_OUT };
 
-  const admin = createAdminClient();
-  const [profileRes, seatsRes, registrationsRes, tokensRes] = await Promise.all([
-    supabase.from("profiles").select("strava_athlete_id").eq("id", user.id).maybeSingle(),
-    admin.from("admins").select("email, strava_athlete_id"),
-    supabase
-      .from("event_registrations")
-      .select("*, events(id, slug, is_past, event_date, end_date)")
-      .eq("profile_id", user.id),
-    admin
-      .from("strava_tokens")
-      .select("access_token, refresh_token, expires_at")
-      .eq("profile_id", user.id)
-      .maybeSingle(),
-  ]);
-  for (const [what, res] of [
-    ["profile", profileRes],
-    ["seats", seatsRes],
-    ["registrations", registrationsRes],
-  ] as const) {
-    if (res.error) {
-      console.error(`deleteMyAccount: reading ${what} failed:`, res.error.code, res.error.message);
-      return { ok: false, error: GENERIC_ERROR };
+  let freed: { id: string }[];
+  let keys: StravaKeys | null;
+  try {
+    const [profile, seatRows, registrations, stored] = await Promise.all([
+      getProfile(user.as, user.id),
+      seats(SERVER),
+      memberRegistrations(user.as, user.id),
+      stravaKeys(SERVER, user.id),
+    ]);
+    if (holdsAdminSeat(seatRows, { athleteId: profile?.strava_athlete_id, email: user.email })) {
+      return {
+        ok: false,
+        error:
+          "You hold an admin seat, so this account can't be deleted here. Hand the seat over under Admin → Admins first.",
+      };
     }
+    freed = upcomingConfirmedEvents(registrations, berlinToday());
+    keys = stored;
+  } catch (error) {
+    console.error("deleteMyAccount: reading failed:", error);
+    return { ok: false, error: GENERIC_ERROR };
   }
 
-  const seats = (seatsRes.data ?? []) as AdminSeatRow[];
-  if (holdsAdminSeat(seats, { athleteId: profileRes.data?.strava_athlete_id, email: user.email })) {
-    return {
-      ok: false,
-      error:
-        "You hold an admin seat, so this account can't be deleted here. Hand the seat over under Admin → Admins first.",
-    };
-  }
-
-  const freedEvents = upcomingConfirmedEvents(
-    (registrationsRes.data ?? []) as RegistrationEventRow[],
-    berlinToday(),
-  );
-  const email = realEmail(user.email);
-
-  const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
-  if (deleteError) {
-    console.error("deleteMyAccount failed:", deleteError.status, deleteError.code);
+  try {
+    if (!(await deleteMember(user.as, user.id))) throw new Error("no such account");
+  } catch (error) {
+    console.error("deleteMyAccount failed:", error);
     return { ok: false, error: "Couldn't delete your account. Try again, or contact us." };
   }
 
   // The account is gone. Everything below is best effort.
-  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
   const cookieStore = await cookies();
   for (const { name } of cookieStore.getAll()) {
-    if (/^sb-.+-auth-token/.test(name)) cookieStore.delete(name);
+    if (!name.includes("yrc.session_token")) continue;
+    cookieStore.set(name, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: name.startsWith("__Secure-") });
   }
 
-  await Promise.all([
-    tokensRes.data ? deauthorizeStrava(tokensRes.data as StravaTokenRow) : undefined,
-    email ? leaveNewsletter(email) : undefined,
-  ]);
+  const email = realEmail(user.email);
+  await Promise.all([keys && revokeStrava(keys), email && leaveNewsletter(email)]);
 
-  for (const event of freedEvents) {
-    const { error } = await admin.rpc("promote_waitlist", { p_event_id: event.id });
-    if (error) {
-      console.error("deleteMyAccount: promote_waitlist failed:", error.code, error.message);
-    } else {
+  for (const event of freed) {
+    try {
+      await promoteWaitlist(SERVER, event.id);
       await notifyPromotions(event.id);
+    } catch (error) {
+      console.error("deleteMyAccount: moving the waitlist up failed:", error);
     }
-    revalidatePath(`/events/${event.slug}`);
   }
 
   // Names and points show on the public leaderboards.

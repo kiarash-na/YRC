@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isOn } from "@/db/switches";
 import { agentUploadsIn, withMovedPaths, type MediaFields } from "@/lib/media-folders";
 
 /**
@@ -12,9 +13,10 @@ import { agentUploadsIn, withMovedPaths, type MediaFields } from "@/lib/media-fo
 
 const API = "https://api.imagekit.io/v1";
 
-function authHeader(): string | null {
+/** Null while the switch `imagekit_writes` is off: then nothing is moved or uploaded. */
+async function authHeader(): Promise<string | null> {
   const key = process.env.IMAGEKIT_PRIVATE_KEY;
-  return key ? `Basic ${Buffer.from(`${key}:`).toString("base64")}` : null;
+  return key && (await isOn("imagekit_writes")) ? `Basic ${Buffer.from(`${key}:`).toString("base64")}` : null;
 }
 
 /** Make sure a folder exists (ImageKit answers an error when it already does). */
@@ -36,7 +38,7 @@ async function ensureFolder(folder: string, auth: string): Promise<void> {
  */
 export async function moveFiles(paths: readonly string[], folder: string): Promise<Map<string, string>> {
   const moved = new Map<string, string>();
-  const auth = authHeader();
+  const auth = await authHeader();
   const unique = [...new Set(paths)].filter((p) => p && !p.startsWith(`${folder}/`));
   if (!auth || unique.length === 0) return moved;
   await ensureFolder(folder, auth);
@@ -73,6 +75,7 @@ export async function fileUploads<T extends MediaFields>(
 }
 
 export class MediaLibraryError extends Error {}
+export const UPLOADS_OFF = "Uploads to the media library are switched off here.";
 
 /**
  * Upload a file the server made (e.g. a rendered design) into `folder`.
@@ -84,8 +87,8 @@ export async function uploadFile(
   folder: string,
   { tags = [] as string[] } = {},
 ): Promise<{ path: string; width?: number; height?: number }> {
-  const auth = authHeader();
-  if (!auth) throw new MediaLibraryError("IMAGEKIT_PRIVATE_KEY is not set on the server.");
+  const auth = await authHeader();
+  if (!auth) throw new MediaLibraryError(UPLOADS_OFF);
   const form = new FormData();
   form.set("file", new Blob([bytes as Uint8Array<ArrayBuffer>]), fileName);
   form.set("fileName", fileName);

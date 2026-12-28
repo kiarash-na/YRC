@@ -7,49 +7,31 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { WhatsAppCommunityCard } from "@/components/whatsapp-community";
+import { getProfile, memberAttendance, memberPoints } from "@/db/members";
+import { totalPoints as getTotalPoints } from "@/db/points";
 import { formatDate } from "@/lib/content-shared";
-import { ledgerEntryView, type LedgerEntryInput } from "@/lib/points-ledger";
-import { createClient } from "@/lib/supabase/server";
+import { currentMember } from "@/lib/current-member";
+import { ledgerEntryView } from "@/lib/points-ledger";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "My Profile — YRC",
 };
 
-interface AttendanceRow {
-  checked_in_at: string;
-  events: { title: string; slug: string; event_date: string; city: string } | null;
-}
-
 export default async function ProfilePage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) redirect("/login?next=/profile");
 
-  const [{ data: profile }, { data: scoreRow }, { data: attendance }, { data: ledger }] = await Promise.all([
-    supabase.from("profiles").select("*").eq("id", user.id).single(),
-    supabase.from("profile_scores").select("total_points").eq("profile_id", user.id).maybeSingle(),
-    supabase
-      .from("event_attendance")
-      .select("checked_in_at, events(title, slug, event_date, city)")
-      .eq("profile_id", user.id)
-      .order("checked_in_at", { ascending: false }),
-    // Own ledger rows only (RLS score_entries_select_own), newest first.
-    supabase
-      .from("score_entries")
-      .select("id, action_key, points, note, created_at, events(title)")
-      .eq("profile_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(20),
+  const [profile, totalPoints, visits, ledger] = await Promise.all([
+    getProfile(user.as, user.id),
+    getTotalPoints(user.as, user.id),
+    memberAttendance(user.as, user.id),
+    memberPoints(user.as, user.id, 20),
   ]);
 
   if (!profile) redirect("/login?error=profile");
 
-  const totalPoints = scoreRow?.total_points ?? 0;
-  const visits = (attendance ?? []) as unknown as AttendanceRow[];
-  const pointsHistory = ((ledger ?? []) as LedgerEntryInput[]).map((entry) => ledgerEntryView(entry));
+  const pointsHistory = ledger.map((entry) => ledgerEntryView(entry));
   const fullName = [profile.first_name, profile.last_name].filter(Boolean).join(" ") || "YRC Member";
   const initials = [profile.first_name, profile.last_name]
     .filter(Boolean)

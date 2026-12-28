@@ -1,7 +1,8 @@
 import { createWorkersCacheConfig } from "@vinext/cloudflare/cache/config";
-import { bindings, defineConfig, defineWorker } from "cf/config";
+import { bindings, defineConfig, defineWorker, triggers } from "cf/config";
 
 import { IS_MAIN_BUILD } from "./build-target.ts";
+import { SCHEDULES } from "./worker/schedules.ts";
 
 const cache = await createWorkersCacheConfig();
 
@@ -21,6 +22,7 @@ export default defineConfig({
     compatibilityDate: "2026-12-24",
     workersDev: true,
     previewUrls: false,
+    triggers: IS_MAIN_BUILD ? Object.values(SCHEDULES).map((schedule) => triggers.scheduled({ schedule })) : [],
     // No `placement`: with it the page cache stored nothing.
     observability: {
       enabled: true,

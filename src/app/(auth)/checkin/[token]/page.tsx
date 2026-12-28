@@ -9,8 +9,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { eventForCheckin, type CheckinEvent } from "@/db/points";
 import { formatDate } from "@/lib/content-shared";
-import { createClient } from "@/lib/supabase/server";
+import { currentMember } from "@/lib/current-member";
 
 export const metadata: Metadata = {
   title: "Event Check-in — YRC",
@@ -30,20 +31,8 @@ export default async function CheckInPage({
 }) {
   const { token } = await params;
 
-  let event: {
-    title: string;
-    slug: string;
-    event_date: string;
-    location: string;
-    city: string;
-    window_status?: "not_started" | "active" | "ended";
-  } | null = null;
-
-  if (UUID_RE.test(token)) {
-    const supabase = await createClient();
-    const { data } = await supabase.rpc("get_event_for_checkin", { qr_token: token });
-    event = data;
-  }
+  const user = UUID_RE.test(token) ? await currentMember() : null;
+  const event: CheckinEvent | null = user ? await eventForCheckin(user.as, token) : null;
 
   return (
     <div className="w-full max-w-[380px]">

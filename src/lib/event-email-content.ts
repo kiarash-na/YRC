@@ -222,9 +222,6 @@ export interface EmailEvent {
   is_past: boolean;
 }
 
-export const EMAIL_EVENT_COLUMNS =
-  "id, slug, title, event_date, end_date, start_time, duration_minutes, meeting_point, location, city, what_to_bring, route_gpx_path, is_past";
-
 export interface EmailContent {
   subject: string;
   /** Plain-text format, see the file header. */

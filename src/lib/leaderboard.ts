@@ -1,15 +1,14 @@
 import { unstable_cache } from "next/cache";
 
-import { createPublicClient } from "@/lib/supabase/public";
+import * as db from "@/db/points";
 
 /**
- * YRC Strides leaderboard data layer — reads via the public SECURITY DEFINER
- * RPCs (get_leaderboard / get_community_stats), which already exclude
- * opted-out and zero-activity members. Never throws: a missing/unreachable
- * Supabase yields an empty board ([] or null) so pages degrade gracefully.
+ * YRC Strides leaderboard data layer. The numbers (src/db/points.ts) already
+ * leave out members who opted out or have nothing to show. Never throws: a
+ * database that doesn't answer yields an empty board ([] or null).
  *
  * Both readers are wrapped in unstable_cache (5 min) so the /community board
- * and the homepage strip share one cache across requests and deployments.
+ * and the homepage strip share one cache.
  */
 
 export interface LeaderboardEntry {
@@ -25,71 +24,26 @@ export interface CommunityStats {
   totalCheckins: number;
 }
 
-interface LeaderboardRow {
-  first_name: string | null;
-  avatar_url: string | null;
-  total_points: number;
-  events_attended: number;
-}
-
-interface CommunityStatsRow {
-  members: number;
-  total_strides: number;
-  total_checkins: number;
-}
-
-function configured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-  );
-}
-
 async function fetchLeaderboard(limit: number): Promise<LeaderboardEntry[]> {
-  if (!configured()) return []; // Supabase not configured yet (e.g. fresh preview env)
   try {
-    const { data, error } = await createPublicClient().rpc("get_leaderboard", {
-      limit_count: limit,
-    });
-
-    if (error) {
-      console.error("Failed to load leaderboard from Supabase:", error.message);
-      return [];
-    }
-    return ((data as LeaderboardRow[] | null) ?? []).map((row) => ({
+    return (await db.leaderboard(limit)).map((row) => ({
       firstName: row.first_name?.trim() || "YRC member",
       avatarUrl: row.avatar_url,
-      totalPoints: Number(row.total_points),
-      eventsAttended: Number(row.events_attended),
+      totalPoints: row.total_points,
+      eventsAttended: row.events_attended,
     }));
   } catch (error) {
-    console.error("Failed to load leaderboard from Supabase:", error);
+    console.error("Failed to load the leaderboard:", error);
     return [];
   }
 }
 
 async function fetchCommunityStats(): Promise<CommunityStats | null> {
-  if (!configured()) return null;
   try {
-    const { data, error } = await createPublicClient().rpc(
-      "get_community_stats",
-    );
-
-    if (error) {
-      console.error("Failed to load community stats from Supabase:", error.message);
-      return null;
-    }
-    // A table-returning RPC comes back as a one-element array.
-    const rows = (data as CommunityStatsRow[] | null) ?? [];
-    const row = Array.isArray(rows) ? rows[0] : rows;
-    if (!row) return null;
-    return {
-      members: Number(row.members),
-      totalStrides: Number(row.total_strides),
-      totalCheckins: Number(row.total_checkins),
-    };
+    const row = await db.communityStats();
+    return { members: row.members, totalStrides: row.total_strides, totalCheckins: row.total_checkins };
   } catch (error) {
-    console.error("Failed to load community stats from Supabase:", error);
+    console.error("Failed to load community stats:", error);
     return null;
   }
 }

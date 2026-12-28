@@ -1,28 +1,15 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 
+import { setContactEmail } from "@/db/members";
+import { currentMember } from "@/lib/current-member";
 import { emailVerifyKey, normalizeContactEmail, verifyEmailToken } from "@/lib/email-verify";
 import { realEmail } from "@/lib/participants";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
 
 /** Outcome codes shown by /profile/settings (`?email_error=`). */
 type VerifyError = "invalid" | "expired" | "wrong_user" | "already_set" | "taken" | "failed";
 
 function done(error?: VerifyError): never {
   redirect(error ? `/profile/settings?email_error=${error}#email` : "/profile/settings?email=verified#email");
-}
-
-/** Whether another account already signs in with `email` (Auth admin API, paged). */
-async function emailTakenByOther(admin: SupabaseClient, email: string, userId: string): Promise<boolean> {
-  const perPage = 1000;
-  for (let page = 1; page <= 50; page += 1) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
-    if (error) return false;
-    if (data.users.some((u) => u.id !== userId && u.email?.toLowerCase() === email)) return true;
-    if (data.users.length < perPage) return false;
-  }
-  return false;
 }
 
 /**
@@ -37,10 +24,7 @@ async function emailTakenByOther(admin: SupabaseClient, email: string, userId: s
 export async function GET(request: Request) {
   const token = new URL(request.url).searchParams.get("token") ?? "";
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) {
     redirect(`/login?next=${encodeURIComponent(`/profile/email/verify?token=${encodeURIComponent(token)}`)}`);
   }
@@ -59,21 +43,14 @@ export async function GET(request: Request) {
   const current = realEmail(user.email);
   if (current) done(current.toLowerCase() === parsed.email ? undefined : "already_set");
 
-  const admin = createAdminClient();
-  const { error } = await admin.auth.admin.updateUserById(user.id, {
-    email: parsed.email,
-    email_confirm: true,
-  });
-  if (error) {
-    // Depending on the Auth version a taken address is a 422 email_exists or
-    // a bare 500 (unique index) — look it up before blaming the server.
-    const taken =
-      error.code === "email_exists" ||
-      /already (been )?registered/i.test(error.message) ||
-      (await emailTakenByOther(admin, parsed.email, user.id));
-    if (!taken) console.error("verify email update failed:", error.status, error.code);
-    done(taken ? "taken" : "failed");
+  let outcome: Awaited<ReturnType<typeof setContactEmail>> | "failed";
+  try {
+    outcome = await setContactEmail(user.as, parsed.email);
+  } catch (error) {
+    console.error("verify email update failed:", error);
+    outcome = "failed";
   }
+  if (outcome !== "ok") done(outcome);
 
   done();
 }

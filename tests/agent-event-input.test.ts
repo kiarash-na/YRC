@@ -468,7 +468,7 @@ describe("agentInstructions", () => {
   const now = new Date("2026-12-19T10:00:00Z"); // a Saturday
 
   it("gives today, a weekday calendar and the body template", () => {
-    const text = agentInstructions({ now, vision: true });
+    const text = agentInstructions({ now });
     expect(text).toContain("Today is Saturday, 19 December 2026 (2026-12-19)");
     expect(text).toContain("- Mon 14 Dec = 2026-12-14 · Tue 15 Dec = 2026-12-15");
     expect(text).toContain("Sat 16 Jan = 2027-01-16");
@@ -476,9 +476,5 @@ describe("agentInstructions", () => {
     expect(text).toContain("Attached files:");
     expect(text).toContain("You can see the attached photos");
     expect(text).toContain("race, training, social, camp, community-run, long-run, drills, swim, trail");
-  });
-
-  it("tells a model without vision to rely on the list", () => {
-    expect(agentInstructions({ now, vision: false })).toContain("This model can't see images");
   });
 });

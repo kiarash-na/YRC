@@ -1,36 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createClient } from "@supabase/supabase-js";
 
 /**
- * The event page's Register box for an anonymous visitor. Read-only: the
- * page renders live events, nothing is submitted, and the capacity states
- * come from intercepting the browser's get_event_availability call (the
- * widget refreshes the server-rendered counts on mount).
+ * The event page's Register box for an anonymous visitor. The
+ * capacity states come from intercepting /api/registrations, which the
+ * widget asks when the page opens.
  */
 
-interface UpcomingEvent {
-  id: string;
-  slug: string;
-  series_slug: string | null;
-}
-
-let oneOff: UpcomingEvent | undefined;
-let weekly: UpcomingEvent[] = [];
-
-test.beforeAll(async () => {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) return;
-  const { data } = await createClient(url, key, { auth: { persistSession: false } })
-    .from("events")
-    .select("id, slug, series_slug")
-    .eq("is_past", false)
-    .order("event_date", { ascending: true });
-  const events = (data ?? []) as UpcomingEvent[];
-  oneOff = events.find((e) => !e.series_slug);
-  const series = events.find((e) => e.series_slug)?.series_slug;
-  weekly = series ? events.filter((e) => e.series_slug === series) : [];
-});
+/** Invented events (sample-data/0002_events.sql). */
+const oneOff = "unlimited-social";
+const weeklyListing = /^\/events\/tuesday-intervals-\d{8}$/;
 
 const loginHref = (slug: string) => `/login?next=${encodeURIComponent(`/events/${slug}?register=1`)}`;
 
@@ -39,9 +17,9 @@ async function mockAvailability(
   page: Page,
   counts: (index: number) => { capacity: number | null; confirmed: number; waitlisted: number },
 ) {
-  await page.route("**/rest/v1/rpc/get_event_availability", async (route) => {
-    const ids: string[] = JSON.parse(route.request().postData() ?? "{}").p_event_ids ?? [];
-    await route.fulfill({ json: ids.map((id, i) => ({ event_id: id, ...counts(i) })) });
+  await page.route("**/api/registrations?*", async (route) => {
+    const ids = new URL(route.request().url()).searchParams.get("ids")!.split(",");
+    await route.fulfill({ json: { availability: Object.fromEntries(ids.map((id, i) => [id, counts(i)])), member: null } });
   });
 }
 
@@ -49,59 +27,54 @@ const cta = (page: Page) => page.locator("aside").getByRole("button", { name: /^
 
 test.describe("event registration (guest)", () => {
   test("Register sends a guest to login and back with the register flag", async ({ page }) => {
-    test.skip(!oneOff, "no upcoming one-off event");
-    const myRegistrations: string[] = [];
-    page.on("request", (request) => {
-      if (request.url().includes("/rpc/get_my_registrations")) myRegistrations.push(request.url());
-    });
-    await page.goto(`/events/${oneOff!.slug}`);
-    await expect(cta(page)).toHaveAttribute("href", loginHref(oneOff!.slug));
-    await page.waitForLoadState("networkidle");
-    expect(myRegistrations, "guests never ask for their registrations").toHaveLength(0);
+    const answer = page.waitForResponse("**/api/registrations?*");
+    await page.goto(`/events/${oneOff}`);
+    await expect(cta(page)).toHaveAttribute("href", loginHref(oneOff));
+    expect((await (await answer).json()).member, "guests get no registrations").toBeNull();
   });
 
   test("arriving with ?register=1 as a guest continues to login", async ({ page }) => {
-    test.skip(!oneOff, "no upcoming one-off event");
-    await page.goto(`/events/${oneOff!.slug}?register=1`);
+    await page.goto(`/events/${oneOff}?register=1`);
     await page.waitForURL(/\/login\?/);
-    expect(new URL(page.url()).searchParams.get("next")).toBe(`/events/${oneOff!.slug}?register=1`);
+    expect(new URL(page.url()).searchParams.get("next")).toBe(`/events/${oneOff}?register=1`);
   });
 
   test("shows the spots left, and only a few left", async ({ page }) => {
-    test.skip(!oneOff, "no upcoming one-off event");
     await mockAvailability(page, () => ({ capacity: 20, confirmed: 12, waitlisted: 0 }));
-    await page.goto(`/events/${oneOff!.slug}`);
+    await page.goto(`/events/${oneOff}`);
     await expect(page.locator("aside").getByText("8 of 20 spots left")).toBeVisible();
     await expect(cta(page)).toHaveText("Register");
 
-    await page.unroute("**/rest/v1/rpc/get_event_availability");
+    await page.unroute("**/api/registrations?*");
     await mockAvailability(page, () => ({ capacity: 20, confirmed: 18, waitlisted: 0 }));
     await page.reload();
     await expect(page.locator("aside").getByText("Only 2 spots left")).toBeVisible();
   });
 
   test("a full event offers the waitlist (still via login)", async ({ page }) => {
-    test.skip(!oneOff, "no upcoming one-off event");
     await mockAvailability(page, () => ({ capacity: 20, confirmed: 20, waitlisted: 3 }));
-    await page.goto(`/events/${oneOff!.slug}`);
+    await page.goto(`/events/${oneOff}`);
     await expect(cta(page)).toHaveText("Join the waitlist");
     await expect(page.locator("aside").getByText("Event is full — 3 on the waitlist")).toBeVisible();
-    await expect(cta(page)).toHaveAttribute("href", loginHref(oneOff!.slug));
+    await expect(cta(page)).toHaveAttribute("href", loginHref(oneOff));
   });
 
   test("the weekly dropdown marks full weeks", async ({ page }) => {
-    test.skip(weekly.length < 2, "no weekly run with two open weeks");
+    await page.goto("/events/all");
+    const hrefs = await page.locator("main a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+    const weekly = [...new Set(hrefs.filter((href) => weeklyListing.test(href)))].sort().map((href) => href.split("/")[2]);
     // Page of the first week; the second week is full.
     await mockAvailability(page, (i) =>
       i === 1 ? { capacity: 10, confirmed: 10, waitlisted: 2 } : { capacity: 10, confirmed: 4, waitlisted: 0 },
     );
-    await page.goto(`/events/${weekly[0].slug}`);
+    await page.goto(`/events/${weekly[0]}`);
     const select = page.locator("aside select");
     await expect(select.locator("option").nth(1)).toHaveText(/· full$/);
     await expect(page.locator("aside").getByText("6 of 10 spots left")).toBeVisible();
 
     await select.selectOption({ index: 1 });
     await expect(cta(page)).toHaveText("Join the waitlist");
-    await expect(cta(page)).toHaveAttribute("href", loginHref(weekly[1].slug));
+    await expect(cta(page)).toHaveAttribute("href", /register%3D1$/);
+    await expect(cta(page)).not.toHaveAttribute("href", loginHref(weekly[0]));
   });
 });

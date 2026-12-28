@@ -7,7 +7,6 @@ import {
   isStravaLinkWithoutEvent,
   joinNotice,
   occurrenceDate,
-  parseApplyJoin,
   parseGroupEvent,
   parseRateUsage,
   siteEventFor,
@@ -147,21 +146,6 @@ describe("rate limits", () => {
 });
 
 describe("strava_apply_join results", () => {
-  it("parses statuses and the number moved up", () => {
-    expect(parseApplyJoin("e", { status: "registered", position: null, promoted: 0 })).toEqual({
-      eventId: "e",
-      status: "registered",
-      promoted: 0,
-    });
-    expect(parseApplyJoin("e", { status: "cancelled", promoted: 2 })).toEqual({
-      eventId: "e",
-      status: "cancelled",
-      promoted: 2,
-    });
-    expect(parseApplyJoin("e", { status: "weird" })).toBeNull();
-    expect(parseApplyJoin("e", null)).toBeNull();
-  });
-
   it("tells the member what changed", () => {
     expect(joinNotice("registered")).toMatch(/registered here too/);
     expect(joinNotice("waitlisted")).toMatch(/waitlist/);

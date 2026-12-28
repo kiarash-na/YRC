@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   EVENT_CATEGORIES,
@@ -15,7 +15,6 @@ import {
   weekOfMonth,
 } from "@/lib/content-shared";
 
-afterEach(() => vi.unstubAllEnvs());
 
 describe("event categories", () => {
   it("label every category, and nothing else", () => {
@@ -88,11 +87,8 @@ describe("normalizeEventGallery (edge cases)", () => {
 });
 
 describe("routeGpxUrl", () => {
-  it("points at the public event-routes bucket", () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co");
-    expect(routeGpxUrl("routes/abc.gpx")).toBe(
-      "https://project.supabase.co/storage/v1/object/public/event-routes/routes/abc.gpx",
-    );
+  it("points at our own address for route files", () => {
+    expect(routeGpxUrl("routes/abc.gpx")).toBe("/routes/abc.gpx");
   });
 });
 

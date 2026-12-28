@@ -158,26 +158,6 @@ export interface JoinChange {
   promoted: number;
 }
 
-/** strava_apply_join's json result; null when it isn't one. */
-export function parseApplyJoin(eventId: string, data: unknown): JoinChange | null {
-  if (!data || typeof data !== "object") return null;
-  const raw = data as Record<string, unknown>;
-  const status = raw.status;
-  const known: JoinStatus[] = [
-    "registered",
-    "waitlisted",
-    "cancelled",
-    "already_registered",
-    "left",
-    "unchanged",
-    "closed",
-    "not_enabled",
-  ];
-  if (typeof status !== "string" || !known.includes(status as JoinStatus)) return null;
-  const promoted = typeof raw.promoted === "number" && raw.promoted > 0 ? raw.promoted : 0;
-  return { eventId, status: status as JoinStatus, promoted };
-}
-
 /** The member-facing line after a check changed one of the page's events. */
 export function joinNotice(status: JoinStatus): string | null {
   switch (status) {
@@ -194,7 +174,7 @@ export function joinNotice(status: JoinStatus): string | null {
 
 /** What one sweep did (src/lib/strava-sync.ts), counts only. */
 export interface SweepSummary {
-  skipped?: "running" | "nothing_linked" | "nobody";
+  skipped?: "running" | "nothing_linked" | "nobody" | "off";
   /** Members checked this run. */
   checked: number;
   /** Members left for the next run (rate budget or call cap). */
@@ -208,6 +188,7 @@ export interface SweepSummary {
 export function describeSweep(summary: SweepSummary): string {
   if (summary.skipped === "running") return "A check is already running. Try again in a minute.";
   if (summary.skipped === "nothing_linked") return "No upcoming event links a Strava club event.";
+  if (summary.skipped === "off") return "The connection to Strava is switched off.";
   if (summary.skipped === "nobody") return "Nobody has Strava sync on yet.";
   const members = `${summary.checked} ${summary.checked === 1 ? "member" : "members"}`;
   const changes =

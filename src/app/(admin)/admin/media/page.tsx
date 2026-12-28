@@ -1,4 +1,5 @@
 import { AdminMediaManager, type MediaSlotState } from "@/components/admin-media-manager";
+import { siteMedia } from "@/db/content";
 import { requireAdmin } from "@/lib/admin";
 import { SITE_MEDIA_SLOTS, normalizeSlotItems } from "@/lib/site-media";
 
@@ -10,9 +11,8 @@ export const metadata = { title: "Media — YRC admin" };
  * the ImageKit media library widget.
  */
 export default async function AdminMediaPage() {
-  const { admin } = await requireAdmin();
-  const { data } = await admin.from("site_media").select("key, items, updated_at");
-  const overrides = new Map((data ?? []).map((row) => [row.key as string, row]));
+  await requireAdmin();
+  const overrides = new Map((await siteMedia()).map((row) => [row.key, row]));
 
   const slots: MediaSlotState[] = SITE_MEDIA_SLOTS.map((slot) => {
     const row = overrides.get(slot.key);
@@ -21,7 +21,7 @@ export default async function AdminMediaPage() {
       slot,
       items: items ?? slot.defaults,
       custom: Boolean(items),
-      updatedAt: row?.updated_at as string | undefined,
+      updatedAt: row?.updated_at,
     };
   });
 

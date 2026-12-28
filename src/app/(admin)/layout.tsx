@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   title: "Admin — YRC",
 };
 
+/** Never in the page cache: every page here is made for one person. */
+export const dynamic = "force-dynamic";
+
 /**
  * Admin area: separate chrome from the website. requireAdmin() 404s anyone
  * whose Strava athlete ID isn't linked to an admin seat. The Toaster shows

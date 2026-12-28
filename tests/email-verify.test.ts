@@ -99,21 +99,10 @@ describe("email verification token", () => {
 });
 
 describe("emailVerifyKey", () => {
-  it("prefers EMAIL_VERIFY_SECRET", () => {
-    expect(emailVerifyKey({ EMAIL_VERIFY_SECRET: "s3cret", SUPABASE_SERVICE_ROLE_KEY: "srk" })?.toString()).toBe(
-      "s3cret",
-    );
-  });
-  it("derives a stable key from the service-role key, never the key itself", () => {
-    const a = emailVerifyKey({ SUPABASE_SERVICE_ROLE_KEY: "srk" });
-    const b = emailVerifyKey({ SUPABASE_SERVICE_ROLE_KEY: "srk", EMAIL_VERIFY_SECRET: "  " });
-    expect(a).not.toBeNull();
-    expect(a?.equals(b!)).toBe(true);
-    expect(a?.toString()).not.toContain("srk");
-    expect(a?.equals(emailVerifyKey({ SUPABASE_SERVICE_ROLE_KEY: "other" })!)).toBe(false);
-  });
-  it("is null when nothing is configured", () => {
-    expect(emailVerifyKey({})).toBeNull();
+  it("is EMAIL_VERIFY_SECRET, and nothing else", () => {
+    expect(emailVerifyKey({ EMAIL_VERIFY_SECRET: " s3cret " })?.toString()).toBe("s3cret");
+    expect(emailVerifyKey({ BETTER_AUTH_SECRET: "other" })).toBeNull();
+    expect(emailVerifyKey({ EMAIL_VERIFY_SECRET: "  " })).toBeNull();
   });
 });
 

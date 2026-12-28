@@ -5,7 +5,6 @@ import { withMovedPaths } from "@/lib/media-folders";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/e2e", () => ({ isE2ERequest: async () => false }));
 
 const { JournalError, journalFields, postSlug } = await import("@/lib/journal-admin");

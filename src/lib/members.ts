@@ -1,9 +1,9 @@
 /**
  * Admin member management: pure helpers (no I/O) for the members list
  * (search, filters, sort, paging, CSV) and the member detail page
- * (bookings with their status). The pages load rows with the service-role
- * client — the list through the admin_members() RPC (migration 0014) — and
- * pass them in.
+ * (bookings with their status). The pages load the rows (src/db/members.ts)
+ * and pass them in; searching and sorting happen here, because SQLite knows
+ * neither upper-case umlauts nor an alphabet.
  */
 
 import type { CsvValue } from "@/lib/csv";
@@ -89,11 +89,7 @@ export function membersHref(
   return search ? `${path}?${search}` : path;
 }
 
-/**
- * Search words with PostgREST filter syntax removed (commas, parentheses,
- * wildcards, quotes, …), so the .or() strings below can't be broken out of.
- * At most 4 words; every word has to match somewhere.
- */
+/** Search words without punctuation. At most 4; every word has to match somewhere. */
 export function memberSearchWords(q: string): string[] {
   return q
     .replace(/[%,().*\\:"'[\]{}<>!|&;]/g, " ")
@@ -102,82 +98,72 @@ export function memberSearchWords(q: string): string[] {
     .slice(0, 4);
 }
 
-const SEARCH_COLUMNS = ["first_name", "last_name", "email", "city"] as const;
-
-/** One PostgREST .or() string per word: name, email or city contains it. */
-export function memberSearchOr(words: readonly string[]): string[] {
-  return words.map((word) => SEARCH_COLUMNS.map((column) => `${column}.ilike.*${word}*`).join(","));
+/** Every word is in the first name, last name, email or city, in any case. */
+export function memberMatches(
+  row: Pick<MemberRow, "first_name" | "last_name" | "email" | "city">,
+  words: readonly string[],
+): boolean {
+  const texts = [row.first_name, row.last_name, row.email, row.city].map((text) => (text ?? "").toLowerCase());
+  return words.every((word) => texts.some((text) => text.includes(word.toLowerCase())));
 }
 
-/** A filter on the admin_members() result, applied with the PostgREST builder. */
-export type MemberCondition =
-  | { op: "is_null" | "not_null"; column: string }
-  | { op: "eq"; column: string; value: boolean }
-  | { op: "gt"; column: string; value: string };
-
-export function memberFilterConditions(filter: MemberFilter, now: Date = new Date()): MemberCondition[] {
+export function memberPassesFilter(row: MemberRow, filter: MemberFilter, now: Date = new Date()): boolean {
   switch (filter) {
     case "email":
-      return [{ op: "not_null", column: "email" }];
+      return row.email !== null;
     case "strava":
-      return [{ op: "not_null", column: "strava_athlete_id" }];
+      return row.strava_athlete_id !== null;
     case "no-strava":
-      return [{ op: "is_null", column: "strava_athlete_id" }];
+      return row.strava_athlete_id === null;
     case "blocked":
-      return [{ op: "gt", column: "banned_until", value: now.toISOString() }];
+      return isBlocked(row.banned_until, now);
     case "admins":
-      return [{ op: "eq", column: "is_admin", value: true }];
+      return Boolean(row.is_admin);
     case "hidden":
-      return [{ op: "eq", column: "leaderboard_opt_out", value: true }];
+      return Boolean(row.leaderboard_opt_out);
     default:
-      return [];
+      return true;
   }
 }
 
-export interface MemberOrder {
-  column: string;
-  ascending: boolean;
-  nullsFirst?: boolean;
-}
+/** The alphabet of the old database (en_US): ä beside a, other scripts after Latin. */
+const alphabet = new Intl.Collator("en-US");
+const down = (a: string | number, b: string | number) => (a < b ? 1 : a > b ? -1 : 0);
 
-/** Sort columns, most significant first; the id last keeps pages stable. */
-export function memberSortOrder(sort: MemberSort): MemberOrder[] {
-  const tail: MemberOrder[] = [{ column: "id", ascending: true }];
+/** Row order of a sort; the id last keeps pages stable. */
+export function compareMembers(sort: MemberSort): (a: MemberRow, b: MemberRow) => number {
+  const byId = (a: MemberRow, b: MemberRow) => -down(a.id, b.id);
+  const newest = (a: MemberRow, b: MemberRow) => down(a.created_at, b.created_at) || byId(a, b);
   switch (sort) {
     case "name":
-      return [
-        { column: "first_name", ascending: true },
-        { column: "last_name", ascending: true },
-        ...tail,
-      ];
+      return (a, b) =>
+        alphabet.compare(a.first_name ?? "", b.first_name ?? "") || alphabet.compare(a.last_name ?? "", b.last_name ?? "") || byId(a, b);
     case "points":
-      return [
-        { column: "total_points", ascending: false },
-        { column: "created_at", ascending: false },
-        ...tail,
-      ];
+      return (a, b) => down(a.total_points ?? 0, b.total_points ?? 0) || newest(a, b);
     case "last-check-in":
-      return [
-        { column: "last_check_in_at", ascending: false, nullsFirst: false },
-        { column: "created_at", ascending: false },
-        ...tail,
-      ];
+      return (a, b) => down(a.last_check_in_at ?? "", b.last_check_in_at ?? "") || newest(a, b);
     default:
-      return [{ column: "created_at", ascending: false }, ...tail];
+      return newest;
   }
 }
 
-/** First/last row index (inclusive) of a page, for PostgREST .range(). */
-export function pageRange(page: number, perPage = MEMBERS_PER_PAGE): { from: number; to: number } {
-  const from = (Math.max(1, page) - 1) * perPage;
-  return { from, to: from + perPage - 1 };
+/** Search, filter and sort of the members list, over all members. */
+export function selectMembers<T extends MemberRow>(
+  rows: readonly T[],
+  query: Pick<MembersQuery, "q" | "filter" | "sort">,
+  now: Date = new Date(),
+): T[] {
+  const words = memberSearchWords(query.q);
+  return rows
+    .filter((row) => memberPassesFilter(row, query.filter, now) && memberMatches(row, words))
+    .sort(compareMembers(query.sort));
 }
 
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
 
-/** One row of the admin_members() RPC (migration 0014). */
+/** One row of memberList() (src/db/members.ts). */
 export interface MemberRow {
   id: string;
   first_name: string | null;
@@ -188,7 +174,7 @@ export interface MemberRow {
   created_at: string;
   leaderboard_opt_out: boolean | null;
   strava_athlete_id: number | null;
-  /** Real email; null for Strava sign-ins (placeholder hidden by the RPC). */
+  /** Real email; null for Strava sign-ins (the invented address is left out). */
   email: string | null;
   last_sign_in_at: string | null;
   banned_until: string | null;
@@ -199,7 +185,7 @@ export interface MemberRow {
   last_check_in_at: string | null;
 }
 
-/** Whether a sign-in ban (auth.users.banned_until) is in force. */
+/** Whether a sign-in ban (user.banned_until) is in force. */
 export function isBlocked(bannedUntil: string | null | undefined, now: Date = new Date()): boolean {
   if (!bannedUntil) return false;
   const until = new Date(bannedUntil).getTime();
@@ -323,6 +309,8 @@ export interface BookingRegistrationInput {
   status?: "confirmed" | "waitlisted" | null;
   added_by?: string | null;
   via_strava?: boolean | null;
+  /** Place on the waitlist, from 1. */
+  waitlist_position?: number | null;
   events: Joined<BookingEvent>;
 }
 
@@ -357,13 +345,11 @@ export interface Booking {
 
 /**
  * One row per event the member registered for and/or checked in at, split
- * into upcoming (soonest first) and past (latest first). `positions` maps
- * event id → the member's waitlist position (see waitlistPositions()).
+ * into upcoming (soonest first) and past (latest first).
  */
 export function buildMemberBookings(
   registrations: readonly BookingRegistrationInput[],
   attendance: readonly BookingAttendanceInput[],
-  positions: ReadonlyMap<string, number>,
   today: string,
 ): { upcoming: Booking[]; past: Booking[] } {
   const byEvent = new Map<string, Booking & { registration: "confirmed" | "waitlisted" | null }>();
@@ -388,6 +374,7 @@ export function buildMemberBookings(
     row.registration = r.status ?? "confirmed";
     row.addedByAdmin = Boolean(r.added_by);
     row.viaStrava = Boolean(r.via_strava);
+    row.waitlistPosition = r.waitlist_position ?? null;
     byEvent.set(r.event_id, row);
   }
   for (const a of attendance) {
@@ -405,7 +392,7 @@ export function buildMemberBookings(
     if (row.checkedInAt) row.status = registration ? "checked_in" : "walk_in";
     else if (registration === "waitlisted") row.status = row.upcoming ? "waitlisted" : "missed";
     else row.status = row.upcoming ? "confirmed" : "no_show";
-    if (row.status === "waitlisted") row.waitlistPosition = positions.get(row.event.id) ?? null;
+    if (row.status !== "waitlisted") row.waitlistPosition = null;
     (row.upcoming ? upcoming : past).push(row);
   }
   upcoming.sort((a, b) => a.event.event_date.localeCompare(b.event.event_date));
@@ -433,34 +420,4 @@ export function bookingStatusLabel(booking: Pick<Booking, "status" | "waitlistPo
 /** Upcoming bookings an admin may remove (not once the member checked in). */
 export function canRemoveBooking(booking: Pick<Booking, "upcoming" | "status">): boolean {
   return booking.upcoming && (booking.status === "confirmed" || booking.status === "waitlisted");
-}
-
-export interface WaitlistRow {
-  id: string;
-  event_id: string;
-  profile_id: string;
-  created_at: string;
-}
-
-/** A Postgres timestamp in microseconds (Date alone keeps only milliseconds). */
-function micros(iso: string): number {
-  const fraction = iso.match(/:\d{2}\.(\d+)/)?.[1] ?? "";
-  return new Date(iso).getTime() * 1000 + Number(`${fraction}000000`.slice(3, 6));
-}
-
-/**
- * The member's 1-based waitlist position per event, from all waitlisted
- * rows of those events — same order as waitlist_position() in 0014
- * (created_at, then id).
- */
-export function waitlistPositions(rows: readonly WaitlistRow[], profileId: string): Map<string, number> {
-  const byEvent = new Map<string, WaitlistRow[]>();
-  for (const row of rows) byEvent.set(row.event_id, [...(byEvent.get(row.event_id) ?? []), row]);
-  const positions = new Map<string, number>();
-  for (const [eventId, list] of byEvent) {
-    list.sort((a, b) => micros(a.created_at) - micros(b.created_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const index = list.findIndex((row) => row.profile_id === profileId);
-    if (index >= 0) positions.set(eventId, index + 1);
-  }
-  return positions;
 }

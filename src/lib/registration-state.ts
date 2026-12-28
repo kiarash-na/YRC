@@ -4,13 +4,12 @@
  * (src/lib/actions/registration.ts), the page loader and the client widgets
  * (src/components/event-register.tsx, weekly-register.tsx).
  *
- * The database is the authority (supabase/migrations/0014): the member RPCs
- * register_for_event / cancel_registration decide confirmed vs waitlist
- * under a row lock; get_event_availability and get_my_registrations only
- * feed the labels, so a slightly stale count can never overbook.
+ * The database is the authority (src/db/registrations.ts): counting and writing
+ * are one step there; the counts here only feed the labels, so a slightly
+ * stale one can never overbook.
  */
 
-/** Capacity and head counts for one event (get_event_availability). */
+/** Capacity and head counts for one event (eventAvailability). */
 export interface Availability {
   /** null = unlimited. */
   capacity: number | null;
@@ -18,7 +17,7 @@ export interface Availability {
   waitlisted: number;
 }
 
-/** The signed-in member's own registration (get_my_registrations). */
+/** The signed-in member's own registration (myRegistrations). */
 export type MyRegistration =
   | { status: "confirmed" }
   | { status: "waitlisted"; position: number | null };
@@ -35,8 +34,8 @@ export type RegisterState =
 export const FEW_SPOTS = 3;
 
 /**
- * Free spots a newcomer can take. The waitlist goes first: register_for_event
- * promotes waiting members into any free spot before it seats someone new.
+ * Free spots a newcomer can take. The waitlist goes first: the database
+ * moves waiting members into any free spot before it seats someone new.
  * null = unlimited capacity or no counts.
  */
 export function spotsLeft(availability: Availability | null | undefined): number | null {
@@ -119,7 +118,7 @@ export function weekStatusLabel(
 }
 
 // ---------------------------------------------------------------------------
-// RPC results → typed values (the RPCs return json / rows; never trust shape)
+// Rows → typed values
 // ---------------------------------------------------------------------------
 
 const count = (value: unknown): number => {
@@ -135,7 +134,7 @@ const positionOf = (value: unknown): number | null => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** get_event_availability rows → event id → availability. */
+/** availability rows → event id → availability. */
 export function toAvailabilityMap(rows: unknown): Record<string, Availability> {
   const map: Record<string, Availability> = {};
   if (!Array.isArray(rows)) return map;
@@ -147,7 +146,7 @@ export function toAvailabilityMap(rows: unknown): Record<string, Availability> {
   return map;
 }
 
-/** get_my_registrations rows → event id → the member's registration. */
+/** registration rows → event id → the member's registration. */
 export function toMyRegistrationMap(rows: unknown): Record<string, MyRegistration> {
   const map: Record<string, MyRegistration> = {};
   if (!Array.isArray(rows)) return map;
@@ -159,57 +158,6 @@ export function toMyRegistrationMap(rows: unknown): Record<string, MyRegistratio
         : { status: "confirmed" };
   }
   return map;
-}
-
-export type RegisterRpcStatus = "registered" | "waitlisted" | "closed" | "not_authenticated" | "no_profile";
-
-export interface RegisterRpcResult {
-  status: RegisterRpcStatus | "error";
-  position: number | null;
-  /** Waitlisted members the call moved into free spots (they get an email). */
-  promoted: number;
-}
-
-const REGISTER_STATUSES: readonly string[] = ["registered", "waitlisted", "closed", "not_authenticated", "no_profile"];
-
-/** register_for_event json → typed result (unknown shapes are an error). */
-export function parseRegisterRpc(data: unknown): RegisterRpcResult {
-  if (!isRecord(data) || typeof data.status !== "string" || !REGISTER_STATUSES.includes(data.status)) {
-    return { status: "error", position: null, promoted: 0 };
-  }
-  return {
-    status: data.status as RegisterRpcStatus,
-    position: data.status === "waitlisted" ? positionOf(data.position) : null,
-    promoted: count(data.promoted),
-  };
-}
-
-export interface CancelRpcResult {
-  status: "unregistered" | "closed" | "not_authenticated" | "error";
-  /**
-   * Waitlisted members moved up into the freed spot; null when the function
-   * doesn't report it (0014's cancel_registration promotes but returns only
-   * the status) — callers then run the idempotent promotion email sweep.
-   */
-  promoted: number | null;
-}
-
-const CANCEL_STATUSES: readonly string[] = ["unregistered", "closed", "not_authenticated"];
-
-/** cancel_registration json → typed result. */
-export function parseCancelRpc(data: unknown): CancelRpcResult {
-  if (!isRecord(data) || typeof data.status !== "string" || !CANCEL_STATUSES.includes(data.status)) {
-    return { status: "error", promoted: null };
-  }
-  return {
-    status: data.status as CancelRpcResult["status"],
-    promoted: data.promoted == null ? null : count(data.promoted),
-  };
-}
-
-/** After a cancel: should the promotion emails go out? */
-export function shouldNotifyAfterCancel(result: CancelRpcResult): boolean {
-  return result.status === "unregistered" && (result.promoted == null || result.promoted > 0);
 }
 
 // ---------------------------------------------------------------------------

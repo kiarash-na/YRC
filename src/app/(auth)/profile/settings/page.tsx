@@ -15,10 +15,12 @@ import { ProfileContactEmail } from "@/components/profile-contact-email";
 import { ProfileDangerZone } from "@/components/profile-danger-zone";
 import { ProfileSettingsForm } from "@/components/profile-settings-form";
 import { ProfileStravaJoinSync } from "@/components/profile-strava-join-sync";
-import { type AdminSeatRow, holdsAdminSeat } from "@/lib/member-account";
+import { SERVER } from "@/db/access";
+import { getProfile, seats } from "@/db/members";
+import { myJoinSync } from "@/db/strava";
+import { currentMember } from "@/lib/current-member";
+import { holdsAdminSeat } from "@/lib/member-account";
 import { realEmail } from "@/lib/participants";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Profile Settings — YRC",
@@ -49,20 +51,14 @@ export default async function ProfileSettingsPage({
 }: {
   searchParams: Promise<{ linked?: string; error?: string; email?: string; email_error?: string }>;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) redirect("/login?next=/profile/settings");
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select(
-      "first_name, last_name, city, country, avatar_url, strava_athlete_id, leaderboard_opt_out",
-    )
-    .eq("id", user.id)
-    .single();
-
+  const [profile, sync, seatRows] = await Promise.all([
+    getProfile(user.as, user.id),
+    myJoinSync(user.as),
+    seats(SERVER),
+  ]);
   if (!profile) redirect("/login?error=profile");
 
   const { linked, error, email: emailStatus, email_error: emailError } = await searchParams;
@@ -73,23 +69,8 @@ export default async function ProfileSettingsPage({
       ? EMAIL_NOTICES.verified
       : null;
 
-  // The Strava join sync (0021): needs a Strava link with a stored token.
-  const { data: stravaSync } = profile.strava_athlete_id
-    ? await supabase.rpc("get_my_strava_join_sync")
-    : { data: null };
-  const sync = (stravaSync ?? null) as {
-    linked?: boolean;
-    enabled?: boolean;
-    checked_at?: string | null;
-    error?: string | null;
-  } | null;
-
   // Seat holders can't delete their account here (the action re-checks).
-  const { data: seats } = await createAdminClient().from("admins").select("email, strava_athlete_id");
-  const holdsSeat = holdsAdminSeat((seats ?? []) as AdminSeatRow[], {
-    athleteId: profile.strava_athlete_id,
-    email: user.email,
-  });
+  const holdsSeat = holdsAdminSeat(seatRows, { athleteId: profile.strava_athlete_id, email: user.email });
 
   return (
     <div className="flex w-full max-w-lg flex-col gap-6">

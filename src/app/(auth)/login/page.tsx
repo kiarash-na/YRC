@@ -13,8 +13,8 @@ import {
 } from "@/components/ui/card";
 import { EmailLoginForm } from "@/components/email-login-form";
 import { legalHref } from "@/components/legal-sections";
+import { currentMember } from "@/lib/current-member";
 import { safeNext } from "@/lib/safe-next";
-import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Login — YRC",
@@ -40,13 +40,7 @@ export default async function LoginPage({
   const safeTarget = safeNext(next);
 
   // already signed in? go straight to the destination
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) redirect(safeTarget);
-  }
+  if (await currentMember()) redirect(safeTarget);
 
   const errorMessage = error ? (ERROR_MESSAGES[error] ?? "Something went wrong. Please try again.") : null;
 

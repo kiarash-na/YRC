@@ -19,21 +19,20 @@ export type ActionResult =
   | { ok: true; message?: string; redirectTo?: string }
   | { ok: false; error: string; redirectTo?: string };
 
-/** The Postgres error classes admin forms run into. */
+/** The kinds of database errors admin forms run into. */
 export type DbErrorKind = "unique" | "check" | "notNull" | "foreignKey" | "raised" | "invalid";
 
-const KIND_BY_CODE: Record<string, DbErrorKind> = {
-  "23505": "unique", // unique_violation
-  "23514": "check", // check_violation
-  "23502": "notNull", // not_null_violation
-  "23503": "foreignKey", // foreign_key_violation
-  P0001: "raised", // RAISE EXCEPTION in a trigger/function (e.g. max 3 admins)
-  "22001": "invalid", // string_data_right_truncation
-  "22003": "invalid", // numeric_value_out_of_range
-  "22007": "invalid", // invalid_datetime_format
-  "22008": "invalid", // datetime_field_overflow
-  "22P02": "invalid", // invalid_text_representation
-};
+/** SQLite says what broke in words; a check also names its constraint. */
+function kindOf(message: string): DbErrorKind | null {
+  if (/UNIQUE constraint failed/.test(message)) return "unique";
+  if (/CHECK constraint failed/.test(message)) return "check";
+  if (/NOT NULL constraint failed/.test(message)) return "notNull";
+  if (/FOREIGN KEY constraint failed/.test(message)) return "foreignKey";
+  if (/cannot store \w+ value in \w+ column/.test(message)) return "invalid";
+  // RAISE(ABORT, …) in a trigger, e.g. the third admin seat.
+  if (/SQLITE_CONSTRAINT/.test(message)) return "raised";
+  return null;
+}
 
 const DEFAULT_MESSAGES: Record<DbErrorKind, string> = {
   unique: "That already exists.",
@@ -47,23 +46,48 @@ const DEFAULT_MESSAGES: Record<DbErrorKind, string> = {
 export const GENERIC_ERROR = "Something went wrong. Try again in a minute.";
 
 /**
- * A human sentence for a Supabase/PostgREST error, chosen by its Postgres
- * code; never the raw message (it names tables, constraints and values).
- * `overrides` word it for the form at hand, keyed by kind or by the name of
- * the violated constraint (the constraint name wins):
+ * A human sentence for a database error; never the raw message (it names
+ * tables, constraints and values). `overrides` word it for the form at hand,
+ * keyed by kind or by the name of the violated check (the name wins):
  *
  *   dbErrorMessage(error, { unique: "That slug is already taken." })
  *   dbErrorMessage(error, { events_distance_km_check: "Distance must be more than 0 km." })
  */
 export function dbErrorMessage(
-  error: { code?: string | null; message?: string | null } | null | undefined,
+  error: unknown,
   overrides: Partial<Record<DbErrorKind, string>> & Record<string, string | undefined> = {},
 ): string {
-  const constraint = error?.message?.match(/constraint "([^"]+)"/)?.[1];
+  const message = String((error as { message?: unknown } | null | undefined)?.message ?? "");
+  const constraint = message.match(/CHECK constraint failed: (\w+)/)?.[1];
   const byConstraint = constraint && Object.hasOwn(overrides, constraint) ? overrides[constraint] : undefined;
   if (byConstraint) return byConstraint;
-  const kind = error?.code ? KIND_BY_CODE[error.code] : undefined;
+  const kind = kindOf(message);
   return kind ? (overrides[kind] ?? DEFAULT_MESSAGES[kind]) : GENERIC_ERROR;
+}
+
+/** Does a write. Null when it worked, else the sentence for the admin; the error itself is logged. */
+export async function failureOf(
+  what: string,
+  write: () => Promise<unknown>,
+  overrides?: Parameters<typeof dbErrorMessage>[1],
+): Promise<string | null> {
+  try {
+    await write();
+    return null;
+  } catch (error) {
+    console.error(`${what} failed:`, error);
+    return dbErrorMessage(error, overrides);
+  }
+}
+
+/** For pages that can show the rest without this part. */
+export async function orElse<T>(read: Promise<T>, fallback: T, what: string): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    console.error(`${what} failed:`, error);
+    return fallback;
+  }
 }
 
 /**

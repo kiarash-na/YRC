@@ -13,7 +13,7 @@ export class DocumentError extends Error {}
 
 /** At most this much text per document goes to the model. */
 export const MAX_DOCUMENT_CHARS = 40_000;
-/** Bigger files are refused before reading (Vercel caps a request at ~4.5 MB anyway). */
+/** Bigger files are refused before reading. */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 export interface DocumentText {

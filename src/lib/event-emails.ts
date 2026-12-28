@@ -2,13 +2,16 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
-import { Resend } from "resend";
+import type { Resend } from "resend";
 
-import { getAuthEmails } from "@/lib/admin-users";
+import { SERVER, type Admin } from "@/db/access";
+import * as db from "@/db/events";
+import { emailsOf, namesOf } from "@/db/members";
+import { promoteWaitlist } from "@/db/registrations";
+import { orElse } from "@/lib/action-result";
 import { routeGpxUrl } from "@/lib/content-shared";
 import {
   AUDIENCE_LABELS,
-  EMAIL_EVENT_COLUMNS,
   berlinTomorrow,
   buildMessageEmail,
   buildPromotionEmail,
@@ -21,12 +24,11 @@ import {
   type EmailEvent,
   type EventEmailSettings,
   type EventMessageAudience,
-  type EventMessageKind,
   type EventMessageLogEntry,
 } from "@/lib/event-email-content";
-import { berlinToday, displayName, isEventOver, type RegistrationStatus } from "@/lib/participants";
+import { berlinToday, displayName, isEventOver } from "@/lib/participants";
+import { mailWorks, resend } from "@/lib/resend";
 import { SITE_URL } from "@/lib/site";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /*
  * Event emails (transactional, via Resend's batch API): waitlist
@@ -43,17 +45,17 @@ import { createAdminClient } from "@/lib/supabase/admin";
  *    retried once at once; whatever still failed (or whose address couldn't
  *    be looked up) stays unmarked: promotions go out on the next run, a
  *    reminder only while the event is still ahead ("Send reminder now"
- *    works until the event day ends). Failures show in the cron summary.
+ *    works until the event day ends). Failures show in the job's log line.
  *  - Every batch carries an Idempotency-Key (kind + event + date + payload
  *    hash): if a run is repeated after Resend accepted but before the rows
  *    were marked, Resend answers from its 24-hour key cache instead of
- *    sending twice. Two runs at the same moment (the cron and an admin
+ *    sending twice. Two runs at the same moment (the job and an admin
  *    action) see the same rows, build the same payload and so share a key.
  *    Sending is at-least-once on purpose: rows are marked after the send,
  *    not claimed before it, so a run that dies mid-send never swallows a
  *    "you're in" email — the worst case is a rare duplicate.
- *  - Nothing here throws into its caller; without RESEND_API_KEY nothing is
- *    sent and the functions say so.
+ *  - Nothing here throws into its caller; while the switch `mail` is off every
+ *    mail is kept in the outbox and counts as sent (src/lib/resend.ts).
  */
 
 const DEFAULT_FROM = "Yas Rise <events@mail.yasrise.run>";
@@ -66,20 +68,19 @@ const EVENT_GONE = "That event doesn't exist any more.";
 const GENERIC = "Something went wrong. Nothing was sent — try again in a minute.";
 const SEND_FAILED = "The email service didn't accept the emails. Nothing was sent — try again in a minute.";
 
-type Admin = ReturnType<typeof createAdminClient>;
-
-export function eventEmailSettings(): EventEmailSettings {
+export async function eventEmailSettings(): Promise<EventEmailSettings> {
   return {
-    configured: Boolean(process.env.RESEND_API_KEY),
+    configured: await mailWorks(),
     from: process.env.EVENT_EMAIL_FROM || DEFAULT_FROM,
     replyTo: process.env.EVENT_EMAIL_REPLY_TO || null,
   };
 }
 
-function resendClient(): Resend | null {
-  const key = process.env.RESEND_API_KEY;
-  return key ? new Resend(key) : null;
+/** Null when mails are switched on but the key is missing. */
+async function mailClient(category: EventMessageCategory): Promise<Resend | null> {
+  return (await mailWorks()) ? resend(category) : null;
 }
+type EventMessageCategory = "waitlist_promoted" | "event_reminder" | "event_message";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -114,13 +115,13 @@ type BatchRefusals = { errors?: { index: number; message: string }[] };
 
 /** One batch call; null when it failed as a whole (logged). */
 async function trySend(
-  resend: Resend,
+  client: Resend,
   payload: BatchPayload,
   options: BatchOptions,
   category: string,
 ): Promise<BatchRefusals | null> {
   try {
-    const res = await resend.batch.send(payload, options);
+    const res = await client.batch.send(payload, options);
     if (res.error || !res.data) {
       console.error(`Event email batch (${category}) failed:`, res.error?.name, res.error?.message);
       return null;
@@ -137,12 +138,12 @@ async function trySend(
  * one bad address doesn't sink the rest: its index comes back in `errors`.
  */
 async function sendAll(
-  resend: Resend,
+  client: Resend,
   emails: readonly Outgoing[],
   keyBase: string,
   category: string,
 ): Promise<SendOutcome> {
-  const { from, replyTo } = eventEmailSettings();
+  const { from, replyTo } = await eventEmailSettings();
   const accepted: string[] = [];
   let failed = 0;
 
@@ -163,10 +164,10 @@ async function sendAll(
     // One retry for a whole-batch failure (rate limit, 5xx, network). Same
     // idempotency key: if the first try did go through, Resend answers from
     // its key cache instead of sending again.
-    let res = await trySend(resend, payload, options, category);
+    let res = await trySend(client, payload, options, category);
     if (!res) {
       await pause(BATCH_PAUSE_MS * 2);
-      res = await trySend(resend, payload, options, category);
+      res = await trySend(client, payload, options, category);
     }
     if (!res) {
       failed += group.length;
@@ -191,57 +192,31 @@ async function sendAll(
 // Database helpers
 // ---------------------------------------------------------------------------
 
-async function firstNames(admin: Admin, ids: readonly string[]): Promise<Map<string, string | null>> {
-  const names = new Map<string, string | null>();
-  for (const group of chunk(ids, 100)) {
-    const { data, error } = await admin.from("profiles").select("id, first_name").in("id", group);
-    if (error) console.error("Event emails: loading names failed:", error.code, error.message);
-    for (const row of (data ?? []) as { id: string; first_name: string | null }[]) {
-      names.set(row.id, row.first_name);
-    }
-  }
-  return names;
+/** Address and first name of these members. */
+async function peopleOf(ids: readonly string[]) {
+  const [emails, names] = await Promise.all([emailsOf(SERVER, ids), namesOf(SERVER, ids)]);
+  return { emails, firstName: (id: string) => names.get(id)?.first_name ?? null };
 }
 
-/** Stamp the bookkeeping column on these registrations (only if still empty). */
-async function markSent(
-  admin: Admin,
-  column: "promotion_notified_at" | "reminder_sent_at",
-  registrationIds: readonly string[],
-  at: string,
-): Promise<void> {
-  for (const group of chunk(registrationIds, 100)) {
-    const { error } = await admin
-      .from("event_registrations")
-      .update({ [column]: at })
-      .in("id", group)
-      .is(column, null);
-    if (error) console.error(`Event emails: setting ${column} failed:`, error.code, error.message);
+async function markSent(kind: "promotion" | "reminder", registrationIds: readonly string[]): Promise<void> {
+  if (!registrationIds.length) return;
+  try {
+    await db.markEventMails(SERVER, kind, registrationIds);
+  } catch (error) {
+    console.error(`Event emails: marking the ${kind} mails failed:`, error);
   }
 }
 
-async function logMessage(
-  admin: Admin,
-  row: {
-    event_id: string;
-    kind: EventMessageKind;
-    subject: string;
-    body: string;
-    audience: string;
-    recipients: number;
-    sent_by: string | null;
-  },
-): Promise<void> {
-  const { error } = await admin.from("event_messages").insert({
-    ...row,
-    subject: row.subject.slice(0, 200),
-    body: row.body.slice(0, 20_000),
-  });
-  if (error) console.error("Event emails: logging the message failed:", error.code, error.message);
+async function logMessage(row: Parameters<typeof db.logEventMessage>[1]): Promise<void> {
+  try {
+    await db.logEventMessage(SERVER, { ...row, subject: row.subject.slice(0, 200), body: row.body.slice(0, 20_000) });
+  } catch (error) {
+    console.error("Event emails: logging the message failed:", error);
+  }
 }
 
 function routeUrl(event: EmailEvent): string | null {
-  return event.route_gpx_path ? routeGpxUrl(event.route_gpx_path) : null;
+  return event.route_gpx_path ? `${SITE_URL}${routeGpxUrl(event.route_gpx_path)}` : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,56 +231,33 @@ function routeUrl(event: EmailEvent): string | null {
  */
 export async function notifyPromotions(eventId?: string): Promise<number> {
   try {
-    const resend = resendClient();
-    if (!resend) {
+    const client = await mailClient("waitlist_promoted");
+    if (!client) {
       console.warn("notifyPromotions: RESEND_API_KEY is not set — promotion emails not sent.");
       return 0;
     }
     if (eventId !== undefined && !UUID_RE.test(eventId)) return 0;
 
-    const admin = createAdminClient();
     const now = new Date();
-
-    let eventsQuery = admin.from("events").select(EMAIL_EVENT_COLUMNS).eq("is_past", false);
-    if (eventId) eventsQuery = eventsQuery.eq("id", eventId);
-    const { data: eventRows, error: eventsError } = await eventsQuery;
-    if (eventsError) {
-      console.error("notifyPromotions: loading events failed:", eventsError.code, eventsError.message);
-      return 0;
-    }
-    const events = ((eventRows ?? []) as EmailEvent[]).filter((e) => !isEventOver(e, berlinToday(now)));
-    if (events.length === 0) return 0;
-
-    const { data: regRows, error: regsError } = await admin
-      .from("event_registrations")
-      .select("id, event_id, profile_id")
-      .in(
-        "event_id",
-        events.map((e) => e.id),
-      )
-      .eq("status", "confirmed")
-      .not("promoted_at", "is", null)
-      .is("promotion_notified_at", null);
-    if (regsError) {
-      console.error("notifyPromotions: loading registrations failed:", regsError.code, regsError.message);
-      return 0;
-    }
-    const regs = (regRows ?? []) as { id: string; event_id: string; profile_id: string }[];
+    const upcoming = (await db.listEvents({ past: false, ...(eventId ? { ids: [eventId.toLowerCase()] } : {}) })).filter(
+      (event) => !isEventOver(event, berlinToday(now)),
+    );
+    const regs = upcoming.length ? await db.dueEventMails(SERVER, "promotion", upcoming.map((event) => event.id)) : [];
     if (regs.length === 0) return 0;
 
-    const profileIds = [...new Set(regs.map((r) => r.profile_id))];
-    const [emails, names] = await Promise.all([getAuthEmails(admin, profileIds), firstNames(admin, profileIds)]);
-    const { replyTo } = eventEmailSettings();
+    const { emails, firstName } = await peopleOf(regs.map((r) => r.profile_id));
+    const { replyTo } = await eventEmailSettings();
 
     let notified = 0;
-    for (const event of events) {
-      const rows = regs.filter((r) => r.event_id === event.id);
-      if (rows.length === 0) continue;
+    for (const { id } of upcoming) {
+      const rows = regs.filter((r) => r.event_id === id);
+      const event = rows.length ? await db.getEvent({ id }) : null;
+      if (!event) continue;
 
       const { reachable, unreachable, unknown } = splitByEmail(rows, emails);
-      if (unknown.length) console.error(`notifyPromotions: no Auth record found for ${unknown.length} member(s); retried next run.`);
+      if (unknown.length) console.error(`notifyPromotions: no account found for ${unknown.length} member(s); retried next run.`);
       const outgoing = reachable.map((row) => {
-        const content = buildPromotionEmail(event, names.get(row.profile_id) ?? null, { siteUrl: SITE_URL });
+        const content = buildPromotionEmail(event, firstName(row.profile_id), { siteUrl: SITE_URL });
         return {
           ref: row.id,
           to: row.email,
@@ -314,17 +266,17 @@ export async function notifyPromotions(eventId?: string): Promise<number> {
         };
       });
       const { accepted } = await sendAll(
-        resend,
+        client,
         outgoing,
         `waitlist-promoted/${event.id}/${berlinToday(now)}`,
         "waitlist_promoted",
       );
       // No email address: nothing to send, ever — don't scan them again.
-      await markSent(admin, "promotion_notified_at", [...accepted, ...unreachable.map((r) => r.id)], now.toISOString());
+      await markSent("promotion", [...accepted, ...unreachable.map((r) => r.id)]);
 
       if (accepted.length > 0) {
         const generic = buildPromotionEmail(event, null, { siteUrl: SITE_URL });
-        await logMessage(admin, {
+        await logMessage({
           event_id: event.id,
           kind: "waitlist_promoted",
           subject: generic.subject,
@@ -360,36 +312,24 @@ export interface ReminderOutcome {
 
 /** Remind every confirmed member of one event who hasn't had the reminder. */
 async function remindEvent(
-  admin: Admin,
-  resend: Resend,
+  client: Resend,
   event: EmailEvent,
   sentBy: string | null,
   now: Date,
 ): Promise<ReminderOutcome> {
   const outcome: ReminderOutcome = { eventId: event.id, slug: event.slug, sent: 0, skipped: 0, failed: 0 };
-  const { data, error } = await admin
-    .from("event_registrations")
-    .select("id, profile_id")
-    .eq("event_id", event.id)
-    .eq("status", "confirmed")
-    .is("reminder_sent_at", null);
-  if (error) {
-    console.error("Reminders: loading registrations failed:", error.code, error.message);
-    return outcome;
-  }
-  const rows = (data ?? []) as { id: string; profile_id: string }[];
+  const rows = await db.dueEventMails(SERVER, "reminder", [event.id]);
   if (rows.length === 0) return outcome;
 
-  const profileIds = rows.map((r) => r.profile_id);
-  const [emails, names] = await Promise.all([getAuthEmails(admin, profileIds), firstNames(admin, profileIds)]);
+  const { emails, firstName } = await peopleOf(rows.map((r) => r.profile_id));
   const { reachable, unreachable, unknown } = splitByEmail(rows, emails);
-  if (unknown.length) console.error(`Reminders: no Auth record found for ${unknown.length} member(s); retried next run.`);
+  if (unknown.length) console.error(`Reminders: no account found for ${unknown.length} member(s); retried next run.`);
   const links = { siteUrl: SITE_URL, routeUrl: routeUrl(event) };
   const today = berlinToday(now);
-  const { replyTo } = eventEmailSettings();
+  const { replyTo } = await eventEmailSettings();
 
   const outgoing = reachable.map((row) => {
-    const content = buildReminderEmail(event, names.get(row.profile_id) ?? null, links, today);
+    const content = buildReminderEmail(event, firstName(row.profile_id), links, today);
     return {
       ref: row.id,
       to: row.email,
@@ -398,16 +338,16 @@ async function remindEvent(
     };
   });
   const { accepted, failed } = await sendAll(
-    resend,
+    client,
     outgoing,
     `reminder/${event.id}/${event.event_date}`,
     "event_reminder",
   );
-  await markSent(admin, "reminder_sent_at", [...accepted, ...unreachable.map((r) => r.id)], now.toISOString());
+  await markSent("reminder", [...accepted, ...unreachable.map((r) => r.id)]);
 
   if (accepted.length > 0) {
     const generic = buildReminderEmail(event, null, links, today);
-    await logMessage(admin, {
+    await logMessage({
       event_id: event.id,
       kind: "reminder",
       subject: generic.subject,
@@ -436,25 +376,17 @@ export interface ReminderRun {
  */
 export async function sendEventReminders(now: Date = new Date()): Promise<ReminderRun> {
   const run: ReminderRun = { date: berlinTomorrow(now), configured: false, sent: 0, events: [] };
-  const resend = resendClient();
-  if (!resend) {
+  const client = await mailClient("event_reminder");
+  if (!client) {
     console.warn("sendEventReminders: RESEND_API_KEY is not set — reminders not sent.");
     return run;
   }
   run.configured = true;
   try {
-    const admin = createAdminClient();
-    const { data, error } = await admin
-      .from("events")
-      .select(EMAIL_EVENT_COLUMNS)
-      .eq("event_date", run.date)
-      .eq("is_past", false);
-    if (error) {
-      console.error("sendEventReminders: loading events failed:", error.code, error.message);
-      return run;
-    }
-    for (const event of (data ?? []) as EmailEvent[]) {
-      const outcome = await remindEvent(admin, resend, event, null, now);
+    for (const { id } of await db.listEvents({ on: run.date, past: false })) {
+      const event = await db.getEvent({ id });
+      if (!event) continue;
+      const outcome = await remindEvent(client, event, null, now);
       run.events.push(outcome);
       run.sent += outcome.sent;
     }
@@ -475,20 +407,15 @@ export type EventEmailResult =
 export async function sendEventReminderNow(eventId: string, sentBy: string | null = null): Promise<EventEmailResult> {
   try {
     if (!UUID_RE.test(eventId)) return { ok: false, error: EVENT_GONE };
-    const resend = resendClient();
-    if (!resend) return { ok: false, error: NOT_CONFIGURED };
+    const client = await mailClient("event_reminder");
+    if (!client) return { ok: false, error: NOT_CONFIGURED };
 
-    const admin = createAdminClient();
     const now = new Date();
-    const { data: event, error } = await admin.from("events").select(EMAIL_EVENT_COLUMNS).eq("id", eventId).maybeSingle();
-    if (error) {
-      console.error("sendEventReminderNow: loading the event failed:", error.code, error.message);
-      return { ok: false, error: GENERIC };
-    }
+    const event = await db.getEvent({ id: eventId.toLowerCase() });
     if (!event) return { ok: false, error: EVENT_GONE };
-    if (isEventOver(event as EmailEvent, berlinToday(now))) return { ok: false, error: "This event is over, so there's nothing to remind anyone of." };
+    if (isEventOver(event, berlinToday(now))) return { ok: false, error: "This event is over, so there's nothing to remind anyone of." };
 
-    const outcome = await remindEvent(admin, resend, event as EmailEvent, sentBy, now);
+    const outcome = await remindEvent(client, event, sentBy, now);
     if (outcome.sent === 0 && outcome.failed > 0) return { ok: false, error: SEND_FAILED };
     return { ok: true, sent: outcome.sent, skipped: outcome.skipped, failed: outcome.failed };
   } catch (error) {
@@ -502,50 +429,27 @@ export async function sendEventReminderNow(eventId: string, sentBy: string | nul
 // ---------------------------------------------------------------------------
 
 /** Profile ids in an audience of one event. */
-async function audienceProfileIds(
-  admin: Admin,
-  eventId: string,
-  audience: EventMessageAudience,
-): Promise<string[] | null> {
-  if (audience === "checked_in") {
-    const { data, error } = await admin.from("event_attendance").select("profile_id").eq("event_id", eventId);
-    if (error) {
-      console.error("Event message: loading check-ins failed:", error.code, error.message);
-      return null;
-    }
-    return selectAudience(audience, [], ((data ?? []) as { profile_id: string }[]).map((r) => r.profile_id));
-  }
-  const { data, error } = await admin
-    .from("event_registrations")
-    .select("profile_id, status")
-    .eq("event_id", eventId);
-  if (error) {
-    console.error("Event message: loading registrations failed:", error.code, error.message);
-    return null;
-  }
-  return selectAudience(audience, (data ?? []) as { profile_id: string; status: RegistrationStatus | null }[], []);
+async function audienceProfileIds(eventId: string, audience: EventMessageAudience): Promise<string[]> {
+  const { registrations, attendance } = await db.eventPeople(SERVER, eventId);
+  return audience === "checked_in"
+    ? selectAudience(audience, [], attendance.map((row) => row.profile_id))
+    : selectAudience(audience, registrations, []);
 }
 
 /** The same subject, body and audience went out in the last 24 hours. */
 async function sentRecently(
-  admin: Admin,
   eventId: string,
   message: { subject: string; body: string; audience: EventMessageAudience },
   now: Date,
 ): Promise<boolean> {
-  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await admin
-    .from("event_messages")
-    .select("subject, body, audience")
-    .eq("event_id", eventId)
-    .eq("kind", "message")
-    .gte("created_at", since);
-  if (error) {
-    console.error("Event message: checking recent messages failed:", error.code, error.message);
-    return false;
-  }
-  return ((data ?? []) as { subject: string; body: string; audience: string | null }[]).some(
-    (m) => m.subject === message.subject && m.body === message.body && m.audience === message.audience,
+  const since = now.getTime() - 24 * 60 * 60 * 1000;
+  return (await db.eventMessages(SERVER, eventId, -1)).some(
+    (m) =>
+      m.kind === "message" &&
+      Date.parse(m.created_at) >= since &&
+      m.subject === message.subject &&
+      m.body === message.body &&
+      m.audience === message.audience,
   );
 }
 
@@ -563,58 +467,51 @@ export async function sendEventMessage(
     const valid = validateEventMessage(input);
     if (!valid.ok) return valid;
     if (!UUID_RE.test(eventId)) return { ok: false, error: EVENT_GONE };
-    const resend = resendClient();
-    if (!resend) return { ok: false, error: NOT_CONFIGURED };
+    const client = await mailClient("event_message");
+    if (!client) return { ok: false, error: NOT_CONFIGURED };
 
-    const admin = createAdminClient();
     const now = new Date();
     const { subject, body, audience } = valid.value;
     const label = AUDIENCE_LABELS[audience];
 
-    const { data: eventRow, error } = await admin.from("events").select(EMAIL_EVENT_COLUMNS).eq("id", eventId).maybeSingle();
-    if (error) {
-      console.error("sendEventMessage: loading the event failed:", error.code, error.message);
-      return { ok: false, error: GENERIC };
-    }
-    if (!eventRow) return { ok: false, error: EVENT_GONE };
-    const event = eventRow as EmailEvent;
+    const event = await db.getEvent({ id: eventId.toLowerCase() });
+    if (!event) return { ok: false, error: EVENT_GONE };
 
-    const profileIds = await audienceProfileIds(admin, eventId, audience);
-    if (!profileIds) return { ok: false, error: GENERIC };
+    const profileIds = await audienceProfileIds(event.id, audience);
     if (profileIds.length === 0) return { ok: false, error: `There's nobody in “${label}” yet, so there's no one to email.` };
 
-    const emails = await getAuthEmails(admin, profileIds);
+    const emails = await emailsOf(SERVER, profileIds);
     const { reachable, unreachable } = splitByEmail(
       profileIds.map((id) => ({ profile_id: id })),
       emails,
     );
     if (reachable.length === 0) {
-      // Nobody found at all: the Auth lookup failed, not "no email addresses".
+      // Nobody found at all: the lookup failed, not "no email addresses".
       if (unreachable.length === 0) return { ok: false, error: GENERIC };
       return {
         ok: false,
         error: `None of the ${profileIds.length} in “${label}” has an email address we can write to (Strava sign-ins don't share one).`,
       };
     }
-    if (await sentRecently(admin, eventId, valid.value, now)) {
+    if (await sentRecently(event.id, valid.value, now)) {
       return {
         ok: false,
         error: "You sent this exact message to this group in the last 24 hours. Change the text to send it again.",
       };
     }
 
-    const { replyTo } = eventEmailSettings();
+    const { replyTo } = await eventEmailSettings();
     const content = buildMessageEmail(event, { subject, body }, { siteUrl: SITE_URL });
     const html = renderEventEmailHtml(content, event, { replyable: Boolean(replyTo) });
     const { accepted, failed } = await sendAll(
-      resend,
+      client,
       reachable.map((r) => ({ ref: r.profile_id, to: r.email, subject: content.subject, html })),
       `message/${event.id}/${berlinToday(now)}`,
       "event_message",
     );
     if (accepted.length === 0) return { ok: false, error: SEND_FAILED };
 
-    await logMessage(admin, {
+    await logMessage({
       event_id: event.id,
       kind: "message",
       subject,
@@ -631,36 +528,11 @@ export async function sendEventMessage(
 }
 
 /** The event's email log, newest first, with the sending admin's name. */
-export async function getEventMessages(admin: Admin, eventId: string, limit = 20): Promise<EventMessageLogEntry[]> {
+export async function getEventMessages(as: Admin, eventId: string, limit = 20): Promise<EventMessageLogEntry[]> {
   if (!UUID_RE.test(eventId)) return [];
-  const { data, error } = await admin
-    .from("event_messages")
-    .select("id, kind, subject, audience, recipients, sent_by, created_at")
-    .eq("event_id", eventId)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (error) {
-    console.error("getEventMessages failed:", error.code, error.message);
-    return [];
-  }
-  const rows = (data ?? []) as {
-    id: string;
-    kind: EventMessageKind;
-    subject: string;
-    audience: string | null;
-    recipients: number;
-    sent_by: string | null;
-    created_at: string;
-  }[];
-
-  const senderIds = [...new Set(rows.map((r) => r.sent_by).filter((id): id is string => Boolean(id)))];
-  const senders = new Map<string, string>();
-  if (senderIds.length) {
-    const { data: profiles } = await admin.from("profiles").select("id, first_name, last_name").in("id", senderIds);
-    for (const p of (profiles ?? []) as { id: string; first_name: string | null; last_name: string | null }[]) {
-      senders.set(p.id, displayName(p));
-    }
-  }
+  const rows = await orElse(db.eventMessages(as, eventId.toLowerCase(), limit), [], "getEventMessages");
+  const senderIds = rows.map((r) => r.sent_by).filter((id): id is string => Boolean(id));
+  const senders = senderIds.length ? await namesOf(as, senderIds) : new Map<string, never>();
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -668,7 +540,7 @@ export async function getEventMessages(admin: Admin, eventId: string, limit = 20
     audience: r.audience,
     recipients: r.recipients,
     createdAt: r.created_at,
-    sentBy: r.sent_by ? (senders.get(r.sent_by) ?? "An admin") : null,
+    sentBy: r.sent_by ? (senders.has(r.sent_by) ? displayName(senders.get(r.sent_by)!) : "An admin") : null,
   }));
 }
 
@@ -676,7 +548,7 @@ export async function getEventMessages(admin: Admin, eventId: string, limit = 20
 // Daily job
 // ---------------------------------------------------------------------------
 
-export interface EventEmailCronSummary {
+export interface EventEmailJobSummary {
   /** Berlin date of the run. */
   date: string;
   emailConfigured: boolean;
@@ -690,37 +562,27 @@ export interface EventEmailCronSummary {
 }
 
 /**
- * GET /api/cron/event-reminders: fill free spots from the waitlists of
+ * The daily job (worker/jobs.ts): fill free spots from the waitlists of
  * upcoming events with a capacity, tell everyone who got in, then send
  * tomorrow's reminders.
  */
-export async function runEventEmailCron(now: Date = new Date()): Promise<EventEmailCronSummary> {
+export async function runEventEmailJob(now: Date = new Date()): Promise<EventEmailJobSummary> {
   const errors: string[] = [];
   let promoted = 0;
   try {
-    const admin = createAdminClient();
-    const { data, error } = await admin
-      .from("events")
-      .select("id, event_date, end_date, is_past")
-      .eq("is_past", false)
-      .not("capacity", "is", null);
-    if (error) {
-      console.error("Cron: loading events failed:", error.code, error.message);
-      errors.push("Couldn't load the events with a capacity.");
-    }
-    const events = ((data ?? []) as { id: string; event_date: string; end_date: string | null; is_past: boolean }[])
-      .filter((e) => !isEventOver(e, berlinToday(now)));
+    const events = (await db.listEvents({ past: false })).filter(
+      (event) => event.capacity !== null && !isEventOver(event, berlinToday(now)),
+    );
     for (const event of events) {
-      const { data: moved, error: rpcError } = await admin.rpc("promote_waitlist", { p_event_id: event.id });
-      if (rpcError) {
-        console.error("Cron: promote_waitlist failed:", event.id, rpcError.code, rpcError.message);
+      try {
+        promoted += await promoteWaitlist(SERVER, event.id, now);
+      } catch (error) {
+        console.error("Reminders job: promoteWaitlist failed:", event.id, error);
         errors.push(`Couldn't fill free spots for event ${event.id}.`);
-      } else {
-        promoted += Number(moved ?? 0);
       }
     }
   } catch (error) {
-    console.error("Cron: promoting waitlists failed:", error);
+    console.error("Reminders job: promoting waitlists failed:", error);
     errors.push("Promoting waitlists failed.");
   }
 
@@ -728,7 +590,7 @@ export async function runEventEmailCron(now: Date = new Date()): Promise<EventEm
   const reminders = await sendEventReminders(now);
   return {
     date: berlinToday(now),
-    emailConfigured: eventEmailSettings().configured,
+    emailConfigured: (await eventEmailSettings()).configured,
     promoted,
     promotionEmails,
     reminders,

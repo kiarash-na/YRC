@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 // ISR: the Strides board refreshes every 5 min (its data layer caches on the
-// same cadence, so the leaderboard + homepage strip share one Supabase read).
+// same cadence, so the leaderboard + homepage strip share one read).
 export const revalidate = 300;
 
 export default async function CommunityPage() {

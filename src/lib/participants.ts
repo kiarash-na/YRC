@@ -70,7 +70,7 @@ export interface Participant {
   status: ParticipantStatus;
 }
 
-/** Supabase returns a to-one join as an object (typed loosely as an array). */
+/** The joined profile (typed loosely as an array). */
 function one<T>(value: T | T[] | null): T | null {
   return (Array.isArray(value) ? value[0] : value) ?? null;
 }

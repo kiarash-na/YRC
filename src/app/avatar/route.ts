@@ -1,5 +1,9 @@
 import { parseAvatarUrl, sniffImageType } from "@/lib/avatar";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { after } from "next/server";
+
+import { isMemberPhoto } from "@/db/members";
+import { orElse } from "@/lib/action-result";
+import { SITE_URL } from "@/lib/site";
 
 /** Largest photo we pass on (Strava "large" and Google s96 photos are far smaller). */
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -59,24 +63,19 @@ export async function GET(request: Request) {
   const url = parseAvatarUrl(raw);
   if (!raw || !url) return NOT_FOUND();
 
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return NOT_FOUND();
-  const { count, error } = await createAdminClient()
-    .from("profiles")
-    .select("id", { count: "exact", head: true })
-    .eq("avatar_url", raw);
-  if (error) {
-    console.error("avatar: profile lookup failed:", error.code, error.message);
-    return NOT_FOUND();
-  }
-  if (!count) return NOT_FOUND();
+  if (!(await orElse(isMemberPhoto(raw), false, "avatar: profile lookup"))) return NOT_FOUND();
+
+  // Kept at the edge for a day, so Strava is asked once. Only photos are kept.
+  const edge = (caches as unknown as { default: Cache }).default;
+  const key = new Request(`${SITE_URL}/avatar?u=${encodeURIComponent(raw)}`);
+  const kept = await edge.match(key);
+  if (kept) return new Response(kept.body, kept);
 
   let upstream: Response;
   try {
     upstream = await fetch(url, {
-      redirect: "error",
-      cache: "no-store",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
+      // Workers know no "error": a redirect comes back as such and is no photo.
+      redirect: "manual",
       headers: { accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8" },
       signal: AbortSignal.timeout(5000),
     });
@@ -101,11 +100,14 @@ export async function GET(request: Request) {
   const type = bytes && sniffImageType(bytes);
   if (!bytes || !type) return NOT_FOUND();
 
-  return new Response(bytes, {
+  const photo = new Response(bytes, {
     headers: {
       "content-type": type,
       "cache-control": "public, max-age=86400, s-maxage=86400",
       "x-content-type-options": "nosniff",
     },
   });
+  const copy = photo.clone();
+  after(() => edge.put(key, copy));
+  return photo;
 }

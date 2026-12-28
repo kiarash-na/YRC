@@ -2,17 +2,17 @@ import { CalendarCheck, Link2, MailPlus, UserRoundCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { scoreActions } from "@/db/points";
 import { getLeaderboard } from "@/lib/leaderboard";
 import { ADMIN_ADJUSTMENT } from "@/lib/points-ledger";
-import { createPublicClient } from "@/lib/supabase/public";
 import { Reveal } from "@/components/reveal";
 import { CountUp } from "@/components/count-up";
 
 /**
  * YRC Strides — the public leaderboard section on /community. Points are
  * priced live from the admin-editable score_actions table (with a label-only
- * fallback when the fetch fails); the board itself comes from the
- * get_leaderboard RPC via @/lib/leaderboard.
+ * fallback when the database doesn't answer); the board itself comes from
+ * @/lib/leaderboard.
  */
 
 interface EarnRule {
@@ -29,37 +29,13 @@ const earnRules: EarnRule[] = [
   { key: "profile_complete", label: "Complete your profile", icon: UserRoundCheck },
 ];
 
-interface ScoreActionRow {
-  key: string;
-  points: number;
-}
-
 /** Live point values per action key; null when unavailable (never throws). */
 async function getEarnPoints(): Promise<Map<string, number> | null> {
-  if (
-    !process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  ) {
-    return null;
-  }
   try {
     // Ledger-only keys (admin_adjustment) can't be earned, so they never
     // get a "+N strides" card.
-    const { data, error } = await createPublicClient()
-      .from("score_actions")
-      .select("key, points")
-      .eq("is_active", true)
-      .neq("key", ADMIN_ADJUSTMENT);
-    if (error) {
-      console.error("Failed to load score actions:", error.message);
-      return null;
-    }
-    return new Map(
-      ((data as ScoreActionRow[] | null) ?? []).map((row) => [
-        row.key,
-        Number(row.points),
-      ]),
-    );
+    const actions = (await scoreActions()).filter((action) => action.is_active && action.key !== ADMIN_ADJUSTMENT);
+    return new Map(actions.map((action) => [action.key, action.points]));
   } catch (error) {
     console.error("Failed to load score actions:", error);
     return null;

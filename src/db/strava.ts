@@ -27,10 +27,23 @@ const keyRow = (profileId: string, keys: StravaKeys) =>
     [profileId, keys.access_token, keys.refresh_token, dbTime(keys.expires_at), keys.scope ?? null],
   );
 
-/**
- * What a sign-in or a link brings: athlete number, profile fields, the keys,
- * and the account row Better Auth looks for (number only). All or nothing.
- */
+/** Athlete number, profile fields, the keys, and the account row (number only) of one member. */
+const linkRows = (profileId: string, athleteId: number, fields: StravaFields, keys: StravaKeys) => [
+  update("profiles", ["strava_athlete_id", "first_name", "last_name", "avatar_url", "city", "country"], profileId, {
+    ...fields,
+    strava_athlete_id: athleteId,
+  }),
+  keyRow(profileId, keys),
+  sql(`DELETE FROM "account" WHERE "userId" = ?1 AND "providerId" = 'strava' AND "accountId" <> ?2`, [profileId, String(athleteId)]),
+  sql(
+    `INSERT INTO "account" (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+     SELECT ?1, ?2, 'strava', ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE NOT EXISTS (SELECT 1 FROM "account" WHERE "userId" = ?3 AND "providerId" = 'strava')`,
+    [crypto.randomUUID(), String(athleteId), profileId],
+  ),
+];
+
+/** What a sign-in or a link brings, for a member who exists. All or nothing. */
 export async function saveStravaLink(
   as: Server,
   profileId: string,
@@ -40,23 +53,40 @@ export async function saveStravaLink(
 ): Promise<"ok" | "taken"> {
   onlyServer(as);
   try {
-    await batch(
-      update("profiles", ["strava_athlete_id", "first_name", "last_name", "avatar_url", "city", "country"], profileId, {
-        ...fields,
-        strava_athlete_id: athleteId,
-      }),
-      keyRow(profileId, keys),
-      sql(`DELETE FROM "account" WHERE "userId" = ?1 AND "providerId" = 'strava' AND "accountId" <> ?2`, [profileId, String(athleteId)]),
-      sql(
-        `INSERT INTO "account" (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
-         SELECT ?1, ?2, 'strava', ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE NOT EXISTS (SELECT 1 FROM "account" WHERE "userId" = ?3 AND "providerId" = 'strava')`,
-        [crypto.randomUUID(), String(athleteId), profileId],
-      ),
-    );
+    await batch(...linkRows(profileId, athleteId, fields, keys));
     return "ok";
   } catch (error) {
     if (isDuplicate(error)) return "taken";
+    throw error;
+  }
+}
+
+/**
+ * A new member by Strava, on an invented address. It counts as confirmed, or
+ * the first mail link would throw the Strava sign-in away; it never counts for
+ * an admin seat. Null when the number or the address is taken.
+ */
+export async function createStravaMember(
+  as: Server,
+  email: string,
+  athleteId: number,
+  fields: StravaFields,
+  keys: StravaKeys,
+): Promise<string | null> {
+  onlyServer(as);
+  const id = crypto.randomUUID();
+  try {
+    await batch(
+      sql(
+        `INSERT INTO "user" (id, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES (?1, ?2, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+        [id, email],
+      ),
+      ...linkRows(id, athleteId, fields, keys),
+    );
+    return id;
+  } catch (error) {
+    if (isDuplicate(error)) return null;
     throw error;
   }
 }

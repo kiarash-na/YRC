@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   title: "YRC Members",
 };
 
+/** Never in the page cache: every page here is made for one person. */
+export const dynamic = "force-dynamic";
+
 /**
  * Bare centered layout for login / profile / check-in — no site chrome, but
  * a permanent legal row (legal notice, privacy, terms, cookies) so the

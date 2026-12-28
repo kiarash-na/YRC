@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { isOn } from "@/db/switches";
+import { currentMember } from "@/lib/current-member";
 import { safeNext } from "@/lib/safe-next";
-import { createClient } from "@/lib/supabase/server";
+import { STRAVA_AUTHORIZE_URL } from "@/lib/strava-api";
 
 /**
  * GET /auth/strava?next=/checkin/<token>
@@ -19,6 +21,10 @@ export async function GET(request: Request) {
   const isHttps = url.protocol === "https:";
   const linkMode = url.searchParams.get("mode") === "link";
 
+  // Switched off, or no keys yet: nobody is sent to Strava.
+  const clientId = process.env.STRAVA_CLIENT_ID;
+  if (!clientId || !(await isOn("strava"))) redirect("/login?error=exchange");
+
   const cookieStore = await cookies();
   const cookieOptions = {
     httpOnly: true,
@@ -29,10 +35,7 @@ export async function GET(request: Request) {
   };
 
   if (linkMode) {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = await currentMember();
     if (!user) redirect("/login?next=/profile");
     cookieStore.set("strava_link_user", user.id, cookieOptions);
   } else {
@@ -46,7 +49,7 @@ export async function GET(request: Request) {
   cookieStore.set("strava_oauth_next", safeNext(url.searchParams.get("next")), cookieOptions);
 
   const params = new URLSearchParams({
-    client_id: process.env.STRAVA_CLIENT_ID!,
+    client_id: clientId,
     redirect_uri: `${url.origin}/auth/callback/strava`,
     response_type: "code",
     approval_prompt: "auto",
@@ -54,5 +57,5 @@ export async function GET(request: Request) {
     state,
   });
 
-  redirect(`https://www.strava.com/oauth/authorize?${params.toString()}`);
+  redirect(`${STRAVA_AUTHORIZE_URL}?${params.toString()}`);
 }

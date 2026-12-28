@@ -2,26 +2,18 @@ import "server-only";
 
 import { cache } from "react";
 
+import { siteMedia } from "@/db/content";
 import {
   SITE_MEDIA_BY_KEY,
   normalizeSlotItems,
   type SiteMediaItem,
   type SiteMediaKey,
 } from "@/lib/site-media";
-import { createPublicClient } from "@/lib/supabase/public";
 
 /** Admin overrides from `site_media`, one query per request. */
 const getOverrides = cache(async (): Promise<Map<string, unknown>> => {
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
-    return new Map();
-  }
   try {
-    const { data, error } = await createPublicClient().from("site_media").select("key, items");
-    if (error) {
-      console.error("Failed to load site media:", error.message);
-      return new Map();
-    }
-    return new Map((data ?? []).map((row) => [row.key as string, row.items as unknown]));
+    return new Map((await siteMedia()).map((row) => [row.key, row.items]));
   } catch (error) {
     console.error("Failed to load site media:", error);
     return new Map();

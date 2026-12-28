@@ -5,7 +5,7 @@ import { countParticipants, displayName, realEmail, type Participant } from "@/l
  * the rows): what the model sees for find_members and list_event_people.
  */
 
-/** One row of the admin_members() RPC (migration 0014). */
+/** What a search needs of a row of memberList() (src/db/members.ts). */
 export interface MemberRow {
   id: string;
   first_name: string | null;
@@ -20,11 +20,7 @@ export interface MemberRow {
   check_ins: number | null;
 }
 
-/**
- * Search words from free text, with PostgREST filter syntax stripped (same
- * characters as searchMembers in participants-admin.ts) so a word can go
- * into an .or() filter string as-is.
- */
+/** Search words from free text, without punctuation. */
 export function memberSearchWords(query: string): string[] {
   return query
     .replace(/[%,().*\\:"']/g, " ")

@@ -52,34 +52,6 @@ test("approving only one of two changes", async ({ page }) => {
   await expect(page.getByText("Okay, I didn't run create_event.")).toBeVisible();
 });
 
-test("the model picker reaches the server and is remembered", async ({ page }) => {
-  const picker = page.getByLabel("Model");
-  await expect(picker).toHaveValue("auto");
-  for (const id of [
-    "anthropic/claude-haiku-5.5",
-    "anthropic/claude-sonnet-5.5",
-    "google/gemini-3.8-flash",
-    "deepseek/deepseek-v4.1-flash",
-    "deepseek/deepseek-v4-pro",
-  ]) {
-    await picker.selectOption(id);
-    await ask(page, "which model are you?");
-    await expect(page.getByText(`Running on ${id}.`)).toBeVisible();
-  }
-  await page.reload();
-  await expect(page.getByLabel("Model")).toHaveValue("deepseek/deepseek-v4-pro");
-});
-
-test("Auto sends quick tasks to Haiku and writing to Sonnet", async ({ page }) => {
-  await expect(page.getByLabel("Model")).toHaveValue("auto");
-  await ask(page, "which model are you?");
-  await expect(page.getByText("Running on anthropic/claude-haiku-5.5.")).toBeVisible();
-  await expect(page.getByTestId("agent-ran-on")).toHaveText("Auto picked Claude Haiku 5.5 (a quick task)");
-  await ask(page, "which model would write a journal post?");
-  await expect(page.getByText("Running on anthropic/claude-sonnet-5.5.")).toBeVisible();
-  await expect(page.getByTestId("agent-ran-on")).toContainText("Claude Sonnet 5.5");
-});
-
 test("a model failure shows an error and keeps the chat usable", async ({ page }) => {
   await ask(page, "crash please");
   await expect(page.getByText("The agent failed. Check the server logs.")).toBeVisible();

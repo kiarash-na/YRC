@@ -12,21 +12,6 @@ export function syntheticStravaEmail(athleteId: number): string {
   return `strava-${athleteId}@strava.yasrise.run`;
 }
 
-/**
- * Which auth email the Strava login mints its session for. A new member
- * (`existing` null) is created on the placeholder; an existing member signs in
- * on whatever email the account has now — a verified real address replaces
- * the placeholder, and minting a link for the old placeholder would sign up a
- * second, empty account. Null: the account has no email (can't sign in).
- */
-export function stravaSessionEmail(
-  athleteId: number,
-  existing: { email?: string | null } | null,
-): string | null {
-  if (existing === null) return syntheticStravaEmail(athleteId);
-  return existing.email?.trim() || null;
-}
-
 /** What a Strava athlete brings to a profile. */
 export interface StravaProfileSource {
   firstname?: string | null;
@@ -108,7 +93,7 @@ export function berlinToday(now: Date = new Date()): string {
   return berlinDate.format(now);
 }
 
-/** Supabase returns a to-one join as an object (typed loosely as an array). */
+/** A joined row (typed loosely as an array). */
 type Joined<T> = T | T[] | null | undefined;
 function one<T>(value: Joined<T>): T | null {
   return (Array.isArray(value) ? value[0] : value) ?? null;

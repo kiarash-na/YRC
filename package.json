@@ -21,9 +21,8 @@
     "@base-ui/react": "^1.9.0",
     "@imagekit/javascript": "5.5.1",
     "@imagekit/next": "^2.1.6",
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
     "@vinext/cloudflare": "1.5.1",
+    "agents": "^0.38.1",
     "ai": "7.0.188",
     "better-auth": "1.7.31",
     "class-variance-authority": "^0.7.1",
@@ -51,7 +50,8 @@
     "unified": "11.0.5",
     "unist-util-visit": "^5.2.0",
     "unpdf": "^3.1.0",
-    "vinext": "1.4.9"
+    "vinext": "1.4.9",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.2.3",

@@ -1,20 +1,20 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refresh } from "next/cache";
 
+import { myJoinSync, setJoinSync } from "@/db/strava";
 import type { ActionResult } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
+import { currentMember } from "@/lib/current-member";
 import { isE2ERequest } from "@/lib/e2e";
 import { describeSweep, type JoinChange } from "@/lib/strava-joins";
 import { checkOneMember, runStravaJoinSweep } from "@/lib/strava-sync";
-import { createClient } from "@/lib/supabase/server";
 
 /*
  * The Strava join sync's actions (src/lib/strava-sync.ts):
  *   members  turn it on/off for themselves and get checked on their visits,
  *   admins   "Check now" on an event page.
- * Members act with their own session; the checks themselves use the
- * service role and touch only that member's data.
+ * Members act as themselves; the checks touch only that member's data.
  */
 
 /** A member's visit re-checks them at most this often. */
@@ -28,26 +28,17 @@ export type StravaJoinSwitchResult =
 /** Turn "add me when I join on Strava" on (and check right away) or off. */
 export async function setMyStravaJoinSync(enabled: boolean): Promise<StravaJoinSwitchResult> {
   if (typeof enabled !== "boolean") return { status: "error" };
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) return { status: "not_authenticated" };
 
-  const { data, error } = await supabase.rpc("set_strava_join_sync", { p_enabled: enabled });
-  if (error) {
-    console.error("set_strava_join_sync failed:", error.code, error.message);
+  try {
+    const status = await setJoinSync(user.as, enabled);
+    refresh();
+    if (status !== "enabled") return { status };
+  } catch (error) {
+    console.error("setMyStravaJoinSync failed:", error);
     return { status: "error" };
   }
-  const status = (data as { status?: string } | null)?.status;
-  if (status === "no_strava") return { status: "no_strava" };
-  if (status === "disabled") {
-    revalidatePath("/profile/settings");
-    return { status: "disabled" };
-  }
-  if (status !== "enabled") return { status: "error" };
-
-  revalidatePath("/profile/settings");
   try {
     const result = await checkOneMember(user.id);
     return { status: "enabled", changes: result.changes };
@@ -63,24 +54,17 @@ export type StravaJoinCheckResult =
 
 /** On a member's event page visit: apply their Strava joins (throttled). */
 export async function checkMyStravaJoins(): Promise<StravaJoinCheckResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await currentMember();
   if (!user) return { status: "not_authenticated" };
 
-  const { data, error } = await supabase.rpc("get_my_strava_join_sync");
-  if (error) {
-    console.error("get_my_strava_join_sync failed:", error.code, error.message);
-    return { status: "error" };
-  }
-  const state = (data ?? {}) as { enabled?: boolean; checked_at?: string | null };
+  const state = await myJoinSync(user.as);
   if (!state.enabled) return { status: "off" };
   if (state.checked_at && Date.parse(state.checked_at) > Date.now() - VISIT_RECHECK_MS) {
     return { status: "fresh" };
   }
   try {
     const result = await checkOneMember(user.id);
+    if (result.status === "off") return { status: "off" };
     return result.status === "ok" || result.changes.length > 0
       ? { status: "checked", changes: result.changes }
       : { status: "error" };
@@ -91,13 +75,13 @@ export async function checkMyStravaJoins(): Promise<StravaJoinCheckResult> {
 }
 
 /** Admin "Check now": every opted-in member, still within Strava's rate limits. */
-export async function checkStravaJoinsNow(eventId: string): Promise<ActionResult> {
+export async function checkStravaJoinsNow(): Promise<ActionResult> {
   await requireAdmin();
   // Token-free test mode never calls Strava or writes.
   if (await isE2ERequest()) return { ok: true, message: "Test mode: Strava isn't called." };
   try {
     const summary = await runStravaJoinSweep({ force: true, maxCalls: 80 });
-    if (typeof eventId === "string") revalidatePath(`/admin/events/${eventId}`);
+    refresh();
     return { ok: true, message: describeSweep(summary) };
   } catch (error) {
     console.error("checkStravaJoinsNow failed:", error);

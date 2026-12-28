@@ -8,6 +8,23 @@ export const test = base.extend({
     await context.addCookies([{ name: "yrc-e2e", value: E2E_SECRET, url: baseURL! }]);
     await provide(context);
   },
+  // Typing before React took over the page would be lost: goto() and reload() wait for it.
+  page: async ({ page }, provide) => {
+    const ready = () =>
+      page.waitForFunction(() => {
+        const fields = [...document.querySelectorAll("main :is(input:not([type=hidden]), textarea, button)")];
+        return fields.every((el) => Object.keys(el).some((key) => key.startsWith("__reactProps")));
+      });
+    for (const name of ["goto", "reload"] as const) {
+      const plain = page[name].bind(page) as (...args: unknown[]) => ReturnType<Page["goto"]>;
+      page[name] = (async (...args: unknown[]) => {
+        const response = await plain(...args);
+        if (new URL(page.url()).pathname.startsWith("/admin")) await ready();
+        return response;
+      }) as never;
+    }
+    await provide(page);
+  },
 });
 
 export { expect };

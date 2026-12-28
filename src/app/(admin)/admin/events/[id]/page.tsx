@@ -8,6 +8,7 @@ import { AdminEventMessages } from "@/components/admin-event-messages";
 import { AdminEventParticipants } from "@/components/admin-event-participants";
 import { AdminUrlTabs } from "@/components/admin-event-tabs";
 import { CheckinQr } from "@/components/checkin-qr";
+import { checkinTokens, getEvent } from "@/db/events";
 import { SITE_URL } from "@/lib/site";
 import { DeleteEventButton } from "@/components/delete-event-button";
 import { Badge } from "@/components/ui/badge";
@@ -35,15 +36,12 @@ export default async function AdminEventDetailPage({
   const [{ id }, { tab }] = await Promise.all([params, searchParams]);
   const { admin } = await requireAdmin();
 
-  const [{ data: event }, { data: tokens }, { participants, failed }, messages] = await Promise.all([
-    admin.from("events").select("*").eq("id", id).maybeSingle(),
-    admin
-      .from("event_checkin_tokens")
-      .select("id, token, is_active, created_at")
-      .eq("event_id", id)
-      .order("created_at", { ascending: false }),
+  const [event, tokens, { participants, failed }, messages, emailSettings] = await Promise.all([
+    getEvent({ id }),
+    checkinTokens(admin, id),
     loadEventParticipants(admin, id),
     getEventMessages(admin, id),
+    eventEmailSettings(),
   ]);
 
   if (!event) notFound();
@@ -129,7 +127,6 @@ export default async function AdminEventDetailPage({
                 />
                 {stravaSync ? (
                   <StravaJoinsCard
-                    eventId={event.id}
                     status={stravaSync}
                     weekly={event.recurrence === "weekly" || Boolean(event.series_slug)}
                     viaStrava={participants.filter((p) => p.viaStrava).length}
@@ -151,7 +148,7 @@ export default async function AdminEventDetailPage({
                   counts={audienceCounts(participants)}
                   isPast={isOver}
                   messages={messages}
-                  settings={eventEmailSettings()}
+                  settings={emailSettings}
                 />
               </div>
             ),
@@ -240,12 +237,10 @@ export default async function AdminEventDetailPage({
  * "Check now".
  */
 function StravaJoinsCard({
-  eventId,
   status,
   weekly,
   viaStrava,
 }: {
-  eventId: string;
   status: StravaSyncStatus;
   weekly: boolean;
   viaStrava: number;
@@ -276,7 +271,7 @@ function StravaJoinsCard({
             : " No run yet."}
         </p>
         {status.lastError && <p className="text-caption text-destructive">{status.lastError}</p>}
-        <ActionForm action={checkStravaJoinsNow.bind(null, eventId)}>
+        <ActionForm action={checkStravaJoinsNow}>
           <SubmitButton variant="outline" className="h-11 w-fit sm:h-8">
             Check now
           </SubmitButton>

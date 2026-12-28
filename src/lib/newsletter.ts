@@ -1,6 +1,8 @@
-import { Resend } from "resend";
+import type { Resend } from "resend";
 
-import { createAdminClient } from "@/lib/supabase/admin";
+import { SERVER } from "@/db/access";
+import * as db from "@/db/mail";
+import { resend } from "@/lib/resend";
 
 /**
  * Newsletter operations on Resend — server-only (never import from client
@@ -8,7 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * admin Agent's tools. Callers are responsible for requireAdmin().
  *
  * Model:
- *  - `newsletter_subscribers` (Supabase) is where sign-ups land (website
+ *  - `newsletter_subscribers` (our database) is where sign-ups land (website
  *    form, RSVPs). It is the source of truth for WHO signed up.
  *  - Resend keeps the sending list: contacts in one segment (default
  *    "YRC Newsletter"), plus each contact's `unsubscribed` flag — Resend
@@ -32,11 +34,7 @@ export function newsletterFrom(): string {
   return process.env.RESEND_NEWSLETTER_FROM || DEFAULT_FROM;
 }
 
-function client(): Resend {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) throw new NewsletterError("RESEND_API_KEY is not set on the server.");
-  return new Resend(key);
-}
+const client = (): Resend => resend("newsletter");
 
 /** Unwrap Resend's { data, error } envelope. */
 function unwrap<T>(
@@ -72,13 +70,13 @@ let cachedSegmentId: string | null = null;
 export async function getSegmentId(create = false): Promise<string | null> {
   if (process.env.RESEND_SEGMENT_ID) return process.env.RESEND_SEGMENT_ID;
   if (cachedSegmentId) return cachedSegmentId;
-  const resend = client();
-  const list = unwrap(await resend.segments.list({ limit: 100 }), "List segments");
+  const api = client();
+  const list = unwrap(await api.segments.list({ limit: 100 }), "List segments");
   const found = list.data.find((s) => s.name === DEFAULT_SEGMENT_NAME);
   if (found) return (cachedSegmentId = found.id);
   if (!create) return null;
   const created = unwrap(
-    await resend.segments.create({ name: DEFAULT_SEGMENT_NAME }),
+    await api.segments.create({ name: DEFAULT_SEGMENT_NAME }),
     "Create segment",
   );
   return (cachedSegmentId = created.id);
@@ -89,19 +87,18 @@ export async function getSegmentId(create = false): Promise<string | null> {
 // ---------------------------------------------------------------------------
 
 export async function getOverview() {
-  const resend = client();
-  const admin = createAdminClient();
+  const api = client();
   const [domains, segmentId, dbCount, metrics] = await Promise.all([
-    resend.domains.list(),
+    api.domains.list(),
     getSegmentId(false),
-    admin.from("newsletter_subscribers").select("id", { count: "exact", head: true }),
-    resend.emails.metrics({}),
+    db.subscriberCount(SERVER),
+    api.emails.metrics({}),
   ]);
 
   let contacts: { total: number; unsubscribed: number; more: boolean } | null = null;
   if (segmentId) {
     const page = unwrap(
-      await resend.contacts.list({ segmentId, limit: 100 }),
+      await api.contacts.list({ segmentId, limit: 100 }),
       "List contacts",
     );
     contacts = {
@@ -119,7 +116,7 @@ export async function getOverview() {
       status: d.status,
     })),
     segment: segmentId ? { id: segmentId, name: DEFAULT_SEGMENT_NAME } : null,
-    subscribersInDatabase: dbCount.count ?? 0,
+    subscribersInDatabase: dbCount,
     contacts,
     last7Days: metrics.error ? null : metrics.data?.totals ?? null,
   };
@@ -135,22 +132,16 @@ export async function verifyDomain(domainId: string) {
 // ---------------------------------------------------------------------------
 
 export async function listSubscribers() {
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("newsletter_subscribers")
-    .select("email, first_name, source, created_at")
-    .order("created_at", { ascending: false })
-    .limit(500);
-  if (error) throw new NewsletterError(`List subscribers failed: ${error.message}`);
+  const saved = await db.subscribers(SERVER);
 
   const segmentId = await getSegmentId(false);
   const contacts = new Map<string, { unsubscribed: boolean }>();
   if (segmentId) {
-    const resend = client();
+    const api = client();
     let after: string | undefined;
     for (let i = 0; i < 20; i++) {
       const page = unwrap(
-        await resend.contacts.list({ segmentId, limit: 100, ...(after ? { after } : {}) }),
+        await api.contacts.list({ segmentId, limit: 100, ...(after ? { after } : {}) }),
         "List contacts",
       );
       for (const c of page.data) contacts.set(c.email.toLowerCase(), { unsubscribed: c.unsubscribed });
@@ -159,7 +150,7 @@ export async function listSubscribers() {
     }
   }
 
-  const rows = (data ?? []).map((s) => {
+  const rows = saved.map((s) => {
     const contact = contacts.get(s.email.toLowerCase());
     return {
       email: s.email,
@@ -174,8 +165,8 @@ export async function listSubscribers() {
 }
 
 /** Add a contact to the segment (create, or attach an existing contact). */
-async function upsertContact(resend: Resend, segmentId: string, email: string, firstName: string) {
-  const created = await resend.contacts.create({
+async function upsertContact(api: Resend, segmentId: string, email: string, firstName: string) {
+  const created = await api.contacts.create({
     email,
     ...(firstName ? { firstName } : {}),
     segments: [{ id: segmentId }],
@@ -183,7 +174,7 @@ async function upsertContact(resend: Resend, segmentId: string, email: string, f
   if (!created.error) return;
   // Already a contact (in another segment or previously removed from ours):
   // attach it to the newsletter segment instead.
-  const added = await resend.contacts.segments.add({ email, segmentId });
+  const added = await api.contacts.segments.add({ email, segmentId });
   if (added.error) {
     throw new NewsletterError(`Add ${email} failed: ${created.error.message}; ${added.error.message}`);
   }
@@ -195,13 +186,13 @@ export async function syncSubscribers() {
   const missing = subscribers.filter((s) => !s.inResend);
   if (missing.length === 0) return { added: 0, failed: [] as string[] };
 
-  const resend = client();
+  const api = client();
   const segmentId = (await getSegmentId(true))!;
   let added = 0;
   const failed: string[] = [];
   for (const s of missing.slice(0, 200)) {
     try {
-      await upsertContact(resend, segmentId, s.email, s.firstName);
+      await upsertContact(api, segmentId, s.email, s.firstName);
       added++;
     } catch (error) {
       failed.push(`${s.email}: ${(error as Error).message}`);
@@ -215,13 +206,7 @@ export async function syncSubscribers() {
 export async function addSubscriber(emailInput: string, firstName = "") {
   const email = normalizeEmail(emailInput);
   const name = firstName.trim().slice(0, 100);
-  const admin = createAdminClient();
-  const { error } = await admin
-    .from("newsletter_subscribers")
-    .insert({ email, first_name: name, source: "admin" });
-  if (error && error.code !== "23505") {
-    throw new NewsletterError(`Save subscriber failed: ${error.message}`);
-  }
+  await db.addSubscriber(SERVER, email, name);
   const segmentId = (await getSegmentId(true))!;
   await upsertContact(client(), segmentId, email, name);
   return { email, added: true };
@@ -237,9 +222,7 @@ export async function setUnsubscribed(emailInput: string, unsubscribed: boolean)
 /** Remove completely: DB row + Resend contact. */
 export async function removeSubscriber(emailInput: string) {
   const email = normalizeEmail(emailInput);
-  const admin = createAdminClient();
-  const { error } = await admin.from("newsletter_subscribers").delete().eq("email", email);
-  if (error) throw new NewsletterError(`Delete subscriber failed: ${error.message}`);
+  await db.removeSubscriber(SERVER, email);
   const removed = await client().contacts.remove({ email });
   // A subscriber that was never synced has no Resend contact — that's fine.
   return { email, removedFromResend: !removed.error };
@@ -262,11 +245,11 @@ export async function listBroadcasts() {
 }
 
 export async function getBroadcast(id: string) {
-  const resend = client();
-  const broadcast = unwrap(await resend.broadcasts.get(id), "Get broadcast");
+  const api = client();
+  const broadcast = unwrap(await api.broadcasts.get(id), "Get broadcast");
   let stats = null;
   if (broadcast.status === "sent") {
-    const metrics = await resend.emails.metrics({ broadcastId: [id], startDate: broadcast.sent_at?.slice(0, 10) });
+    const metrics = await api.emails.metrics({ broadcastId: [id], startDate: broadcast.sent_at?.slice(0, 10) });
     stats = metrics.error ? null : metrics.data?.totals ?? null;
   }
   return {

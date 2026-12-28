@@ -1,7 +1,9 @@
 import "server-only";
 
-import { Resend } from "resend";
+import type { Resend } from "resend";
 
+import { SERVER } from "@/db/access";
+import * as db from "@/db/mail";
 import { isE2ERequest } from "@/lib/e2e";
 import {
   AddressError,
@@ -17,7 +19,7 @@ import {
   type MailFolder,
   type MoveFolder,
 } from "@/lib/mail-format";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { resend } from "@/lib/resend";
 
 /**
  * The admin mailbox: a thin layer over Resend Inboxes (one inbox per
@@ -30,7 +32,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * sends the short "you have new email" reminder to the inbox's notify
  * address (`mail_settings`, set on /admin/mail). The webhook's signing
  * secret is read from Resend's API with the same key, so nothing extra has
- * to be configured on Vercel.
+ * to be configured.
  *
  * In e2e test mode `mailService()` returns an in-memory mailbox
  * (src/lib/mail-fixtures.ts): no Resend calls, no DB writes.
@@ -143,11 +145,7 @@ export function mailConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY);
 }
 
-function client(): Resend {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) throw new MailError("RESEND_API_KEY is not set on the server.");
-  return new Resend(key);
-}
+const client = (kind = "mailbox"): Resend => resend(kind);
 
 function unwrap<T>(res: { data: T | null; error: { message: string } | null }, what: string): T {
   if (res.error || res.data == null) throw new MailError(`${what} failed: ${res.error?.message ?? "no data"}`);
@@ -240,10 +238,10 @@ const resendMail: MailService = {
   },
 
   async getThread(address, threadId) {
-    const resend = client();
+    const api = client();
     const [summary, emails] = await Promise.all([
-      resend.inboxes.threads.get({ emailAddress: address, threadId }),
-      resend.inboxes.threads.emails.list({ emailAddress: address, threadId, limit: 100 }),
+      api.inboxes.threads.get({ emailAddress: address, threadId }),
+      api.inboxes.threads.emails.list({ emailAddress: address, threadId, limit: 100 }),
     ]);
     const thread = unwrap(summary, "Open thread");
     const list = unwrap(emails, "Read thread");
@@ -276,9 +274,9 @@ const resendMail: MailService = {
   },
 
   async send(address, mail) {
-    const resend = client();
+    const api = client();
     const draft = unwrap(
-      await resend.inboxes.drafts.create({
+      await api.inboxes.drafts.create({
         emailAddress: address,
         to: mail.to,
         ...(mail.cc?.length ? { cc: mail.cc } : {}),
@@ -290,21 +288,21 @@ const resendMail: MailService = {
       }),
       "Create the email",
     );
-    const sent = await resend.inboxes.drafts.send({ emailAddress: address, draftId: draft.id });
+    const sent = await api.inboxes.drafts.send({ emailAddress: address, draftId: draft.id });
     if (sent.error) {
       // Don't leave a half-made draft behind.
-      await resend.inboxes.drafts.remove({ emailAddress: address, draftId: draft.id }).catch(() => undefined);
+      await api.inboxes.drafts.remove({ emailAddress: address, draftId: draft.id }).catch(() => undefined);
     }
     return { id: unwrap(sent, "Send the email").id };
   },
 
   async reply(address, threadId, emailId, mail) {
-    const resend = client();
-    const original = await resend.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
+    const api = client();
+    const original = await api.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
     const o = original.data;
     const quote = quoteOf(o ? { from: o.from, receivedAt: o.received_at, text: o.text } : null);
     const body = withSignature(mail.text.trim(), mail.signature);
-    const res = await resend.inboxes.threads.emails.reply({
+    const res = await api.inboxes.threads.emails.reply({
       emailAddress: address,
       threadId,
       emailId,
@@ -319,10 +317,10 @@ const resendMail: MailService = {
   },
 
   async forward(address, threadId, emailId, to, text, signature) {
-    const resend = client();
-    const original = await resend.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
+    const api = client();
+    const original = await api.inboxes.threads.emails.get({ emailAddress: address, threadId, emailId });
     const note = withSignature(text.trim(), signature);
-    const res = await resend.inboxes.threads.emails.forward({
+    const res = await api.inboxes.threads.emails.forward({
       emailAddress: address,
       threadId,
       emailId,
@@ -334,10 +332,10 @@ const resendMail: MailService = {
   },
 
   async attachmentUrl(emailId, attachmentId) {
-    const resend = client();
-    const received = await resend.emails.receiving.attachments.get({ emailId, id: attachmentId });
+    const api = client();
+    const received = await api.emails.receiving.attachments.get({ emailId, id: attachmentId });
     if (received.data?.download_url) return received.data.download_url;
-    const sent = await resend.emails.attachments.get({ emailId, id: attachmentId });
+    const sent = await api.emails.attachments.get({ emailId, id: attachmentId });
     if (sent.data?.download_url) return sent.data.download_url;
     throw new MailError("That attachment can't be downloaded any more.");
   },
@@ -401,9 +399,7 @@ const e2eSettings: Record<string, MailboxSettings> = {
 /** Each inbox's settings (address → reminder address and signature). */
 export async function getMailSettings(): Promise<Record<string, MailboxSettings>> {
   if (await isE2ERequest()) return structuredClone(e2eSettings);
-  const { data, error } = await createAdminClient().from("mail_settings").select("inbox, notify_email, signature");
-  if (error) throw new MailError(error.message);
-  return Object.fromEntries((data ?? []).map((r) => [r.inbox, { notify: r.notify_email, signature: r.signature }]));
+  return Object.fromEntries((await db.mailSettings(SERVER)).map((r) => [r.inbox, { notify: r.notify_email, signature: r.signature }]));
 }
 
 /** The mailbox's saved signature, or null. */
@@ -419,19 +415,13 @@ export async function setSignature(inbox: string, signature: string | null, user
     e2eSettings[inbox] = { notify: e2eSettings[inbox]?.notify ?? null, signature: value };
     return;
   }
-  const { error } = await createAdminClient()
-    .from("mail_settings")
-    .upsert({ inbox, signature: value, updated_at: new Date().toISOString(), updated_by: userId });
-  if (error) throw new MailError(error.message);
+  await db.saveMailSetting(SERVER, inbox, "signature", value, userId);
 }
 
 export async function setNotifyEmail(inbox: string, notify: string | null, userId: string): Promise<void> {
   const value = notify?.trim() ? addressesOf(notify, "Reminder address", true) : [];
   if (value.length > 1) throw new MailError("Reminders go to one address.");
-  const { error } = await createAdminClient()
-    .from("mail_settings")
-    .upsert({ inbox, notify_email: value[0] ?? null, updated_at: new Date().toISOString(), updated_by: userId });
-  if (error) throw new MailError(error.message);
+  await db.saveMailSetting(SERVER, inbox, "notify_email", value[0] ?? null, userId);
 }
 
 export const WEBHOOK_PATH = "/api/mail/webhook";
@@ -442,12 +432,12 @@ let secretCache: { at: number; secrets: string[] } | null = null;
 /** Signing secrets of the Resend webhooks that point at this app's endpoint. */
 export async function webhookSecrets(force = false): Promise<string[]> {
   if (!force && secretCache && Date.now() - secretCache.at < 10 * 60_000) return secretCache.secrets;
-  const resend = client();
-  const list = unwrap(await resend.webhooks.list({ limit: 100 }), "List webhooks");
+  const api = client();
+  const list = unwrap(await api.webhooks.list({ limit: 100 }), "List webhooks");
   const ours = list.data.filter((w) => w.status === "enabled" && new URL(w.endpoint).pathname === WEBHOOK_PATH);
   const secrets: string[] = [];
   for (const w of ours) {
-    const one = await resend.webhooks.get(w.id);
+    const one = await api.webhooks.get(w.id);
     if (one.data?.signing_secret) secrets.push(one.data.signing_secret);
   }
   secretCache = { at: Date.now(), secrets };
@@ -467,11 +457,11 @@ export async function verifyWebhook(
   payload: string,
   headers: { id: string; timestamp: string; signature: string },
 ): Promise<MailWebhookEvent | null> {
-  const resend = client();
+  const api = client();
   for (const force of [false, true]) {
     for (const secret of await webhookSecrets(force)) {
       try {
-        return resend.webhooks.verify({ payload, headers, webhookSecret: secret }) as unknown as MailWebhookEvent;
+        return api.webhooks.verify({ payload, headers, webhookSecret: secret }) as unknown as MailWebhookEvent;
       } catch {
         // not this secret
       }
@@ -528,14 +518,8 @@ export async function remindAboutEmail(input: {
   const ours = new Set((await service.listMailboxes()).map((m) => m.address));
   if (parseAddressList(email.from).some((a) => ours.has(a))) return "skipped";
 
-  const admin = createAdminClient();
-  const { error: claimError } = await admin
-    .from("mail_notifications")
-    .insert({ email_id: input.emailId, inbox: mailbox.address });
-  if (claimError) {
-    if (claimError.code === "23505") return "skipped"; // already reminded (a webhook retry)
-    throw new MailError(claimError.message);
-  }
+  // Once per email, also when Resend asks again.
+  if (!(await db.claimNotification(SERVER, input.emailId, mailbox.address))) return "skipped";
 
   const link = `${input.origin}/admin/mail?box=${encodeURIComponent(mailbox.address.split("@")[0])}&thread=${input.threadId}`;
   const preview = snippet(email.text ?? "", 280);
@@ -549,7 +533,7 @@ export async function remindAboutEmail(input: {
     "",
     `Read and reply in the dashboard: ${link}`,
   ].join("\n");
-  const res = await client().emails.send(
+  const res = await client("mailbox-reminder").emails.send(
     {
       from: REMINDER_FROM,
       to: notify,
@@ -561,7 +545,7 @@ export async function remindAboutEmail(input: {
   );
   if (res.error) {
     // Let Resend retry the webhook: release the claim.
-    await admin.from("mail_notifications").delete().eq("email_id", input.emailId);
+    await db.releaseNotification(SERVER, input.emailId);
     throw new MailError(`Reminder failed: ${res.error.message}`);
   }
   return "sent";

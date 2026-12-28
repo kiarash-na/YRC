@@ -3,6 +3,10 @@ import Link from "next/link";
 
 import { AdminEventFill } from "@/components/admin-event-fill";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { listEvents, recentCheckins } from "@/db/events";
+import { memberCount } from "@/db/members";
+import { communityStats } from "@/db/points";
+import { participantCounts } from "@/db/registrations";
 import { requireAdmin } from "@/lib/admin";
 import { formatDate, formatShortDate } from "@/lib/content-shared";
 import { addDays, berlinToday, isEventOver, NO_COUNTS, type EventCounts } from "@/lib/participants";
@@ -14,50 +18,26 @@ export default async function AdminOverviewPage() {
   const { admin } = await requireAdmin();
   const today = berlinToday();
 
-  const [
-    { count: memberCount },
-    { count: checkinCount },
-    { data: pointsRow },
-    { data: upcomingRows, error: upcomingError },
-    { data: countRows, error: countsError },
-    { data: recentCheckins },
-  ] = await Promise.all([
-    admin.from("profiles").select("id", { count: "exact", head: true }),
-    admin.from("event_attendance").select("id", { count: "exact", head: true }),
-    admin.from("community_score_total").select("total_points").single(),
+  const [members, totals, upcomingRows, countRows, checkins] = await Promise.all([
+    memberCount(admin),
+    communityStats(),
     // Not flagged past; the Berlin-day check below drops any the lifecycle job hasn't flipped yet.
-    admin
-      .from("events")
-      .select("id, title, event_date, end_date, is_past, city")
-      .eq("is_past", false)
-      .order("event_date", { ascending: true }),
-    admin.from("event_participant_counts").select("event_id, capacity, registered, waitlisted, checked_in"),
-    admin
-      .from("event_attendance")
-      .select("checked_in_at, profiles(first_name, last_name), events(title)")
-      .order("checked_in_at", { ascending: false })
-      .limit(10),
+    listEvents({ past: false }),
+    participantCounts(admin),
+    recentCheckins(admin, 10),
   ]);
-  if (upcomingError) console.error("overview upcoming events failed:", upcomingError.message);
-  if (countsError) console.error("overview event counts failed:", countsError.message);
 
-  const countsByEvent = new Map<string, EventCounts>(
-    (countRows ?? []).map((c) => [
-      c.event_id as string,
-      { capacity: c.capacity, registered: c.registered, waitlisted: c.waitlisted, checked_in: c.checked_in },
-    ]),
-  );
-  const upcoming = (upcomingRows ?? []).filter((e) => !isEventOver(e, today));
+  const countsByEvent = new Map<string, EventCounts>(countRows.map((c) => [c.event_id, c]));
+  const upcoming = upcomingRows.filter((e) => !isEventOver(e, today));
   const windowEnd = addDays(today, SIGNUP_WINDOW_DAYS - 1);
   const soon = upcoming.filter((e) => e.event_date <= windowEnd);
   const signupsSoon = soon.reduce((sum, e) => sum + (countsByEvent.get(e.id)?.registered ?? 0), 0);
-  const totalPoints = pointsRow?.total_points ?? 0;
 
   const waitlisted = upcoming.reduce((sum, e) => sum + (countsByEvent.get(e.id)?.waitlisted ?? 0), 0);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   const stats = [
-    { label: "Members", value: memberCount ?? 0, icon: Users },
+    { label: "Members", value: members, icon: Users },
     { label: "Upcoming events", value: upcoming.length, icon: CalendarDays },
     {
       label: "Sign-ups, 7 days",
@@ -66,8 +46,8 @@ export default async function AdminOverviewPage() {
       note: `Confirmed spots, ${plural(soon.length, "event")}`,
     },
     { label: "Waitlist", value: waitlisted, icon: Hourglass, note: "Across upcoming events" },
-    { label: "Check-ins", value: checkinCount ?? 0, icon: QrCode },
-    { label: "Points awarded", value: totalPoints, icon: Star },
+    { label: "Check-ins", value: totals.total_checkins, icon: QrCode },
+    { label: "Points awarded", value: totals.total_strides, icon: Star },
   ];
 
   return (
@@ -104,7 +84,7 @@ export default async function AdminOverviewPage() {
         <CardContent>
           {upcoming.length === 0 ? (
             <p className="text-caption text-muted-foreground">
-              {upcomingError ? "Couldn't load the events. Try again in a minute." : "No upcoming events — create one."}
+              No upcoming events — create one.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-border">
@@ -138,13 +118,13 @@ export default async function AdminOverviewPage() {
           <CardTitle className="text-body font-semibold">Recent check-ins</CardTitle>
         </CardHeader>
         <CardContent>
-          {!recentCheckins || recentCheckins.length === 0 ? (
+          {!recentCheckins || checkins.length === 0 ? (
             <p className="text-caption text-muted-foreground">
               No check-ins yet — share an event QR code to get started.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-border">
-              {recentCheckins.map((row) => {
+              {checkins.map((row) => {
                 const member = row.profiles as unknown as { first_name: string; last_name: string } | null;
                 const event = row.events as unknown as { title: string } | null;
                 return (

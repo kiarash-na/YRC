@@ -3,22 +3,20 @@ import { Plus } from "lucide-react";
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { scoreActions } from "@/db/points";
 import { createScoreAction, updateScoreAction } from "@/lib/actions/admin";
 import { requireAdmin } from "@/lib/admin";
 import { actionLabel, isLedgerOnlyAction } from "@/lib/points-ledger";
 
 export default async function AdminScoringPage() {
-  const { admin } = await requireAdmin();
+  await requireAdmin();
 
-  const { data: actions } = await admin
-    .from("score_actions")
-    .select("*")
-    .order("key", { ascending: true });
+  const actions = await scoreActions();
 
   // Ledger-only keys (admin_adjustment) aren't earned: their points are set
   // per entry on a member's page, so they're listed read-only.
-  const priced = (actions ?? []).filter((action) => !isLedgerOnlyAction(action.key));
-  const ledgerOnly = (actions ?? []).filter((action) => isLedgerOnlyAction(action.key));
+  const priced = actions.filter((action) => !isLedgerOnlyAction(action.key));
+  const ledgerOnly = actions.filter((action) => isLedgerOnlyAction(action.key));
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">

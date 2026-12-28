@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { weekLabel, weekOfMonth, type EventSummary } from "@/lib/content-shared";
 
-vi.mock("@/lib/supabase/public", () => ({ createPublicClient: () => ({}) }));
 const { splitWeekly } = await import("@/lib/events-db");
 
 const ev = (slug: string, date: string, seriesSlug?: string): EventSummary =>

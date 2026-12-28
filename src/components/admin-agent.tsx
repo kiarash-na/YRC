@@ -38,7 +38,6 @@ import {
   safeFileName,
   type AgentAttachment,
 } from "@/lib/agent/attachments";
-import { AGENT_MODELS, AUTO_MODEL, DEFAULT_AGENT_MODEL, agentModelLabel, isAgentModelChoice } from "@/lib/agent/models";
 import { ANSWER_LOST, DECLINED, NOT_RUN_NOTES } from "@/lib/agent/notes";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { cn } from "@/lib/utils";
@@ -51,7 +50,6 @@ type Block =
   | { type: "tool-result"; toolCallId: string; output: { type: string; value?: unknown } }
   | { type: "other" };
 
-const MODEL_STORAGE_KEY = "yrc-agent-model";
 /** Documents' text in one message, at most (each is cut at 40,000 on the server). */
 const MAX_DOCUMENTS = 5;
 
@@ -145,7 +143,7 @@ function AttachmentList({ items, onRemove }: { items: AgentAttachment[]; onRemov
   );
 }
 
-export function AgentChat({ configured }: { configured: boolean }) {
+export function AgentChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pending, setPending] = useState<PendingCall[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -155,9 +153,6 @@ export function AgentChat({ configured }: { configured: boolean }) {
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, startTransition] = useTransition();
-  const [modelId, setModelId] = useState(DEFAULT_AGENT_MODEL);
-  /** The model that answered last, and why when Auto picked it. */
-  const [ranOn, setRanOn] = useState<{ model: string; routed?: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const media = useImageKitUpload(MEDIA_FOLDERS.agentUploads);
@@ -263,27 +258,6 @@ export function AgentChat({ configured }: { configured: boolean }) {
     };
   }, []);
 
-  // Remember the admin's model choice in this browser.
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(MODEL_STORAGE_KEY);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore after hydration
-      if (isAgentModelChoice(saved)) setModelId(saved);
-    } catch {
-      // storage blocked: keep the default
-    }
-  }, []);
-
-  function chooseModel(id: string) {
-    if (!isAgentModelChoice(id)) return;
-    setModelId(id);
-    try {
-      window.localStorage.setItem(MODEL_STORAGE_KEY, id);
-    } catch {
-      // storage blocked: the choice lasts for this page only
-    }
-  }
-
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, pending, busy]);
@@ -337,8 +311,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
     setMessages(shown);
     startTransition(async () => {
       try {
-        const result = await agentTurn(history, approvals, modelId, reply);
-        setRanOn(result.model ? { model: result.model, routed: result.routed } : null);
+        const result = await agentTurn(history, approvals, reply);
         setMessages(result.messages);
         if (result.ok) setPending(result.pending);
         else setError(result.error);
@@ -402,7 +375,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
   }
 
   const empty = messages.length === 0;
-  const canType = configured && !busy;
+  const canType = !busy;
 
   return (
     <div
@@ -425,7 +398,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
         e.preventDefault();
         setDragging(false);
         if (canType) void addFiles([...e.dataTransfer.files]);
-        else if (configured) setFileError("Wait until the Agent has answered, then drop the files again.");
+        else setFileError("Wait until the Agent has answered, then drop the files again.");
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
@@ -436,60 +409,27 @@ export function AgentChat({ configured }: { configured: boolean }) {
             Reads freely · asks before changing anything
           </span>
         </div>
-        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-          <label htmlFor="agent-model" className="text-caption text-muted-foreground">
-            Model
-          </label>
-          <select
-            id="agent-model"
-            value={modelId}
-            onChange={(e) => chooseModel(e.target.value)}
-            disabled={busy || pending.length > 0}
-            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-caption font-medium outline-none sm:w-72 sm:flex-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+        {!empty && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="shrink-0"
+            disabled={busy || uploading}
+            onClick={() => {
+              setMessages([]);
+              setPending([]);
+              setError(null);
+              setAttachments([]);
+              setFileError(null);
+              media.clearError();
+            }}
           >
-            <option value={AUTO_MODEL}>Auto · Haiku for quick tasks, Sonnet for writing</option>
-            {AGENT_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label} · {m.note}
-              </option>
-            ))}
-          </select>
-          {!empty && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="shrink-0"
-              disabled={busy || uploading}
-              onClick={() => {
-                setMessages([]);
-                setPending([]);
-                setRanOn(null);
-                setError(null);
-                setAttachments([]);
-                setFileError(null);
-                media.clearError();
-              }}
-            >
-              <RotateCcw /> New chat
-            </Button>
-          )}
-        </div>
-        {ranOn && !empty && (
-          <p className="w-full text-caption text-muted-foreground" aria-live="polite" data-testid="agent-ran-on">
-            {modelId === AUTO_MODEL ? "Auto picked " : "Answered by "}
-            {agentModelLabel(ranOn.model)}
-            {ranOn.routed ? ` (${ranOn.routed})` : ""}
-          </p>
+            <RotateCcw /> New chat
+          </Button>
         )}
       </div>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-6">
-        {!configured && (
-          <p className="rounded-lg border border-yrc-accent bg-yrc-accent/10 px-4 py-3 text-body-small">
-            Set <code>VERCEL_AI_GATEWAY</code> (a Vercel AI Gateway key) in this environment (Vercel / .env.local) to use the Agent.
-          </p>
-        )}
-
         {empty && (
           <div className="flex flex-col gap-4">
             <p className="text-body-small text-muted-foreground">
@@ -503,7 +443,7 @@ export function AgentChat({ configured }: { configured: boolean }) {
                   key={s}
                   type="button"
                   // Only from an empty composer: a chip would send what's in it.
-                  disabled={!configured || busy || uploading || draft.trim() !== "" || attachments.length > 0}
+                  disabled={busy || uploading || draft.trim() !== "" || attachments.length > 0}
                   onClick={() => send(s)}
                   className="min-h-11 rounded-full border border-border px-3 py-1.5 text-left text-caption transition-colors hover:bg-muted disabled:opacity-50 sm:min-h-0"
                 >

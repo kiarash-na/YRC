@@ -9,6 +9,7 @@ import { legalHref } from "@/components/legal-sections";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useTurnstile } from "@/hooks/use-turnstile";
 import { subscribeToNewsletter } from "@/lib/actions/newsletter";
 
 interface Perk {
@@ -70,6 +71,7 @@ const NewsletterSignup = ({
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const { widget, prepare, getToken } = useTurnstile();
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -77,6 +79,7 @@ const NewsletterSignup = ({
     setError(null);
     startTransition(async () => {
       try {
+        formData.set("turnstile", await getToken());
         const result = await subscribeToNewsletter(formData);
         if (result.status === "subscribed") setSubmitted(true);
         else setError(result.message);
@@ -122,6 +125,7 @@ const NewsletterSignup = ({
               ) : (
                 <form
                   onSubmit={handleSubmit}
+                  onFocus={prepare}
                   className="flex flex-col gap-3"
                 >
                   {/* Honeypot: hidden from people, filled by bots. */}
@@ -161,6 +165,7 @@ const NewsletterSignup = ({
                       {!isPending && <ArrowRight aria-hidden="true" />}
                     </Button>
                   </div>
+                  {widget}
                   {error && (
                     <p id={errorId} role="alert" className="text-caption text-destructive">
                       {error}

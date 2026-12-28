@@ -71,7 +71,8 @@ interface State {
 const state = (rows: Record<string, unknown>[]) => rows[0] as unknown as State;
 
 export type RegisterResult =
-  | { status: "registered" | "waitlisted"; position: number | null; promoted: number }
+  | { status: "registered"; position: null; promoted: number }
+  | { status: "waitlisted"; position: number; promoted: number }
   | { status: "closed" | "no_profile" };
 
 /** The member's own sign-up. Doing it twice says how it stands. */
@@ -87,7 +88,8 @@ export async function registerForEvent(as: Member, eventId: string, now?: Date):
   const { open, member, status, position } = state(after);
   if (!open) return { status: "closed" };
   if (!member || !status) return { status: "no_profile" };
-  return { status: status === "confirmed" ? "registered" : "waitlisted", position, promoted: moved.length };
+  const promoted = moved.length;
+  return status === "confirmed" ? { status: "registered", position: null, promoted } : { status: "waitlisted", position: position!, promoted };
 }
 
 /** A freed place goes to the longest waiting. Cancelling nothing is fine. */

@@ -12,8 +12,8 @@ export function loopToolOf(t: AgentTool, ctx: ToolContext): LoopTool {
     description: t.definition.description,
     inputSchema: t.definition.input_schema,
     mutates: t.mutates,
-    summarize: t.summarize,
-    ...(t.prepare ? { prepare: t.prepare } : {}),
+    summarize: (input: Record<string, unknown>) => t.summarize(input, ctx),
+    ...(t.prepare ? { prepare: (input: Record<string, unknown>) => t.prepare!(input, ctx) } : {}),
     run: (input: Record<string, unknown>) => t.run(input, ctx),
   };
 }

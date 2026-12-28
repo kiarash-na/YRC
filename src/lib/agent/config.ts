@@ -1,14 +1,19 @@
 import "server-only";
 
-import { isE2ERequest } from "@/lib/e2e";
+import { env } from "cloudflare:workers";
+import { createAI } from "agents/models/ai-sdk";
 
-/** Gateway key: the project's VERCEL_AI_GATEWAY, or the SDK's standard name. */
-export function gatewayApiKey(): string | undefined {
-  return process.env.VERCEL_AI_GATEWAY || process.env.AI_GATEWAY_API_KEY || undefined;
-}
+/** The model the admin Agent runs on: reads images, calls tools, 256,000 tokens. */
+export const AGENT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+/** The model that writes down voice notes. */
+export const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
 
-/** Whether the Agent can reach a model here (a key, or Vercel's OIDC token). */
-export async function agentConfigured(): Promise<boolean> {
-  if (await isE2ERequest()) return true;
-  return Boolean(gatewayApiKey() || process.env.VERCEL);
-}
+/**
+ * Both run at Cloudflare, through our AI Gateway. Neither the gateway nor its
+ * log keeps what admins write: an answer from its cache would repeat old data.
+ */
+const ai = () => createAI({ binding: env.AI, id: "yrc", collectLog: false, skipCache: true });
+
+/** Without thinking first: with it a simple question takes many times as long. */
+export const agentModel = () => ai()(AGENT_MODEL, { chatTemplateKwargs: { enable_thinking: false } });
+export const speechModel = () => ai().transcription(SPEECH_MODEL);

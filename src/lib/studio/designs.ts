@@ -2,17 +2,19 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 
-import { dbErrorMessage } from "@/lib/action-result";
+import { SERVER } from "@/db/access";
+import * as db from "@/db/studio";
+import type { DesignRow } from "@/db/studio";
+import { dbErrorMessage, orElse } from "@/lib/action-result";
 import { isE2ERequest } from "@/lib/e2e";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { fileUploads, MediaLibraryError, uploadFile } from "@/lib/media-library";
 import { renderDesignPng } from "@/lib/studio/render";
 import { designFileName, normalizeSpec, SpecError, type DesignSpec } from "@/lib/studio/spec";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
  * Saved Studio designs: the rendered PNG goes into the media library
- * (/YRC/Studio/<yyyy-mm>/) and a `studio_designs` row (0020) keeps its spec,
+ * (/YRC/Studio/<yyyy-mm>/) and a `studio_designs` row keeps its spec,
  * caption, event and Instagram state. Server-only; callers run
  * requireAdmin() first. In e2e test mode nothing is uploaded or written.
  */
@@ -34,24 +36,7 @@ export interface SavedDesign {
   createdAt: string;
 }
 
-type Row = {
-  id: string;
-  template: string;
-  format: string;
-  title: string;
-  spec: unknown;
-  image_path: string;
-  caption: string;
-  event_id: string | null;
-  instagram_media_id: string | null;
-  posted_at: string | null;
-  created_at: string;
-  events?: { slug: string } | null;
-};
-
-const SELECT = "id, template, format, title, spec, image_path, caption, event_id, instagram_media_id, posted_at, created_at, events(slug)";
-
-function toDesign(row: Row): SavedDesign {
+function toDesign(row: DesignRow): SavedDesign {
   let spec: DesignSpec | null = null;
   try {
     spec = normalizeSpec(row.spec);
@@ -67,15 +52,15 @@ function toDesign(row: Row): SavedDesign {
     imagePath: row.image_path,
     caption: row.caption,
     eventId: row.event_id,
-    eventSlug: row.events?.slug ?? null,
+    eventSlug: row.event_slug,
     instagramMediaId: row.instagram_media_id,
     postedAt: row.posted_at,
     createdAt: row.created_at,
   };
 }
 
-function dbFailure(what: string, error: { code?: string; message?: string } | null): DesignError {
-  console.error(`studio: ${what}:`, error?.message ?? "no row returned");
+function dbFailure(what: string, error: unknown): DesignError {
+  console.error(`studio: ${what}:`, error);
   return new DesignError(`${what}: ${dbErrorMessage(error)}`);
 }
 
@@ -90,20 +75,21 @@ export function checkCaption(caption: unknown): string {
 
 export async function listDesigns(limit = 60): Promise<SavedDesign[]> {
   if (await isE2ERequest()) return [];
-  const { data, error } = await createAdminClient()
-    .from("studio_designs")
-    .select(SELECT)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (error) throw dbFailure("Couldn't load the designs", error);
-  return (data as unknown as Row[]).map(toDesign);
+  try {
+    return (await db.designs(SERVER, limit)).map(toDesign);
+  } catch (error) {
+    throw dbFailure("Couldn't load the designs", error);
+  }
 }
 
 export async function getDesign(id: string): Promise<SavedDesign | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id) || (await isE2ERequest())) return null;
-  const { data, error } = await createAdminClient().from("studio_designs").select(SELECT).eq("id", id).maybeSingle();
-  if (error) throw dbFailure("Couldn't load the design", error);
-  return data ? toDesign(data as unknown as Row) : null;
+  try {
+    const row = await db.getDesign(SERVER, id);
+    return row && toDesign(row);
+  } catch (error) {
+    throw dbFailure("Couldn't load the design", error);
+  }
 }
 
 /** Render, upload and record one design. */
@@ -151,47 +137,52 @@ export async function saveDesign(
     const { fields } = await fileUploads({ cover: spec.photo }, `${MEDIA_FOLDERS.studio}/photos`);
     if (typeof fields.cover === "string") spec = { ...spec, photo: fields.cover };
   }
-  const { data, error } = await createAdminClient()
-    .from("studio_designs")
-    .insert({
-      template: spec.template,
-      format: spec.format,
-      title: spec.title.replace(/\n/g, " "),
-      spec,
-      image_path: path,
-      caption: text,
-      event_id: eventId ?? null,
-      created_by: userId,
-    })
-    .select(SELECT)
-    .single();
-  if (error || !data) throw dbFailure(`The design was uploaded (${path}) but not recorded`, error);
+  let saved: DesignRow;
+  try {
+    saved = await db.createDesign(
+      SERVER,
+      {
+        template: spec.template,
+        format: spec.format,
+        title: spec.title.replace(/\n/g, " "),
+        spec,
+        image_path: path,
+        caption: text,
+        event_id: eventId ?? null,
+      },
+      userId,
+    );
+  } catch (error) {
+    throw dbFailure(`The design was uploaded (${path}) but not recorded`, error);
+  }
   revalidatePath("/admin/studio");
-  return toDesign(data as unknown as Row);
+  return toDesign(saved);
 }
 
 export async function updateDesignCaption(id: string, caption: unknown): Promise<void> {
   const text = checkCaption(caption);
   if (await isE2ERequest()) return;
-  const { error } = await createAdminClient().from("studio_designs").update({ caption: text }).eq("id", id);
-  if (error) throw dbFailure("The caption wasn't saved", error);
+  try {
+    await db.setDesignCaption(SERVER, id, text);
+  } catch (error) {
+    throw dbFailure("The caption wasn't saved", error);
+  }
   revalidatePath("/admin/studio");
 }
 
 /** Removes the Studio record; the image stays in the media library. */
 export async function deleteDesign(id: string): Promise<void> {
   if (await isE2ERequest()) return;
-  const { error } = await createAdminClient().from("studio_designs").delete().eq("id", id);
-  if (error) throw dbFailure("The design wasn't removed", error);
+  try {
+    await db.deleteDesign(SERVER, id);
+  } catch (error) {
+    throw dbFailure("The design wasn't removed", error);
+  }
   revalidatePath("/admin/studio");
 }
 
 export async function markPosted(id: string, mediaId: string): Promise<void> {
-  const { error } = await createAdminClient()
-    .from("studio_designs")
-    .update({ instagram_media_id: mediaId, posted_at: new Date().toISOString() })
-    .eq("id", id);
-  if (error) console.error("studio markPosted failed:", error.message);
+  await orElse(db.markDesignPosted(SERVER, id, mediaId), undefined, "studio markPosted");
   revalidatePath("/admin/studio");
 }
 

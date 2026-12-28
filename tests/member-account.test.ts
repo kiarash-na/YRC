@@ -6,7 +6,6 @@ import {
   exportFileName,
   holdsAdminSeat,
   stravaProfileFields,
-  stravaSessionEmail,
   syntheticStravaEmail,
   upcomingConfirmedEvents,
   type MemberExportInput,
@@ -15,19 +14,6 @@ import {
 describe("Strava sign-in email", () => {
   it("creates new members on the placeholder", () => {
     expect(syntheticStravaEmail(4242)).toBe("strava-4242@strava.yasrise.run");
-    expect(stravaSessionEmail(4242, null)).toBe("strava-4242@strava.yasrise.run");
-  });
-  it("signs existing members in on their current email", () => {
-    expect(stravaSessionEmail(4242, { email: "strava-4242@strava.yasrise.run" })).toBe(
-      "strava-4242@strava.yasrise.run",
-    );
-    // After verifying a contact email the placeholder is gone — use the real one.
-    expect(stravaSessionEmail(4242, { email: "runner@example.com" })).toBe("runner@example.com");
-  });
-  it("gives up on an existing account without an email (never mints a new account)", () => {
-    expect(stravaSessionEmail(4242, { email: null })).toBeNull();
-    expect(stravaSessionEmail(4242, { email: "  " })).toBeNull();
-    expect(stravaSessionEmail(4242, {})).toBeNull();
   });
 });
 
