@@ -1,8 +1,8 @@
 import { makeArchive, type Env } from "./archive.ts";
 import { carry, changes, compare } from "./compare.ts";
 import { empty, load } from "./new-side.ts";
-import { countRows, describe, listFiles, readLogins } from "./supabase.ts";
-import { OLD_TABLES, Stop } from "./tables.ts";
+import { countRows, describe, listBuckets, listFiles, readLogins } from "./supabase.ts";
+import { OLD_TABLES, Stop, type OldLogin } from "./tables.ts";
 
 /** Moves the data of the old site to the new one (README.md). Run by hand, removed after the move. */
 interface Order {
@@ -16,10 +16,20 @@ async function schema(env: Env) {
   const { tables, problems } = await describe(env);
   const rows: Record<string, number> = {};
   for (const table of OLD_TABLES) if (table.name in tables) rows[table.name] = await countRows(env, table);
+  const logins = (await readLogins(env)).flatMap((page) => page.rows);
+  const those = (test: (login: OldLogin) => unknown) => logins.filter(test).map((login) => login.id);
   return {
     problems,
     tables: Object.fromEntries(Object.entries(tables).map(([name, columns]) => [name, { rows: rows[name] ?? null, columns }])),
-    logins: (await readLogins(env)).reduce((sum, page) => sum + page.rows.length, 0),
+    logins: logins.length,
+    logins_to_look_at: {
+      without_address: those((login) => !login.email),
+      deleted: those((login) => login.deleted_at),
+      anonymous: those((login) => login.is_anonymous),
+      with_phone: those((login) => login.phone),
+      with_factors: those((login) => login.factors?.length),
+    },
+    buckets: await listBuckets(env),
     files: (await listFiles(env)).length,
   };
 }

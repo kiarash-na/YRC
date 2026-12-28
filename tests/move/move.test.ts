@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import type { Miniflare } from "miniflare";
 import { build, type Rolldown } from "vite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +10,7 @@ import type { Env } from "../../tools/move/src/archive";
 import { allowed, call } from "../../tools/move/src/supabase";
 import { ACCOUNT, EMPTY_ORDER, OLD_TABLES, toTime, USER } from "../../tools/move/src/tables";
 import { env as shared } from "../helpers/cloudflare-workers";
-import { query, startWorker, statements } from "../helpers/db";
+import { query, startWorker } from "../helpers/db";
 import { fill, ids, OldSide } from "./old-side";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -57,6 +55,9 @@ const ask = (command: string, order?: unknown, token = TOKEN, method = "POST") =
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers of all commands
 const run = async (command: string, order?: unknown): Promise<any> => (await ask(command, order)).json();
 
+/** The usual order on the day: an archive, then a load of exactly that one. */
+const archiveAndLoad = async () => run("load", { stamp: (await run("archive")).stamp });
+
 const all = (table: { missing: unknown[]; different: unknown[]; extra: unknown[] }) => [table.missing.length, table.different.length, table.extra.length];
 
 describe("who may run it, and what it may call", () => {
@@ -73,13 +74,13 @@ describe("who may run it, and what it may call", () => {
   it("refuses every call that isn't on the list", async () => {
     const base = "https://old.example.test";
     const may = (method: string, path: string, from = base) => allowed(method, new URL(path, from), base);
-    for (const path of ["/rest/v1/", "/rest/v1/profiles?select=*", "/auth/v1/admin/users?page=1", "/storage/v1/object/event-routes/routes/a.gpx"]) {
+    for (const path of ["/rest/v1/", "/rest/v1/profiles?select=*", "/auth/v1/admin/users?page=1", "/storage/v1/bucket", "/storage/v1/object/event-routes/routes/a.gpx"]) {
       expect(may("GET", path), path).toBe(true);
       for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get"]) expect(may(method, path), `${method} ${path}`).toBe(false);
     }
     expect(may("POST", "/storage/v1/object/list/event-routes")).toBe(true);
     for (const path of ["/rest/v1/rpc/maintain_event_lifecycle", "/rest/v1/unknown", "/rest/v1/profiles/../rpc/x", "/rest/v1/%2e%2e/x", "/auth/v1/admin/users/1", "/auth/v1/token",
-      "/storage/v1/bucket", "/storage/v1/object/other/a", "/storage/v1/object/event-routes/", "/storage/v1/object/event-routes/%2e%2e%2fx", "/pg/query", "/"])
+      "/storage/v1/bucket/event-routes", "/storage/v1/object/other/a", "/storage/v1/object/event-routes/", "/storage/v1/object/event-routes/%2e%2e%2fx", "/pg/query", "/"])
       expect(may("GET", path), path).toBe(false);
     for (const path of ["/storage/v1/object/list/other", "/storage/v1/object/event-routes/a", "/rest/v1/profiles", "/auth/v1/admin/users"]) expect(may("POST", path), path).toBe(false);
     expect(may("GET", "/rest/v1/profiles", "https://elsewhere.example.test")).toBe(false);
@@ -99,8 +100,9 @@ describe("the list of tables", () => {
       const others = table === ACCOUNT ? ["accessToken", "refreshToken", "idToken", "accessTokenExpiresAt", "refreshTokenExpiresAt", "scope", "password"] : [];
       expect(columns.filter((column) => !others.includes(column)).sort(), table.name).toEqual(Object.keys(table.columns).sort());
     }
-    const tables = statements(readFileSync("migrations/0001_init.sql", "utf8")).flatMap((text) => /^CREATE TABLE "?(\w+)/.exec(text)?.[1] ?? []);
-    expect(tables.filter((name) => !EMPTY_ORDER.includes(name)).sort()).toEqual(["site_switches", "strava_join_sync_state"]);
+    // What all migrations together made.
+    const tables = await query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'`);
+    expect(tables.map((table) => table.name).filter((name) => !EMPTY_ORDER.includes(name)).sort()).toEqual(["site_switches", "strava_join_sync_state"]);
   });
 
   it("keeps every decimal of a time, or stops", () => {
@@ -115,12 +117,41 @@ describe("the rehearsal", () => {
     const answer = await run("schema");
     expect(answer.problems).toEqual([]);
     expect(answer.tables.event_registrations.rows).toBe(old.tables.event_registrations.length);
-    expect(answer).toMatchObject({ logins: 1203, files: 131 });
+    expect(answer).toMatchObject({ logins: 1203, files: 131, buckets: ["an-unused-one", "event-routes"] });
+    expect(answer.tables.profiles.columns.strava_athlete_id).toBe("int64");
+    old.oldNames = true;
+    expect((await run("schema")).problems).toEqual([]);
+    old.oldNames = false;
     old.extraColumns = { profiles: { nickname: "text" }, surprise: { id: "uuid" }, events: { capacity: "text" } };
-    expect((await run("schema")).problems).toEqual(expect.arrayContaining(["unknown column profiles.nickname", "unknown table surprise", "events.capacity is text, not integer or bigint"]));
+    expect((await run("schema")).problems).toEqual(expect.arrayContaining(["unknown column profiles.nickname", "unknown table surprise", "events.capacity is text, not integer or bigint or int32 or int64"]));
     expect(await run("archive")).toEqual({ stopped: expect.stringContaining("unknown table surprise") });
     old.extraColumns = {};
-    expect(await run("load")).toEqual({ stopped: "there is no such archive" });
+    expect(await run("load", { stamp: "2026" })).toEqual({ stopped: "there is no such archive" });
+    expect(await run("load")).toEqual({ stopped: expect.stringContaining("say which archive") });
+  });
+
+  it("names logins it can't bring, without stopping at them", async () => {
+    old.logins.push(
+      { id: ids.member(2001), email: null, phone: "0", created_at: "2026-06-01T00:00:00Z", is_anonymous: true },
+      { id: ids.member(2002), email: "gone@example.test", created_at: "2026-06-01T00:00:00Z", deleted_at: "2026-06-02T00:00:00Z", factors: [{}] },
+    );
+    expect((await run("schema")).logins_to_look_at).toEqual({
+      without_address: [ids.member(2001)], deleted: [ids.member(2002)], anonymous: [ids.member(2001)], with_phone: [ids.member(2001)], with_factors: [ids.member(2002)],
+    });
+    expect(await archiveAndLoad()).toEqual({ stopped: expect.stringContaining(`user ${ids.member(2001)}: NOT NULL constraint failed: user.email`) });
+    expect((await run("changes")).unchanged).toBe(true);
+    old.logins.splice(-2);
+    await run("empty");
+  });
+
+  it("reads the list of files again when it shifts, and tries a 401 again", async () => {
+    let lists = 0;
+    old.before = (path) => {
+      if (path.startsWith("/storage/v1/object/list/") && ++lists === 3) old.files["routes/aaa.gpx"] = "x"; // everything after it moves on
+    };
+    old.refuses.add(old.calls.length);
+    expect((await run("schema")).files).toBe(132);
+    delete old.files["routes/aaa.gpx"];
   });
 
   it("keeps everything, while the connection breaks and people sign up", async () => {
@@ -153,7 +184,7 @@ describe("the rehearsal", () => {
   });
 
   it("loads with 0 missing, 0 different, 0 extra", async () => {
-    const loaded = await run("load");
+    const loaded = await archiveAndLoad();
     expect(loaded.stopped).toBeUndefined();
     expect(loaded.rows.account).toBe(old.tables.profiles.filter((row) => row.strava_athlete_id).length);
     const answer = await run("compare");
@@ -164,7 +195,7 @@ describe("the rehearsal", () => {
       points: { old: 4017, new: 4017, members_that_differ: [] }, waitlists_that_differ: [], codes_of_another_event: 0, broken_references: [], foreign_keys: [],
     });
     expect(answer.checks.strava.accounts).toBe(answer.checks.strava.profiles_with_number);
-    expect(await run("load")).toEqual({ stopped: expect.stringContaining("not empty") });
+    expect(await run("load", { stamp: answer.stamp })).toEqual({ stopped: expect.stringContaining("not empty") });
   });
 
   it("brings times, logins and Strava accounts as they were", async () => {
@@ -250,8 +281,23 @@ describe("faults", () => {
     for (const name of EMPTY_ORDER) expect(await query(`SELECT 1 FROM "${name}" LIMIT 1`), name).toEqual([]);
     for (const name of ["strava_join_sync_state", "site_switches", "d1_migrations"]) expect(await query(`SELECT 1 FROM ${name}`), name).toHaveLength(1);
     expect((await env.FILES.list()).objects).toEqual([]);
-    expect((await run("load")).stopped).toBeUndefined();
+    expect((await archiveAndLoad()).stopped).toBeUndefined();
     expect((await run("compare")).equal).toBe(true);
+  });
+
+  it("changes names a late row also after a second archive", async () => {
+    old.tables.content_blocks.push({ key: "late", items: [], updated_at: "2026-06-01T00:00:00+00:00" });
+    const { stamp } = await run("archive");
+    expect((await run("changes")).tables).toEqual({ content_blocks: { added: ["late"], changed: [], removed: [] } });
+    expect((await run("changes", { stamp })).unchanged).toBe(true);
+    old.tables.content_blocks.pop();
+    await run("archive");
+  });
+
+  it("load and empty refuse while any switch is on", async () => {
+    await query(`UPDATE site_switches SET is_on = 1 WHERE key = 'mail'`);
+    for (const command of ["load", "empty"]) expect(await run(command, { stamp: "x" })).toEqual({ stopped: "switched on: mail. This command only runs while everything is off." });
+    await query(`UPDATE site_switches SET is_on = 0 WHERE key = 'mail'`);
   });
 
   it("notices a damaged archive", async () => {
@@ -269,12 +315,10 @@ describe("faults", () => {
     const event = old.tables.events[4];
     event.category = "secret-party";
     await run("empty");
-    await run("archive");
-    expect(await run("load")).toEqual({ stopped: `events ${ids.event(5)}: CHECK constraint failed: events_category_check. Run "empty", then "load" again.` });
+    expect(await archiveAndLoad()).toEqual({ stopped: `events ${ids.event(5)}: CHECK constraint failed: events_category_check. Run "empty", then "load" again.` });
     event.category = "training";
     await run("empty");
-    await run("archive");
-    expect((await run("load")).stopped).toBeUndefined();
+    expect((await archiveAndLoad()).stopped).toBeUndefined();
     expect((await run("compare")).equal).toBe(true);
   });
 });
@@ -282,7 +326,7 @@ describe("faults", () => {
 describe("after the switch", () => {
   it("load and empty refuse", async () => {
     await query(`INSERT INTO site_switches (key, is_on) VALUES ('live', 0)`);
-    for (const command of ["load", "empty"]) expect(await run(command)).toEqual({ stopped: "the site is live: this command doesn't run any more" });
+    for (const command of ["load", "empty"]) expect(await run(command, { stamp: "x" })).toEqual({ stopped: "the site is live: this command doesn't run any more" });
     expect((await run("compare")).equal).toBe(true);
   });
 
@@ -314,6 +358,17 @@ describe("after the switch", () => {
     expect((await run("changes")).files.added).toEqual(["routes/late.gpx"]);
     expect(await run("carry", { table: "files", id: "routes/late.gpx" })).toEqual({ result: "carried" });
     expect(await run("carry", { table: "files", id: "routes/late.gpx" })).toEqual({ result: "same" });
+  });
+
+  it("never brings back what somebody deleted here, and reads no file for a row", async () => {
+    await query(`DELETE FROM "user" WHERE id = ?`, ids.member(8));
+    await env.FILES.delete("routes/more-002.gpx");
+    const start = old.calls.length;
+    for (const table of ["user", "profiles"]) expect(await run("carry", { table, id: ids.member(8) })).toEqual({ result: "was here and is gone" });
+    expect(old.calls.slice(start).filter((line) => line.includes("/storage/"))).toEqual([]);
+    expect(await run("carry", { table: "files", id: "routes/more-002.gpx" })).toEqual({ result: "was here and is gone" });
+    expect(old.calls.filter((line) => line.startsWith("GET /storage/v1/object/")).slice(-1)).toEqual(["GET /storage/v1/object/event-routes/routes/more-002.gpx"]);
+    expect(await query(`SELECT 1 FROM "user" WHERE id = ?`, ids.member(8))).toEqual([]);
   });
 
   it("lists what the old database made by itself, and never brings it", async () => {

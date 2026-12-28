@@ -1,6 +1,6 @@
 import { brokenReferences, openArchive, readOldSide, sha256, type Env, type FileInfo, type Snapshot } from "./archive.ts";
 import { insertRow, loadedStamp, readNewSide, readRows, ruleOf } from "./new-side.ts";
-import { readFile } from "./supabase.ts";
+import { listFiles, readFile } from "./supabase.ts";
 import { ACCOUNT, differing, keyOf, LOAD_ORDER, Stop, toAccounts, type Row, type Table } from "./tables.ts";
 
 /** Answers name rows, never contents. A key that is an address becomes a fingerprint, which `carry` takes as well. */
@@ -134,9 +134,9 @@ async function givenKeys(env: Env): Promise<Row[]> {
   return stamp ? (await openArchive(env, stamp)).snapshot.tables.strava_tokens : [];
 }
 
-/** The old side now against an archive: what came after it. */
+/** The old side now against the archive the new side was filled from, or a named one: what came after it. */
 export async function changes(env: Env, stamp?: string) {
-  const { stamp: used, snapshot: before } = await openArchive(env, stamp);
+  const { stamp: used, snapshot: before } = await openArchive(env, stamp ?? (await loadedStamp(env)) ?? undefined);
   const now = await readOldSide(env);
   const self = madeByItself(before, now);
   const tables: Record<string, { added: string[]; changed: { id: string; columns: string[] }[]; removed: string[] }> = {};
@@ -162,34 +162,39 @@ export async function changes(env: Env, stamp?: string) {
   };
 }
 
-/** Brings one row that is missing. A row that is there and differs stays, whatever the old side says. */
+/**
+ * Brings one row that is missing. A row that is there and differs stays,
+ * whatever the old side says; one that was loaded and is gone was deleted here.
+ */
 export async function carry(env: Env, { table: name, id, take_over = false }: { table?: string; id?: string; take_over?: boolean }) {
   if (!name || !id) throw new Stop("say which table and which id");
-  const old = await readOldSide(env);
-  if (name === "files") {
-    const file = old.files.find((entry) => entry.path === id);
+  const table = LOAD_ORDER.find((entry) => entry.name === name);
+  if (!table && name !== "files") throw new Stop("this table isn't carried");
+  const { snapshot: before } = await openArchive(env, (await loadedStamp(env)) ?? undefined);
+  if (!table) {
+    const file = (await listFiles(env)).find((entry) => entry.path === id);
     if (!file) throw new Stop("the old side has no such file");
-    const there = await env.FILES.get(id);
-    if (there) return { result: (await sha256(await there.arrayBuffer())) === file.sha256 ? "same" : "differs" };
     const bytes = await readFile(env, id);
-    if ((await sha256(bytes)) !== file.sha256) throw new Stop("the file changed while it was read. Try again.");
-    await env.FILES.put(id, bytes, { sha256: file.sha256, httpMetadata: { contentType: file.type } });
+    const sum = await sha256(bytes);
+    const there = await env.FILES.get(id);
+    if (there) return { result: (await sha256(await there.arrayBuffer())) === sum ? "same" : "differs" };
+    if (before.files.some((entry) => entry.path === id)) return { result: "was here and is gone" };
+    await env.FILES.put(id, bytes, { sha256: sum, httpMetadata: { contentType: file.type } });
     return { result: "carried" };
   }
-  const table = LOAD_ORDER.find((entry) => entry.name === name);
-  if (!table) throw new Stop("this table isn't carried");
+  const old = await readOldSide(env, undefined, false);
   const find = async (rows: readonly Row[]) => {
     for (const row of rows) if ((await nameOf(table, row)) === id) return row;
   };
   const row = await find(old.tables[name]);
   if (!row) throw new Stop("the old side has no such row");
-  const { snapshot: before } = await openArchive(env, (await loadedStamp(env)) ?? undefined);
   const self = madeByItself(before, old);
   if (self.events.has(id) || self.codes.has(id)) return { result: "made by itself, not carried" };
 
   const current = await find(await readRows(env, table));
   try {
     if (!current) {
+      if (await find(before.tables[name])) return { result: "was here and is gone" };
       const accounts = name === "profiles" ? toAccounts([row]) : [];
       await env.DB.batch([insertRow(env, table, row), ...accounts.map((account) => insertRow(env, ACCOUNT, account))]);
       return { result: "carried" };

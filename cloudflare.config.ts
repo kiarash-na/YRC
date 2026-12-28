@@ -23,7 +23,6 @@ export default defineConfig({
     workersDev: true,
     previewUrls: false,
     triggers: IS_MAIN_BUILD ? Object.values(SCHEDULES).map((schedule) => triggers.scheduled({ schedule })) : [],
-    // No `placement`: with it the page cache stored nothing.
     observability: {
       enabled: true,
       // Sign-in, confirmation and check-in links carry their token in the address.

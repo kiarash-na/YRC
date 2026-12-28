@@ -20,7 +20,7 @@ YRC is the Yas Rise running-community website: Next.js (App Router) built with v
   | anything else | `yrc-test`, `yrc-test-files` | no | behind Cloudflare's login |
 
 - `scripts/deploy.sh` applies the migrations, the invented data (never on `main`), then deploys what was built. Never use `vinext-cloudflare deploy`.
-- Settings of the Worker: `cloudflare.config.ts`. No `placement`: with it the page cache stored nothing.
+- Settings of the Worker: `cloudflare.config.ts`.
 - **https://yasrise.run** is the one canonical origin (`src/lib/site.ts`). The site counts as the real one only in the build of `main` and on that host; every other host is `noindex`.
 - **Page cache**: public pages are kept at the edge for their `revalidate` time. The cache doesn't know the host, so host rules are set after it (`worker/for-host.ts`). A new version starts with an empty cache. Clearing it is limited to 5 times a minute for the whole account: at most once per action. While a new version spreads (up to 90 seconds) `worker/between-versions.ts` makes a page itself when the cache still belongs to the old version.
 - Headers of files are in `public/_headers`, of pages in `next.config.ts`.

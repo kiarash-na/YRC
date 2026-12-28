@@ -4,7 +4,8 @@ let keys: JWTVerifyGetKey | undefined;
 
 /**
  * Whether a request came through Cloudflare's login. The token Access adds is
- * checked here, because the plain email header can be sent by anyone.
+ * checked here, because the plain email header can be sent by anyone. Who gets
+ * one is decided by the Access app: people, or a key of ours (`common_name`).
  */
 export async function throughAccess(
   request: Request,
@@ -17,7 +18,7 @@ export async function throughAccess(
   try {
     keys ??= createRemoteJWKSet(new URL("/cdn-cgi/access/certs", issuer));
     const { payload } = await jwtVerify(token, getKey ?? keys, { issuer, audience, algorithms: ["RS256"], requiredClaims: ["exp"] });
-    return typeof payload.email === "string" && payload.email !== "";
+    return [payload.email, payload.common_name].some((name) => typeof name === "string" && name !== "");
   } catch {
     return false;
   }

@@ -11,7 +11,7 @@ export interface Source {
 
 /**
  * The only calls that leave this Worker: reading a table we know, the logins,
- * and the files of one bucket. The one POST lists files and changes nothing.
+ * the names of the buckets and the files of one. The one POST lists files and changes nothing.
  * No `/rpc/`: a function of the database could write, even when it is read.
  */
 export function allowed(method: string, address: URL, base: string): boolean {
@@ -26,6 +26,7 @@ export function allowed(method: string, address: URL, base: string): boolean {
     path === "/rest/v1/" ||
     OLD_TABLES.some((table) => path === `/rest/v1/${table.name}`) ||
     path === "/auth/v1/admin/users" ||
+    path === "/storage/v1/bucket" ||
     (path.startsWith(`/storage/v1/object/${BUCKET}/`) && !path.endsWith("/"))
   );
 }
@@ -64,7 +65,8 @@ export async function call(
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (response.ok) return { headers: response.headers, bytes };
       last = String(response.status);
-      if (response.status < 500 && response.status !== 429) break;
+      // Supabase can answer 401 for a moment while a new key spreads.
+      if (response.status < 500 && response.status !== 429 && response.status !== 401) break;
     } catch {
       last = "the connection broke";
     }
@@ -174,7 +176,23 @@ export interface OldFile {
   type: string;
 }
 
-export async function listFiles(source: Source, folder = ""): Promise<OldFile[]> {
+/** The names of all buckets, to look at. Only one is copied. */
+export const listBuckets = async (source: Source): Promise<string[]> =>
+  (read(await call(source, "GET", "/storage/v1/bucket")) as { name: string }[]).map((bucket) => bucket.name).sort();
+
+/** The list comes in numbered parts, which shift when a file comes or goes: read until two readings are the same. */
+export async function listFiles(source: Source): Promise<OldFile[]> {
+  let last = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const files = await listFolder(source, "");
+    const text = JSON.stringify(files);
+    if (text === last && new Set(files.map((file) => file.path)).size === files.length) return files;
+    last = text;
+  }
+  throw new Stop("the list of files kept changing while it was read. Try again.");
+}
+
+async function listFolder(source: Source, folder: string): Promise<OldFile[]> {
   const files: OldFile[] = [];
   for (let offset = 0; ; ) {
     const answer = await call(source, "POST", `/storage/v1/object/list/${BUCKET}`, {
@@ -185,7 +203,7 @@ export async function listFiles(source: Source, folder = ""): Promise<OldFile[]>
     offset += entries.length;
     for (const entry of entries) {
       const path = folder ? `${folder}/${entry.name}` : entry.name;
-      if (entry.id === null) files.push(...(await listFiles(source, path)));
+      if (entry.id === null) files.push(...(await listFolder(source, path)));
       else files.push({ path, type: entry.metadata?.mimetype ?? "application/gpx+xml" });
     }
   }

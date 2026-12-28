@@ -12,7 +12,8 @@ export type Kind = "id" | "text" | "int" | "number" | "flag" | "time" | "day" | 
 export const FORMATS: Record<Kind, readonly string[]> = {
   id: ["uuid"],
   text: ["text"],
-  int: ["integer", "bigint"],
+  // The old names, and the ones PostgREST uses since 14.8.
+  int: ["integer", "bigint", "int32", "int64"],
   number: ["numeric"],
   flag: ["boolean"],
   time: ["timestamp with time zone"],
@@ -227,18 +228,22 @@ export interface OldLogin {
   last_sign_in_at?: string | null;
   banned_until?: string | null;
   app_metadata?: { email_verify_sent_at?: unknown } | null;
+  deleted_at?: string | null;
+  is_anonymous?: boolean | null;
+  phone?: string | null;
+  factors?: unknown[] | null;
 }
 
 export function toUser(login: OldLogin): Row {
   const id = convert("id", login.id) as string;
-  if (!login.email) throw new Stop(`user ${id}: a login without an address`);
   const time = (value: unknown) => (value ? toTime(value) : null);
   try {
     return {
       id,
       name: "",
       // The new side looks addresses up in small letters.
-      email: login.email.toLowerCase(),
+      // None: `load` then names the login, and reading the old side goes on.
+      email: login.email ? login.email.toLowerCase() : null,
       emailVerified: login.email_confirmed_at ? 1 : 0,
       image: null,
       createdAt: toShortTime(login.created_at),

@@ -1,6 +1,12 @@
 import { createServer, type Server } from "node:http";
 
-import { FORMATS, OLD_TABLES, OLD_VIEWS } from "../../tools/move/src/tables";
+import { OLD_TABLES, OLD_VIEWS } from "../../tools/move/src/tables";
+
+/** The names of the types as the old side writes them. By hand, so a wrong list in the program shows. */
+const NAMES: Record<string, string> = {
+  id: "uuid", text: "text", number: "numeric", flag: "boolean", time: "timestamp with time zone",
+  day: "date", clock: "time without time zone", json: "jsonb", list: "text[]",
+};
 
 /**
  * A stand-in for the old side: answers like Supabase's three interfaces, from
@@ -17,8 +23,13 @@ export class OldSide {
   calls: string[] = [];
   /** Which calls (counted from 0) break in the middle of the answer. */
   breaks = new Set<number>();
+  /** Which calls get a passing 401. */
+  refuses = new Set<number>();
   /** Runs before a call is answered, for changes in the middle of reading. */
   before: (path: string) => void = () => {};
+  /** Whole numbers: PostgREST before 14.8 said "integer" and "bigint". */
+  oldNames = false;
+  buckets = ["event-routes", "an-unused-one"];
   maxRows = 1000;
   key = "invented-key-of-the-old-side";
   url = "";
@@ -40,7 +51,7 @@ export class OldSide {
             setTimeout(() => response.destroy(), 5);
           } else response.end(bytes);
         };
-        if (request.headers.apikey !== this.key) return send(401, "{}");
+        if (request.headers.apikey !== this.key || this.refuses.has(number)) return send(401, "{}");
         this.#answer(request.method!, address, body, String(request.headers.prefer ?? ""), send);
       });
     });
@@ -64,6 +75,7 @@ export class OldSide {
         "x-total-count": String(this.logins.length),
       });
     }
+    if (path === "/storage/v1/bucket") return send(200, JSON.stringify(this.buckets.map((name) => ({ id: name, name }))));
     if (method === "POST" && path === "/storage/v1/object/list/event-routes") {
       const { prefix, limit, offset } = JSON.parse(body);
       const start = prefix ? `${prefix}/` : "";
@@ -96,12 +108,17 @@ export class OldSide {
     send(200, JSON.stringify(rows), prefer.includes("count=exact") ? { "content-range": `0-0/${total}` } : {});
   }
 
+  #int(column: string) {
+    const big = column === "strava_athlete_id";
+    return this.oldNames ? (big ? "bigint" : "integer") : big ? "int64" : "int32";
+  }
+
   #definitions() {
     const definitions: Record<string, unknown> = Object.fromEntries(OLD_VIEWS.map((name) => [name, { properties: { total: { format: "bigint" } } }]));
     for (const table of OLD_TABLES)
       definitions[table.name] = {
         properties: Object.fromEntries(Object.entries({
-          ...Object.fromEntries(Object.entries(table.columns).map(([column, kind]) => [column, FORMATS[kind][0]])),
+          ...Object.fromEntries(Object.entries(table.columns).map(([column, kind]) => [column, NAMES[kind] ?? this.#int(column)])),
           ...this.extraColumns[table.name],
         }).map(([column, format]) => [column, { format }])),
       };

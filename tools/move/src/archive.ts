@@ -57,6 +57,7 @@ const rowsOf = (table: Table, old: Record<string, unknown>[]): Row[] =>
 export async function readOldSide(
   source: Source,
   keep: (name: string, bytes: Uint8Array<ArrayBuffer>) => Promise<void> = async () => {},
+  withFiles = true,
 ): Promise<Snapshot> {
   const { raw } = await mustBeKnown(source);
   await keep("schema.json", raw);
@@ -67,7 +68,7 @@ export async function readOldSide(
     for (const [i, page] of pages.entries()) await keep(`tables/${table.name}/${String(i).padStart(4, "0")}.json`, page.bytes);
   }
   // Five at a time: a Worker has little memory.
-  const files = await inGroups(await listFiles(source), async ({ path, type }): Promise<FileInfo> => {
+  const files = await inGroups(withFiles ? await listFiles(source) : [], async ({ path, type }): Promise<FileInfo> => {
     const bytes = await readFile(source, path);
     await keep(`files/${path}`, bytes);
     return { path, type, size: bytes.length, sha256: await sha256(bytes) };

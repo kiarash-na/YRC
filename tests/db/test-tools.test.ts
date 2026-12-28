@@ -22,8 +22,8 @@ beforeAll(async () => {
   getKey = (async () => mine.publicKey) as never;
 });
 
-const token = (more: { aud?: string; iss?: string; exp?: string; key?: CryptoKey; email?: string } = {}) =>
-  new SignJWT({ email: more.email ?? "somebody@example.test" })
+const token = (more: { aud?: string; iss?: string; exp?: string; key?: CryptoKey; email?: string; name?: string } = {}) =>
+  new SignJWT(more.name === undefined ? { email: more.email ?? "somebody@example.test" } : { common_name: more.name })
     .setProtectedHeader({ alg: "RS256" })
     .setIssuer(more.iss ?? settings.issuer)
     .setAudience(more.aud ?? settings.audience)
@@ -39,7 +39,7 @@ describe("test tools", () => {
 
   it("need a valid token of Cloudflare's login", async () => {
     const other = await generateKeyPair("RS256");
-    const bad = [undefined, "x", await token({ aud: "other" }), await token({ iss: "https://evil.example" }), await token({ exp: "-1h" }), await token({ key: other.privateKey }), await token({ email: "" })];
+    const bad = [undefined, "x", await token({ aud: "other" }), await token({ iss: "https://evil.example" }), await token({ exp: "-1h" }), await token({ key: other.privateKey }), await token({ email: "" }), await token({ name: "" })];
     for (const jwt of bad) expect((await ask("/test", jwt))!.status).toBe(404);
     expect((await ask("/test", await token()))!.status).toBe(200);
     for (const build of ["main", ""]) expect((await ask("/test", await token(), build))!.status).toBe(404);

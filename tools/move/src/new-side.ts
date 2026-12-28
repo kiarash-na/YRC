@@ -1,10 +1,13 @@
 import { brokenReferences, inGroups, openArchive, sha256, type Env, type FileInfo, type Snapshot } from "./archive.ts";
 import { ACCOUNT, EMPTY_ORDER, keyOf, LOAD_ORDER, Stop, toAccounts, type Row, type Table } from "./tables.ts";
 
-const LIVE = `SELECT 1 FROM site_switches WHERE key = 'live'`;
+/** The row `live`, on or off, or any switch that is on: then the site works with its data. */
+const LIVE = `SELECT key FROM site_switches WHERE key = 'live' OR is_on = 1`;
 
 export async function mustNotBeLive(env: Env) {
-  if (await env.DB.prepare(LIVE).first()) throw new Stop("the site is live: this command doesn't run any more");
+  const keys = (await env.DB.prepare(LIVE).all<{ key: string }>()).results.map((row) => row.key);
+  if (keys.includes("live")) throw new Stop("the site is live: this command doesn't run any more");
+  if (keys.length) throw new Stop(`switched on: ${keys.sort().join(", ")}. This command only runs while everything is off.`);
 }
 
 export function insertRow(env: Env, table: Table, row: Row): D1PreparedStatement {
@@ -53,6 +56,8 @@ async function listNew(env: Env): Promise<R2Object[]> {
 }
 
 export async function load(env: Env, stamp?: string) {
+  // Without it a failed archive would go unnoticed, and an older one be loaded.
+  if (!stamp) throw new Stop('say which archive: {"stamp"} from the answer of "archive"');
   await mustNotBeLive(env);
   const filled: string[] = [];
   for (const name of EMPTY_ORDER) {
@@ -94,6 +99,7 @@ export async function empty(env: Env) {
   // The condition stands in each statement too: nothing goes once somebody writes `live` meanwhile.
   const results = await env.DB.batch(EMPTY_ORDER.map((name) => env.DB.prepare(`DELETE FROM "${name}" WHERE NOT EXISTS (${LIVE})`)));
   await mustNotBeLive(env);
+  await env.ARCHIVE.delete("loaded.json");
   const files = await listNew(env);
   for (let i = 0; i < files.length; i += 1000) await env.FILES.delete(files.slice(i, i + 1000).map((file) => file.key));
   return { rows: Object.fromEntries(EMPTY_ORDER.map((name, i) => [name, results[i].meta.changes])), files: files.length };
