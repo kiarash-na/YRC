@@ -1,10 +1,14 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-// Unit tests: pure logic only (no Next runtime, no network, no model tokens).
+// Unit tests: no Next runtime, no network, no model tokens. Tests of src/db/
+// run against a real local D1 (tests/helpers/db.ts).
 export default defineConfig({
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "cloudflare:workers": fileURLToPath(new URL("./tests/helpers/cloudflare-workers.ts", import.meta.url)),
+    },
   },
   test: {
     include: ["tests/**/*.test.ts"],
