@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { reloadForMissingFile } from "@/lib/missing-files";
 import { cn } from "@/lib/utils";
 
 /**
@@ -11,11 +12,12 @@ import { cn } from "@/lib/utils";
  * (a failed load, a bug) shows this instead of a blank page; "Try again"
  * re-fetches and re-renders the segment (`retry`, Next.js 16.5). Server
  * errors arrive without their message in production — the digest matches
- * the entry in the Vercel logs.
+ * the entry in the logs.
  */
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
   useEffect(() => {
     console.error(error);
+    reloadForMissingFile(error);
   }, [error]);
 
   const digest =

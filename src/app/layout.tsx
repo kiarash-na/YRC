@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import ImageKitProviderWrapper from "@/components/imagekit-provider";
 import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
+import { WATCH_FILES } from "@/lib/missing-files";
 import { IS_PRODUCTION_SITE, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
@@ -53,6 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${poppins.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
+        <script dangerouslySetInnerHTML={{ __html: WATCH_FILES }} />
         <ImageKitProviderWrapper>{children}</ImageKitProviderWrapper>
       </body>
     </html>

@@ -18,5 +18,6 @@ Next.js 16 App Router, React 19, TypeScript. It differs from older Next.js: read
 - **Error and 404 pages**:
   - `src/app/not-found.tsx` handles unknown URLs. `(marketing)/not-found.tsx` handles unknown event/journal slugs, inside the site chrome; both use `PageNotFound`. `(admin)/not-found.tsx` keeps the admin menu.
   - `src/app/error.tsx` is the error boundary; its `retry` prop is the Next 16.5 name.
+  - Right after a publish one of a page's own files can be missing for a moment. `src/lib/missing-files.ts` (a small script in the root layout, and both error pages) then loads the page again, once, and stores nothing for it.
   - `src/app/global-error.tsx` covers errors in the root layout; it is styled inline because it gets no global CSS.
 - **Redirects and headers** live in `next.config.ts`: security headers (HSTS only in production), the www → apex redirect, and old event slugs.

@@ -61,6 +61,10 @@ describe("mail", () => {
     expect(await mail.subscribers(admin)).toMatchObject([{ email: "who@example.test", first_name: "First", source: "website" }]);
     expect(await mail.subscriberCount(admin)).toBe(1);
     expect(await mail.subscriberByEmail(SERVER, "WHO@example.test")).toMatchObject({ first_name: "First" });
+    await mail.addSubscriber(admin, "Who@example.test", "Third");
+    await mail.addSubscriber(admin, "hand@example.test", "Hand");
+    expect((await mail.subscribers(admin)).map((row) => [row.first_name, row.source]).sort()).toEqual([["First", "website"], ["Hand", "admin"]]);
+    await mail.removeSubscriber(admin, "hand@example.test");
     await mail.removeSubscriber(admin, "who@example.test");
     expect(await mail.subscriberCount(admin)).toBe(0);
   });
@@ -83,7 +87,7 @@ describe("mail", () => {
     await expect(mail.outbox(admin as never)).rejects.toThrow("Not allowed");
     for (const who of [member(admin.id), null] as unknown as Admin[]) {
       for (const call of [() => mail.subscribers(who), () => mail.mailSettings(who), () => mail.subscriberCount(who), () => mail.removeSubscriber(who, "x"),
-        () => mail.addSubscriber(who, "x@y", "", "website"), () => mail.saveMailSetting(who, "a@b", "signature", null, "x"),
+        () => mail.addSubscriber(who, "x@y", ""), () => mail.saveMailSetting(who, "a@b", "signature", null, "x"),
         () => mail.subscribe(who as never, "x@y", ""), () => mail.subscriberByEmail(who as never, "x"), () => mail.keepMails(who as never, []),
         () => mail.claimNotification(who as never, "x", "y"), () => mail.releaseNotification(who as never, "x")]) await expect(call()).rejects.toThrow("Not allowed");
     }

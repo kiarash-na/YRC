@@ -1,11 +1,17 @@
 "use client";
 
+import { useEffect } from "react";
+
+import { reloadForMissingFile } from "@/lib/missing-files";
+
 /**
  * Last-resort error page, for an error in the root layout itself. It
  * replaces the whole document and gets no global styles or fonts, so it is
  * styled inline and kept to plain elements.
  */
-export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
+export default function GlobalError({ error, retry }: { error: unknown; retry: () => void }) {
+  useEffect(() => reloadForMissingFile(error), [error]);
+
   return (
     <html lang="en">
       <body

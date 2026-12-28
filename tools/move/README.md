@@ -35,6 +35,11 @@ The usual order: `schema`, `archive`, `load`, `compare`. To start over: `empty`,
 - `load` and `empty` refuse once `site_switches` has a row `live`, on or off. Write it at the switch.
 - `carry` never writes over a row that differs. The one exception is a Strava key that the old side renewed, while the new side still has the one it was given (`changes` lists them as `newer_strava_keys`): add `"take_over": true`.
 - Weekly dates the old database opened by itself, and their QR codes, are listed under `made_by_itself` and never carried: the new side opens its own.
+- What stays behind, because nobody needs it on the new side:
+  - open sessions and one-time codes: everybody signs in once after the switch;
+  - password hashes: there are no passwords, and the old side doesn't hand them out;
+  - rate limits: they start at zero;
+  - the wrong or old Strava numbers in the logins: only `profiles` counts.
 - `strava_join_sync_state` is only archived. Our migration makes its row, and copying an old lock would stop the Strava check.
 
 `tests/move/` rehearses all of it with invented data, in the Workers runtime.

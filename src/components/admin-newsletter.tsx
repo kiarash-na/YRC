@@ -516,6 +516,7 @@ function SubscribersCard({ loaded, run, pending }: { loaded: Loaded<Subscribers>
             <Input id="sub-name" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="w-40" />
           </Field>
           <Button type="submit" variant="outline" disabled={pending}>Add subscriber</Button>
+          <p className="w-full text-caption text-muted-foreground">Only add people who agreed to get the newsletter.</p>
         </form>
 
         {data?.subscribers.length === 0 && (

@@ -26,13 +26,12 @@ export async function subscribe(as: Server, email: string, firstName: string): P
 }
 
 /** By an admin. A known address keeps its row. */
-export async function addSubscriber(as: Admin | Server, email: string, firstName: string, source: string): Promise<void> {
+export async function addSubscriber(as: Admin | Server, email: string, firstName: string): Promise<void> {
   onlyAdmin(as);
   await batch(
-    sql(`INSERT INTO newsletter_subscribers (email, first_name, source) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO NOTHING`, [
+    sql(`INSERT INTO newsletter_subscribers (email, first_name, source) VALUES (?1, ?2, 'admin') ON CONFLICT (email) DO NOTHING`, [
       email.trim().toLowerCase(),
       firstName,
-      source,
     ]),
   );
 }

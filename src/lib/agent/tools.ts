@@ -1410,7 +1410,7 @@ const tools: AgentTool[] = [
     mutates: true,
     definition: {
       name: "add_subscriber",
-      description: "Add an email to the newsletter (database + Resend list).",
+      description: "Add an email to the newsletter (database + Resend list). Only add people who agreed to get the newsletter.",
       input_schema: obj({ email: { type: "string" }, first_name: { type: "string" } }, ["email"]),
     },
     summarize: (i) => `Add subscriber ${i.email}`,
