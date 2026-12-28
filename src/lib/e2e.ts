@@ -3,16 +3,14 @@ import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 
-import { IS_PRODUCTION_SITE } from "@/lib/site";
 
 /**
  * Token-free end-to-end test mode (see e2e/README.md).
  *
  * Active only when ALL of these hold:
  *  - YRC_E2E=1 and YRC_E2E_SECRET (≥ 24 chars) are set on the server,
- *  - this is not the production site (Vercel production / yasrise.run),
- *  - this is not a Vercel deployment at all (previews included — they share
- *    the production database, and the local default secret is public),
+ *  - the build was made on a laptop with LOCAL_APP=1: YRC_BUILD is written
+ *    into the code, so no published build can switch this on,
  *  - the request carries the cookie `yrc-e2e=<YRC_E2E_SECRET>`.
  *
  * Then the admin guard admits a fixed test admin, and the Agent runs on a
@@ -23,11 +21,9 @@ export const E2E_COOKIE = "yrc-e2e";
 
 export function e2eConfigured(): boolean {
   return (
+    process.env.YRC_BUILD === "local" &&
     process.env.YRC_E2E === "1" &&
-    (process.env.YRC_E2E_SECRET?.length ?? 0) >= 24 &&
-    !IS_PRODUCTION_SITE &&
-    !process.env.VERCEL &&
-    process.env.VERCEL_ENV !== "production"
+    (process.env.YRC_E2E_SECRET?.length ?? 0) >= 24
   );
 }
 

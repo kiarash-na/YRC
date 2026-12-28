@@ -1,9 +1,9 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Check, Coffee, TriangleAlert } from "lucide-react";
 import type { MDXComponents } from "mdx/types";
-import { compileMDX } from "next-mdx-remote/rsc";
 
 import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx";
+import { renderMarkdown } from "@/lib/markdown/render";
 import { remarkEventBody } from "@/lib/mdx-event";
 
 /*
@@ -156,19 +156,17 @@ const detailComponents: MDXComponents = {
 };
 
 export async function EventOverviewText({ source }: { source: string }) {
-  const { content } = await compileMDX({
-    source: stripMdxComments(source),
+  const content = await renderMarkdown(stripMdxComments(source), {
     components: overviewComponents,
-    options: { mdxOptions: markdownOnly },
+    ...markdownOnly,
   });
   return <div className="mt-8">{content}</div>;
 }
 
 export async function EventDetailsBody({ source }: { source: string }) {
-  const { content } = await compileMDX({
-    source: stripMdxComments(source),
+  const content = await renderMarkdown(stripMdxComments(source), {
     components: detailComponents,
-    options: { mdxOptions: { ...markdownOnly, remarkPlugins: [...markdownOnly.remarkPlugins, remarkEventBody] } },
+    remarkPlugins: [...markdownOnly.remarkPlugins, remarkEventBody],
   });
   return <div className="flex flex-col">{content}</div>;
 }

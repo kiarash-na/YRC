@@ -28,9 +28,7 @@ const SECRET = "local-e2e-secret-never-deploy-0001"; // 34 chars
 const LOCAL = {
   YRC_E2E: "1",
   YRC_E2E_SECRET: SECRET,
-  NEXT_PUBLIC_SITE_URL: "http://localhost:3100",
-  VERCEL: "",
-  VERCEL_ENV: "",
+  YRC_BUILD: "local",
 };
 
 async function e2e(env: Partial<typeof LOCAL> = {}) {
@@ -65,17 +63,10 @@ describe("e2eConfigured", () => {
     expect((await e2e({ YRC_E2E_SECRET: "x".repeat(24) })).e2eConfigured()).toBe(true);
   });
 
-  it("is always off on any Vercel deployment", async () => {
-    expect((await e2e({ VERCEL: "1" })).e2eConfigured()).toBe(false);
-    expect((await e2e({ VERCEL: "1", VERCEL_ENV: "preview" })).e2eConfigured()).toBe(false);
-    expect((await e2e({ VERCEL_ENV: "production" })).e2eConfigured()).toBe(false);
-  });
-
-  it("is always off when the site is the production origin", async () => {
-    expect((await e2e({ NEXT_PUBLIC_SITE_URL: "https://yasrise.run" })).e2eConfigured()).toBe(false);
-    expect((await e2e({ NEXT_PUBLIC_SITE_URL: "https://www.yasrise.run" })).e2eConfigured()).toBe(false);
-    // No site URL means the production default.
-    expect((await e2e({ NEXT_PUBLIC_SITE_URL: "" })).e2eConfigured()).toBe(false);
+  it("is always off in a published build", async () => {
+    for (const build of ["main", "test", ""]) {
+      expect((await e2e({ YRC_BUILD: build })).e2eConfigured(), build).toBe(false);
+    }
   });
 });
 
@@ -112,8 +103,8 @@ describe("e2eCookieValid", () => {
 
   it("admits nothing when the mode is off, even the right secret", async () => {
     expect((await e2e({ YRC_E2E: "" })).e2eCookieValid(SECRET)).toBe(false);
-    expect((await e2e({ VERCEL: "1" })).e2eCookieValid(SECRET)).toBe(false);
-    expect((await e2e({ NEXT_PUBLIC_SITE_URL: "https://yasrise.run" })).e2eCookieValid(SECRET)).toBe(false);
+    expect((await e2e({ YRC_BUILD: "test" })).e2eCookieValid(SECRET)).toBe(false);
+    expect((await e2e({ YRC_BUILD: "main" })).e2eCookieValid(SECRET)).toBe(false);
   });
 });
 
@@ -130,7 +121,7 @@ describe("isE2ERequest", () => {
 
   it("is false with the right cookie when the mode is off", async () => {
     cookieJar.set("yrc-e2e", SECRET);
-    expect(await (await e2e({ VERCEL: "1" })).isE2ERequest()).toBe(false);
+    expect(await (await e2e({ YRC_BUILD: "test" })).isE2ERequest()).toBe(false);
   });
 
   it("uses fixed, obviously-fake identities", async () => {

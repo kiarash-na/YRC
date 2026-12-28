@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+
+import { IS_MAIN_BUILD } from "./build-target.ts";
 import { WHATSAPP_COMMUNITY_URL } from "./src/lib/whatsapp";
 
 // Baseline protections for every response. HSTS is production-only: browsers
@@ -22,14 +24,24 @@ const securityHeaders = [
   },
 ];
 
+/** Set by the local scripts (package.json); locally Turnstile's documented test key, which always passes. */
+const LOCAL_APP = process.env.LOCAL_APP === "1";
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactCompiler: true,
-  // Studio designs are drawn on the server with these font files
-  // (src/lib/studio/render.tsx reads them at runtime).
-  outputFileTracingIncludes: {
-    "/admin/**": ["./src/assets/fonts/**"],
+  // Written into the build, for the server and the browser. Public by design:
+  // both values stand in every page.
+  env: {
+    /** "main" is the real site, "test" the version with invented people, "local" a laptop. */
+    YRC_BUILD: IS_MAIN_BUILD ? "main" : LOCAL_APP ? "local" : "test",
+    NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT: "https://ik.imagekit.io/uhb5gje5h",
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: LOCAL_APP ? "1x00000000000000000000AA" : "0x4AAAAAAHGHdOf8pPfYXZ5s",
   },
+  // Title, description and share tags belong in the head for every visitor.
+  htmlLimitedBots: /.*/,
+  // Never serve an answer much older than its `revalidate` time.
+  expireTime: 900,
   experimental: {
     // Keep pages the browser already visited for 30 s, so going back and forth
     // (admin sections, the profile) answers from memory. Server actions that
@@ -37,7 +49,7 @@ const nextConfig: NextConfig = {
     staleTimes: { dynamic: 30 },
     serverActions: {
       // Admin event form uploads GPX routes (≤ 4 MB, the event-routes bucket
-      // limit). Default is 1 MB; Vercel's request cap is ~4.5 MB.
+      // limit). Default is 1 MB.
       bodySizeLimit: "4.5mb",
     },
   },

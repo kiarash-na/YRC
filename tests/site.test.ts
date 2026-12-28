@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * src/lib/site.ts reads the environment once, at import — so each case
- * stubs the variables, re-imports the module fresh, and restores after.
- */
-async function site(env: { NEXT_PUBLIC_SITE_URL?: string; VERCEL_ENV?: string; VERCEL?: string }) {
-  vi.stubEnv("NEXT_PUBLIC_SITE_URL", env.NEXT_PUBLIC_SITE_URL ?? "");
-  vi.stubEnv("VERCEL_ENV", env.VERCEL_ENV ?? "");
-  vi.stubEnv("VERCEL", env.VERCEL ?? "");
+import { isRealSite } from "@/lib/real-site";
+import { forHost } from "../worker/for-host";
+
+/** src/lib/site.ts reads the environment once, at import. */
+async function site(env: { YRC_BUILD?: string; TEST_SITE_URL?: string }) {
+  vi.stubEnv("YRC_BUILD", env.YRC_BUILD ?? "");
+  vi.stubEnv("TEST_SITE_URL", env.TEST_SITE_URL ?? "");
   vi.resetModules();
   return import("@/lib/site");
 }
@@ -17,52 +16,48 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe("SITE_URL (canonical origin)", () => {
-  it("defaults to production", async () => {
-    expect((await site({})).SITE_URL).toBe("https://yasrise.run");
+describe("SITE_URL", () => {
+  it("is always yasrise.run in a build of main", async () => {
+    expect((await site({ YRC_BUILD: "main", TEST_SITE_URL: "https://test.example" })).SITE_URL).toBe("https://yasrise.run");
   });
 
-  it("follows NEXT_PUBLIC_SITE_URL, without a trailing slash", async () => {
-    expect((await site({ NEXT_PUBLIC_SITE_URL: "https://localhost:3001/" })).SITE_URL).toBe("https://localhost:3001");
-    expect((await site({ NEXT_PUBLIC_SITE_URL: "https://yasrise.run" })).SITE_URL).toBe("https://yasrise.run");
+  it("is the test address in every other build, never the real one", async () => {
+    expect((await site({ YRC_BUILD: "test", TEST_SITE_URL: "https://test.example/" })).SITE_URL).toBe("https://test.example");
+    expect((await site({ YRC_BUILD: "test" })).SITE_URL).toBe("http://localhost:3000");
+    expect((await site({})).IS_PRODUCTION_SITE).toBe(false);
   });
 });
 
-describe("IS_PRODUCTION_SITE (indexability)", () => {
-  it("is on for Vercel production, whatever SITE_URL says (www/apex mismatch can't de-index)", async () => {
-    expect((await site({ VERCEL: "1", VERCEL_ENV: "production" })).IS_PRODUCTION_SITE).toBe(true);
-    expect(
-      (await site({ VERCEL: "1", VERCEL_ENV: "production", NEXT_PUBLIC_SITE_URL: "https://yrc.vercel.app" }))
-        .IS_PRODUCTION_SITE,
-    ).toBe(true);
+describe("the real site needs the build of main and its own host", () => {
+  it("nothing else counts", () => {
+    expect(isRealSite("yasrise.run", "main")).toBe(true);
+    for (const host of ["www.yasrise.run", "yrc.example.workers.dev", "yasrise.run.evil.example", "localhost"]) {
+      expect(isRealSite(host, "main"), host).toBe(false);
+    }
+    expect(isRealSite("yasrise.run", "test")).toBe(false);
+    expect(isRealSite("yasrise.run", undefined)).toBe(false);
+  });
+});
+
+describe("forHost", () => {
+  const page = () => new Response("page", { status: 201, headers: { "cache-control": "s-maxage=5" } });
+
+  it("leaves the real site alone", () => {
+    const response = page();
+    expect(forHost(new Request("https://yasrise.run/"), response, "main")).toBe(response);
   });
 
-  it("is off for Vercel previews, even when they carry the production URL or none", async () => {
-    for (const url of ["https://yasrise.run", "https://www.yasrise.run", "", "https://yrc-git-devp.vercel.app"]) {
-      expect((await site({ VERCEL: "1", VERCEL_ENV: "preview", NEXT_PUBLIC_SITE_URL: url })).IS_PRODUCTION_SITE, url).toBe(
-        false,
-      );
-    }
-    expect((await site({ VERCEL: "1", VERCEL_ENV: "development" })).IS_PRODUCTION_SITE).toBe(false);
+  it("marks every other host noindex and keeps the rest", async () => {
+    const response = forHost(new Request("https://yrc.example.workers.dev/events"), page(), "main");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex");
+    expect(response.headers.get("cache-control")).toBe("s-maxage=5");
+    expect([response.status, await response.text()]).toEqual([201, "page"]);
   });
 
-  it("is off for local dev and e2e servers", async () => {
-    for (const url of ["https://localhost:3001", "http://localhost:3100", "http://127.0.0.1:3000"]) {
-      expect((await site({ NEXT_PUBLIC_SITE_URL: url })).IS_PRODUCTION_SITE, url).toBe(false);
-    }
-  });
-
-  it("is on off-Vercel only for the exact production origin", async () => {
-    expect((await site({ NEXT_PUBLIC_SITE_URL: "https://yasrise.run" })).IS_PRODUCTION_SITE).toBe(true);
-    expect((await site({ NEXT_PUBLIC_SITE_URL: "https://www.yasrise.run/" })).IS_PRODUCTION_SITE).toBe(true);
-    for (const url of [
-      "http://yasrise.run",
-      "https://yasrise.run.evil.example",
-      "https://evil.example/https://yasrise.run",
-      "https://dev.yasrise.run",
-      "https://yasrise.running",
-    ]) {
-      expect((await site({ NEXT_PUBLIC_SITE_URL: url })).IS_PRODUCTION_SITE, url).toBe(false);
-    }
+  it("answers its own robots.txt off the real host, not the cached one", async () => {
+    const url = "/robots.txt";
+    const open = () => new Response("Allow: /");
+    expect(await forHost(new Request("https://yrc.example.workers.dev" + url), open(), "main").text()).toContain("Disallow: /\n");
+    expect(await forHost(new Request("https://yasrise.run" + url), open(), "main").text()).toBe("Allow: /");
   });
 });

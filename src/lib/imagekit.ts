@@ -1,8 +1,7 @@
-import { buildSrc } from "@/components/imagekit";
+import { buildSrc } from "@imagekit/javascript";
 
 /**
- * Shared ImageKit endpoint — configured per environment (Vercel / .env.local),
- * never committed. Empty string means "not configured" and callers should
+ * Shared ImageKit endpoint — set in next.config.ts. Empty string means "not configured" and callers should
  * degrade gracefully (no LQIP background).
  */
 export const IMAGEKIT_URL_ENDPOINT =

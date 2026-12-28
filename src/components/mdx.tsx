@@ -1,21 +1,17 @@
 import type { MDXComponents } from "mdx/types";
-import type { compileMDX } from "next-mdx-remote/rsc";
+import type { PluggableList } from "unified";
 
 import { Image } from "@/components/imagekit";
 
 /**
- * Compile options for every body stored in the database (events, journal):
+ * Render options (src/lib/markdown/render.ts) for every body stored in the database (events, journal):
  * plain Markdown, never MDX. MDX renders raw JSX/HTML from the source straight
  * into the page — `<script>`, `<iframe srcDoc>`, `<meta http-equiv="refresh">`
  * — which would make any event body written in the admin form or by the
- * Agent a stored-XSS sink on the public site. In "md" mode raw HTML is
+ * Agent a stored-XSS sink on the public site. Raw HTML is
  * dropped; `javascript:` links are already neutralized by React.
  */
-type MdxOptions = NonNullable<NonNullable<Parameters<typeof compileMDX>[0]["options"]>["mdxOptions"]>;
-type PluggableList = NonNullable<MdxOptions["remarkPlugins"]>;
-
-export const markdownOnly: { format: "md"; remarkPlugins: PluggableList } = {
-  format: "md",
+export const markdownOnly: { remarkPlugins: PluggableList } = {
   remarkPlugins: [remarkNoIndentedCode],
 };
 
@@ -69,8 +65,7 @@ export function stripMdxComments(source: string): string {
 }
 
 /**
- * Component map for Markdown bodies rendered via next-mdx-remote/rsc
- * compileMDX (with `markdownOnly`).
+ * Component map for Markdown bodies rendered with renderMarkdown().
  * Style lock: white background, grayscale type scale, Poppins.
  */
 export const mdxComponents: MDXComponents = {

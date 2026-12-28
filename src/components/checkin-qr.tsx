@@ -8,13 +8,12 @@ import { Button } from "@/components/ui/button";
 
 /**
  * Renders the QR code for a check-in URL. The URL points at the public site
- * origin so printed QRs keep working from any environment. Download buttons
+ * origin, so printed QRs of the real site always lead to yasrise.run. Download buttons
  * export the code as print-ready PNG (1024px) or vector SVG.
  */
-export function CheckinQr({ token, slug }: { token: string; slug?: string }) {
+export function CheckinQr({ token, slug, siteUrl }: { token: string; slug?: string; siteUrl: string }) {
   const svgRef = useRef<HTMLDivElement>(null);
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://yasrise.run";
-  const url = `${base.replace(/\/$/, "")}/checkin/${token}`;
+  const url = `${siteUrl}/checkin/${token}`;
   const fileBase = `yrc-checkin-${slug ?? token.slice(0, 8)}`;
 
   function serializeSvg(): string | null {

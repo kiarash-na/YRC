@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local work. Turnstile's documented test secret always passes.
+BETTER_AUTH_SECRET=any-long-random-text-for-local-use-only
+EMAIL_VERIFY_SECRET=another-long-random-text-for-local-use-only
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+ACCESS_ISSUER=http://localhost:4010
+ACCESS_AUDIENCE=local
+TEST_SITE_URL=http://localhost:3000

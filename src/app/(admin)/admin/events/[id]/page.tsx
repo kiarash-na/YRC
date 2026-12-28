@@ -8,6 +8,7 @@ import { AdminEventMessages } from "@/components/admin-event-messages";
 import { AdminEventParticipants } from "@/components/admin-event-participants";
 import { AdminUrlTabs } from "@/components/admin-event-tabs";
 import { CheckinQr } from "@/components/checkin-qr";
+import { SITE_URL } from "@/lib/site";
 import { DeleteEventButton } from "@/components/delete-event-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -206,7 +207,7 @@ export default async function AdminEventDetailPage({
                         className="flex flex-col items-center gap-3 rounded-xl border border-border p-4"
                       >
                         {token.is_active ? (
-                          <CheckinQr token={token.token} slug={event.slug} />
+                          <CheckinQr token={token.token} slug={event.slug} siteUrl={SITE_URL} />
                         ) : (
                           <p className="py-6 text-caption text-muted-foreground">This QR code is disabled.</p>
                         )}

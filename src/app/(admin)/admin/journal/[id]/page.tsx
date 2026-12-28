@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { compileMDX } from "next-mdx-remote/rsc";
 import { ChevronLeft } from "lucide-react";
 
 import { JournalPostForm } from "@/components/admin-journal-form";
@@ -9,6 +8,7 @@ import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx"
 import { Badge } from "@/components/ui/badge";
 import { requireAdmin } from "@/lib/admin";
 import { getJournalPost, type JournalPost } from "@/lib/journal-admin";
+import { renderMarkdown } from "@/lib/markdown/render";
 
 export const metadata: Metadata = { title: "Journal post — YRC admin" };
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export default async function AdminJournalPostPage({ params }: { params: Promise
   let preview: React.ReactNode = null;
   if (post?.body.trim()) {
     try {
-      preview = (await compileMDX({ source: stripMdxComments(post.body), components: mdxComponents, options: { mdxOptions: markdownOnly } })).content;
+      preview = await renderMarkdown(stripMdxComments(post.body), { components: mdxComponents, ...markdownOnly });
     } catch {
       preview = <p className="text-destructive">The body couldn&apos;t be shown. Check the Markdown.</p>;
     }

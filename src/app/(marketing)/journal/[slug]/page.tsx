@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { compileMDX } from "next-mdx-remote/rsc";
 
 import { AmbientVideo } from "@/components/ambient-video";
 import { CoverImage } from "@/components/cover-image";
@@ -15,6 +14,7 @@ import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx"
 import { PostCard } from "@/components/post-card";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/content-shared";
+import { renderMarkdown } from "@/lib/markdown/render";
 import { getPostBySlug, getPostSummaries } from "@/lib/posts-db";
 
 // ISR: journal posts change rarely; admin edits revalidate on demand.
@@ -66,10 +66,9 @@ export default async function JournalPostPage({
     notFound();
   }
 
-  const { content } = await compileMDX({
-    source: stripMdxComments(post.content),
+  const content = await renderMarkdown(stripMdxComments(post.content), {
     components: mdxComponents,
-    options: { mdxOptions: markdownOnly },
+    ...markdownOnly,
   });
 
   // Clips get a still from the same post (ImageKit video thumbnails are

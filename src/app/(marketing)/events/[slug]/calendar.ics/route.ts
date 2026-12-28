@@ -1,5 +1,6 @@
 import { getEventBySlug } from "@/lib/events-db";
 import { buildEventIcs } from "@/lib/ics";
+import { SITE_URL } from "@/lib/site";
 
 // Matches the event page ISR window; admin edits revalidate on demand.
 export const revalidate = 900;
@@ -19,8 +20,7 @@ export async function GET(
     return new Response("Not found", { status: 404 });
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://yasrise.run";
-  const ics = buildEventIcs(event, siteUrl);
+  const ics = buildEventIcs(event, SITE_URL);
 
   return new Response(ics, {
     headers: {

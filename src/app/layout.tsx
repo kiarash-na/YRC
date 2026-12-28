@@ -1,13 +1,22 @@
 import type { Metadata } from "next";
-import { Poppins } from "next/font/google";
+import localFont from "next/font/local";
 import ImageKitProviderWrapper from "@/components/imagekit-provider";
 import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { IS_PRODUCTION_SITE, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
-const poppins = Poppins({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin"],
+// Our own files (Latin subset, src/assets/fonts), so neither the build nor a
+// visitor contacts Google. The two fallbacks are declared in globals.css: the
+// Latin-extended letters (ş, ğ, ł …) and Arial with Poppins' measurements,
+// which keeps the layout still while the font loads.
+const poppins = localFont({
+  src: [
+    { path: "../assets/fonts/poppins-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "../assets/fonts/poppins-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "../assets/fonts/poppins-latin-600.woff2", weight: "600", style: "normal" },
+    { path: "../assets/fonts/poppins-latin-700.woff2", weight: "700", style: "normal" },
+  ],
+  fallback: ["Poppins Latin Ext", "Poppins Fallback"],
   variable: "--font-poppins",
   display: "swap",
 });

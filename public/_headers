@@ -1,0 +1,17 @@
+# Only for files. Everything else gets its headers from next.config.ts and
+# worker/index.ts.
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+
+# The test address and the address behind the login are never indexed.
+https://:worker.:account.workers.dev/*
+  X-Robots-Tag: noindex
+
+# Names contain a hash or a version, so the content never changes.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+/vendor/*
+  Cache-Control: public, max-age=31536000, immutable
