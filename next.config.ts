@@ -11,7 +11,7 @@ const securityHeaders = [
   // No part of the app is framed.
   { key: "X-Frame-Options", value: "DENY" },
   // Directives that cannot affect scripts, styles, images, media, workers or
-  // connections (ImageKit, MapLibre/CARTO, Strava, Vercel keep working):
+  // connections (ImageKit, MapLibre/CARTO, Strava keep working):
   // no framing (modern XFO), no <base> hijack, no plugins.
   {
     key: "Content-Security-Policy",

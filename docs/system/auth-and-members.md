@@ -2,29 +2,23 @@
 
 ## Login
 
-- **Strava OAuth** (scope `read`) is the primary login: `/auth/strava` → `/auth/callback/strava` → `/auth/confirm`.
+- **Better Auth on D1** (`src/lib/auth.ts`), without passwords. All sign-in goes through the site's own addresses; Better Auth's are closed.
+- **Strava OAuth** (scope `read`) is the primary login: `/auth/strava` → `/auth/callback/strava`.
   - With `?mode=link`, the same flow links a Strava athlete to the account that is already signed in (from `/profile/settings`) instead of creating a new one. If the athlete belongs to another member, the link is refused (`error=strava_taken`).
-- **Joining is signing up**: every "Join YRC" CTA (navbar, footer, home and events sections) links to `/login` (`JOIN_YRC_HREF` in `src/components/join-yrc-button.tsx`), where a signed-in member goes straight on to `/profile`. There is no separate join form (the old Tally form was removed in Dec 2026).
-- **Email magic link** (`signInWithOtp`, PKCE) is the secondary method. Both paths land on `/auth/confirm`, which handles both the `code` exchange and `token_hash` verify.
-- **Strava never returns an email.**
-  - Strava auth users get a synthetic `strava-<athlete_id>@strava.yasrise.run` email (`syntheticStravaEmail()`, `src/lib/member-account.ts`).
-  - An existing member's Strava login uses the account's CURRENT auth email (`stravaSessionEmail`).
-  - The magic link the Strava login creates for itself carries `via=strava-login` in `redirectTo`, so the `send-auth-email` hook never mails it.
+  - **`strava_tokens` is the only place for Strava's keys.** The callback writes them there before the session starts, and a renewed key is stored at once. Better Auth's `account` row holds only the athlete number.
+  - While the switch `strava` is off, nothing is asked at all ([database](database.md)).
+- **Joining is signing up**: every "Join YRC" CTA (navbar, footer, home and events sections) links to `/login` (`JOIN_YRC_HREF` in `src/components/join-yrc-button.tsx`), where a signed-in member goes straight on to `/profile`. There is no separate join form.
+- **Link by mail** is the secondary method: `/auth/confirm?token=…`, works once, for 1 hour, on any device. One mail a minute per address; Turnstile guards the form. Limits per network are wide, so a whole group can sign in from one place.
+- **Sessions** last until 400 days after the last visit (prolonged at most once a day). A blocked member is out at once.
+- **Strava never returns an email.** Such members get an invented `strava-<athlete_id>@strava.yasrise.run` address (`syntheticStravaEmail()`, `src/lib/member-account.ts`), stored as confirmed so that a later link by mail doesn't end their sign-ins. **An invented address never counts for an admin seat**, gets no mail, and is refused in the sign-in form.
 - Strava-only members can add a real email in `/profile/settings` ("Email for event updates"). It works like this:
-  - It sends an HMAC-signed 24 h link to `/profile/email/verify`. The key is `EMAIL_VERIFY_SECRET`, or one derived from the service-role key.
-  - It is rate-limited via `app_metadata`.
-  - Once verified, it becomes their confirmed auth email.
+  - It sends an HMAC-signed 24 h link to `/profile/email/verify` (key: `EMAIL_VERIFY_SECRET`).
+  - 1 mail a minute, 5 a day (`user.email_verify_sent_at`).
+  - Once verified, it becomes their confirmed address, for signing in too.
 - Never show or email placeholder addresses (`realEmail()` in `src/lib/participants.ts`).
-- Every new auth user gets a blank `profiles` row via the `on_auth_user_created` trigger.
-- Session refresh and route gating: `src/proxy.ts` ([app structure](app-structure.md)). Cookie lifetimes: [privacy and cookies](privacy-and-cookies.md).
-
-## Auth emails
-
-- Transactional auth email is branded React Email, rendered by the `send-auth-email` edge function via the Supabase "Send Email" auth hook + the Resend API.
-- The hook is LIVE (setup in [supabase/README.md](../../supabase/README.md)). The Resend SMTP config remains in Supabase Auth only as a fallback.
-- When editing the function:
-  - The bundler requires the classic JSX transform (`"jsx": "react"` in deno.json): `react-jsx` causes BOOT_ERROR.
-  - Every response must be JSON: the hook rejects other content-types.
+- Every new user gets a blank `profiles` row from the trigger `user_created`.
+- Cookies and their lifetimes: [privacy and cookies](privacy-and-cookies.md).
+- The sign-in mail is sent by the Worker (`src/lib/login-mail.ts`) through Resend, like every other mail ([event emails](event-emails.md)).
 
 ## Member self-service (`/profile/settings`)
 

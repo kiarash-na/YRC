@@ -24,7 +24,7 @@ interface EventRouteMapProps {
 /** Start and end closer than this (degrees ≈ 50 m) → one "Start / Finish" pin. */
 const LOOP_TOLERANCE = 0.0005;
 
-/** Optional CARTO API key (set in Vercel / .env.local; see .env.example). */
+/** Optional CARTO API key (see .env.example). */
 const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_BASEMAPS_KEY;
 
 /** A CARTO basemap style, with our API key when one is configured. */

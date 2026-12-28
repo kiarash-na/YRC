@@ -104,6 +104,34 @@ test("checks in with the QR code, once", async ({ browser, baseURL }) => {
   await context.close();
 });
 
+test("a Strava-only member confirms an address, and can then sign in by mail", async ({ browser, baseURL }) => {
+  const { context, page } = await signIn(browser, baseURL!, 0x30);
+  await stubTurnstile(page);
+  await page.goto("/profile/settings");
+  await page.waitForLoadState("networkidle");
+  const address = `added-${Date.now()}@example.test`;
+  await page.getByPlaceholder("you@example.com").fill(address);
+  await page.getByRole("button", { name: "Send confirmation link" }).click();
+  await expect(page.getByText(`we sent a link to ${address}`).first()).toBeVisible();
+  const mail = await mailTo(page, address);
+  await page.goto(/http\S+\/profile\/email\/verify\S+/.exec(mail!.text)![0]);
+  await expect(page).toHaveURL(/email=verified/);
+  await expect(page.getByText(address).first()).toBeVisible();
+  await context.close();
+});
+
+test("a member deletes their account, and is signed out for good", async ({ browser, baseURL }) => {
+  const { context, page } = await signIn(browser, baseURL!, 43);
+  await page.goto("/profile/settings");
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("textbox", { name: /DELETE/ }).fill("DELETE");
+  await page.getByRole("button", { name: "Delete my account" }).click();
+  await expect(page).toHaveURL(/\/login\?deleted=1/);
+  await page.goto("/profile");
+  await expect(page).toHaveURL(/\/login\?/);
+  await context.close();
+});
+
 test("a guest who scans the code comes back to it after signing in", async ({ page }) => {
   await page.goto("/checkin/00000000-0000-4000-8006-000000000005");
   expect(new URL(page.url()).searchParams.get("next")).toBe("/checkin/00000000-0000-4000-8006-000000000005");

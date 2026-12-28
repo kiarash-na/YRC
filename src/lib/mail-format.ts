@@ -11,7 +11,7 @@ export type MailFolder = (typeof MAIL_FOLDERS)[number];
 export const MOVE_FOLDERS = ["inbox", "archive", "spam", "trash"] as const;
 export type MoveFolder = (typeof MOVE_FOLDERS)[number];
 
-/** Files sent with one message: together at most 4 MB (Vercel's request cap is ~4.5 MB). */
+/** Files sent with one message: together at most 4 MB (a server action takes at most 4.5 MB). */
 export const MAX_MAIL_FILES_BYTES = 4 * 1024 * 1024;
 
 export const FOLDER_LABELS: Record<MailFolder, string> = {

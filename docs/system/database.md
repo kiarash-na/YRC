@@ -1,20 +1,25 @@
-# Database: Supabase tables, RPC-only writes, migrations and DB tests
+# Database: D1 tables, who may read and write, migrations
 
-- **Supabase** holds all data. The tables, the setup steps and the edge function are in [supabase/README.md](../../supabase/README.md).
-- Events, journal posts (`posts`) and page copy (`content_blocks`) all live in the DB; the old MDX/data files are retired.
-- **Migrations**:
-  - 0001–0008 were applied by hand in the SQL editor, so the remote history starts at 0009. That's expected.
-  - 0014–0020 are applied. 0016 drops the legacy direct insert into registrations. 0019 makes waitlist moves fair and re-arms reminders when an event's date changes. 0020 adds `mail_settings` and `mail_notifications` ([mail](mail.md)), `studio_designs` and `instagram_connection` ([studio](studio.md), [instagram](instagram.md)), all service-role only, and `posts.status` (drafts; the public reads published posts only) and `posts.event_id`.
-  - 0021 adds the Strava join sync ([events](events.md), Strava club event joins): `event_registrations.via_strava`, the service-role tables `strava_join_sync`, `strava_event_joins` and `strava_join_sync_state`, `pg_net`, and the job `yrc-strava-joins`. The job's secret lives in the vault (`strava_joins_cron`), set by hand and never in the repo.
-  - 0022 runs `yrc-strava-joins` twice a day (05:05 and 17:05 UTC) and adds `mail_settings.signature` ([mail](mail.md)).
-  - A new migration gets a DB test first: `pnpm test:db -- --dry-run-migration <file>` runs it inside a rolled-back transaction.
-- **Writes go through RPCs, never direct table writes**:
-  - Registration: `register_for_event` / `cancel_registration`, with the member's own session ([events](events.md)).
-  - Check-ins: `check_in_with_token` only.
-  - Strava joins: `strava_apply_join` only (service role), for members who turned the sync on.
-  - Admin participant work goes through service-role-only RPCs that record the acting admin (`added_by`, `checked_in_by`, `score_entries.created_by/note`). The RPCs: `admin_register_member`, `admin_cancel_registration`, `admin_set_registration_status`, `admin_check_in`, `admin_undo_check_in`, `admin_adjust_points` and `admin_members()`.
-  - Counts per event come from the service-role view `event_participant_counts`.
-- **Points** are an append-only ledger (`score_entries`) priced by the admin-editable `score_actions` table. `admin_adjustment` is a ledger-only score action (`isLedgerOnlyAction`, DB constraint 0018): never priced, and hidden from "how to earn".
-- **Cron**: the pg_cron jobs `yrc-event-lifecycle` ([events](events.md), Lifecycle) and `yrc-strava-joins` ([events](events.md), Strava club event joins).
-- **DB tests**: `pnpm test:db` runs `supabase/tests/*.sql` against the live project, always rolled back ([testing](testing.md)).
-- **The move to Cloudflare** (in progress): the new tables are in `migrations/`, all queries in `src/db/`, invented data for the test version in `sample-data/`, and the program that copies the real data in [tools/move](../../tools/move/README.md).
+- **Cloudflare D1** (SQLite, stored in the EU) holds all data: `yrc` for the site, `yrc-test` with invented people for every other branch ([dev environment](dev-environment.md)).
+- Events, journal posts (`posts`) and page copy (`content_blocks`) live in the database.
+- **All SQL is in `src/db/`**, one file per area, and nothing there imports from Next.
+  - Every function that isn't public takes the actor first: `member(id)`, `{ kind: "admin", id }` or `SERVER` (`access.ts`). It refuses by itself ("Not allowed"), because D1 has no row rules.
+  - Never write SQL outside `src/db/`.
+- **Registrations and check-ins change only through their functions**: `registerForEvent`, `cancelRegistration`, `checkInWithToken`, the `admin…` ones and `applyStravaJoin`. They count and insert in one statement and do the rest in the same `batch()`, because D1 has no row locks ([events](events.md)). Admin work records the acting admin.
+- **Points** are an append-only ledger (`score_entries`) priced by the admin-editable `score_actions`. `admin_adjustment` is a ledger-only action: never priced, and hidden from "how to earn".
+- **Times** are text in one form, UTC with six decimals and `Z`; the tables refuse any other (`dbTime`, `src/db/time.ts`). Better Auth's own columns keep its three decimals, so `user` also has columns of ours. Days are Berlin days (`berlinDay`).
+- **Limits**: at most 100 values per query (`list()` passes many as one JSON value); a page asks in parallel or in one `batch()`.
+- **Migrations**: `migrations/`, applied by `pnpm cf:deploy` before the new version goes live. The running version still works with the database during that time, so a migration only adds. Test it in `tests/db/`, which loads all migrations into a real local D1.
+- **Invented data** (`sample-data/`) goes only into `yrc-test` and local databases: about 60 members with `example.test` addresses. No real person, no export.
+- **Switches** (`site_switches`): what may leave the Worker. A missing row means off.
+
+  | Switch | Lets out |
+  |---|---|
+  | `mail` | mails; while it is off they stay in `mail_outbox` and are never sent later |
+  | `resend_writes` | changes at Resend: contacts, moving and marking mail, webhooks; with `mail` also broadcasts |
+  | `imagekit_writes` | uploads and moves at ImageKit |
+  | `strava` | everything at Strava, sign-in included |
+  | `job_events`, `job_strava_joins`, `job_reminders`, `job_instagram` | one job each |
+
+- **Jobs**: one clock in the Worker (`worker/schedules.ts`, `worker/jobs.ts`), only in the build of `main`: events every 15 minutes (it also drops ended sign-ins), Strava joins 05:05 and 17:05 UTC, reminders 16:00 UTC, the Instagram key 04:40 UTC.
+- **From before the move**: `supabase/` keeps the old schema for reading, [tools/move](../../tools/move/README.md) copies the data, and [parity](../parity.md) says what became of every old function and rule.

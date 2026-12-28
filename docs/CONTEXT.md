@@ -6,7 +6,8 @@
 
 - One page per area. Each fact has one home; other pages link to it instead of repeating it.
 - When code changes a fact, update its page in the same commit.
-- Area READMEs stay next to their code: [supabase/README.md](../supabase/README.md) (setup, tables, auth emails, cron) and [e2e/README.md](../e2e/README.md) (Playwright, CI secrets).
+- Area READMEs stay next to their code: [e2e/README.md](../e2e/README.md) (the tests) and [tools/move/README.md](../tools/move/README.md) (the copy program).
+- [parity.md](parity.md) is the record of the move to Cloudflare: each old part, what it became, and its test.
 
 ## Work items: `backlog/` → `active/` → `done/`
 

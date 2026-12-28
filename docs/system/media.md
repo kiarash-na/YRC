@@ -1,11 +1,11 @@
 # Site media and uploads: image/video slots on public pages, ImageKit uploads
 
-## Site media (`/admin/media`, 0013)
+## Site media (`/admin/media`)
 
 - **Slots**: every image/video box on the public pages is a named slot in `src/lib/site-media.ts`. `SITE_MEDIA_SLOTS` holds each slot's page, label, box shape, fixed count or min/max, and built-in defaults.
 - **Loading**: pages load slots with `getSlotsMedia()` (`src/lib/site-media-db.ts`) and pass them to their sections as `media`. Sections pair fixed cards with slot items by position via `withMedia`.
 - **Overrides**: an admin override lives in `site_media`.
-  - Public read; service-role write via `src/lib/actions/site-media.ts`, validated by `normalizeSlotItems`.
+  - Everybody reads it; admins write it via `src/lib/actions/site-media.ts`, validated by `normalizeSlotItems`.
   - "Reset" deletes the override.
 - **New image boxes on public pages must be added as a slot**, never hard-coded.
 - Use real Yas Rise photos only (no stock). Repeating a photo across pages is fine.
@@ -18,7 +18,7 @@
 
 - `MediaUploadField` / `useImageKitUpload` (`src/components/admin-media-upload.tsx`) upload straight from the browser to ImageKit.
 - They use a one-time token signed by `getImageKitUploadAuth()` (`src/lib/actions/media.ts`, admin-only).
-- This needs `IMAGEKIT_PUBLIC_KEY` + `IMAGEKIT_PRIVATE_KEY` (server-only).
+- This needs `IMAGEKIT_PUBLIC_KEY` + `IMAGEKIT_PRIVATE_KEY` (server-only) and the switch `imagekit_writes` ([database](database.md)); while it is off, uploads say so.
 - **Videos**: ImageKit takes at most 100 MB per video upload on this account's plan (images: 20 MB). A clip over 40 MB is first shrunk in the admin's browser (`src/lib/video-shrink.ts`): re-encoded with WebCodecs through `mediabunny` (loaded only then) to H.264 MP4, at most 1080p, at a bitrate that fits (`shrinkPlan`, ≤ 6 Mbps). The button shows "Shrinking … %" first. If the browser can't re-encode it, a clip under 100 MB goes up as it is; a bigger one gets a message to export it at 1080p or trim it.
 - Upload errors show ImageKit's own reason (size, format, expired token) instead of a generic "check your connection".
 - Event covers go to `/YRC/Events`.

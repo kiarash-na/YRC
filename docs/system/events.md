@@ -2,13 +2,13 @@
 
 ## Registration
 
-- Event **registration** (`event_registrations`, 0009/0014) goes ONLY through the `register_for_event` / `cancel_registration` RPCs. They are called with the member's own session from `registerForEvent()` / `unregisterFromEvent()` (`src/lib/actions/registration.ts`).
+- Event **registration** (`event_registrations`, 0009/0014) goes ONLY through `registerForEvent` / `cancelRegistration` (`src/db/registrations.ts`). They are called for the signed-in member from `registerForEvent()` / `unregisterFromEvent()` (`src/lib/actions/registration.ts`).
 - The event page's Register button sends guests to `/login?next=/events/<slug>?register=1` and registers them when they come back.
 - Unregistering has a confirm dialog.
 
 ## Strava club event joins (0021)
 
-- **Opt-in, per member.** A member with Strava linked turns on "Strava sync": on an event page that links a Strava club event (a "Turn on Strava sync" box under Register) or in `/profile/settings#strava`. It is their consent, in `strava_join_sync`, via the own-session RPCs `set_strava_join_sync` / `get_my_strava_join_sync`.
+- **Opt-in, per member.** A member with Strava linked turns on "Strava sync": on an event page that links a Strava club event (a "Turn on Strava sync" box under Register) or in `/profile/settings#strava`. It is their consent, in `strava_join_sync` (`setJoinSync`, `src/db/strava.ts`).
 - **What is checked.** For each upcoming site event whose `registration_url` is a Strava club event (`strava.com/clubs/<club>/group_events/<id>`), the server calls `GET /group_events/<id>` with THAT member's own Strava token and reads their own `joined` flag (`src/lib/strava-sync.ts`).
   - Nobody else's Strava data is requested. Strava's API policy lets an app show a user's Strava data only to that user unless they consent, so reading the club's attendee list with an admin's token is out.
   - Strava's group event ids are larger than 2^53: they stay strings, taken from the link (`stravaGroupEventId`, `src/lib/strava-joins.ts`).
@@ -16,13 +16,13 @@
 - **Which site event an answer is about** (`siteEventFor`):
   - One site event links a one-off Strava event: that event.
   - A weekly series shares one repeating Strava event: the week whose date matches Strava's next occurrence (Berlin calendar). Strava only reports the next occurrence, so each week syncs once it is the next one.
-- **Applying it**: `strava_apply_join(profile, event, joined)` (service role only) acts on a change only, against `strava_event_joins` (the joins seen):
+- **Applying it**: `applyStravaJoin(SERVER, member, event, joined)` acts on a change only, against `strava_event_joins` (the joins seen):
   - A new join registers the member (`via_strava`), confirmed or waitlisted like any sign-up, unless they are already registered.
   - Leaving on Strava cancels only a `via_strava` registration; a freed spot goes to the waitlist and `notifyPromotions()` emails whoever moved up.
   - A member who cancels here while still joined on Strava stays cancelled.
   - Over events are closed; their seen joins are dropped by the job.
 - **When it runs**:
-  - The pg_cron job `yrc-strava-joins` (twice a day, 05:05 and 17:05 UTC, since 0022) calls `POST /api/cron/strava-joins` through `pg_net`, with the vault secret `strava_joins_cron`. It calls only while someone has the sync on and an upcoming event links a Strava club event. Without the secret it calls nothing.
+  - The job `strava_joins` runs twice a day, 05:05 and 17:05 UTC ([database](database.md)).
   - The sweep (`runStravaJoinSweep`) checks the members due (not checked in the last 10 minutes), least recent first. It is capped at 100 calls a run and stays under 60% of Strava's read limits (read from the `X-ReadRateLimit-*` headers). It holds a 4-minute lock in `strava_join_sync_state`.
   - A member is also checked when they open such an event page (at most every 2 minutes) and when they turn the sync on. The page then says what changed ("You joined this on Strava, so you're registered here too.").
   - Admins can press "Check now" ([admin](admin.md)).
@@ -31,19 +31,18 @@
 ## Capacity and waitlist (0014, 0019)
 
 - `events.capacity`: null means unlimited; the admin form field is "Capacity".
-- Every sign-up path locks the event row. Free spots go to people already waiting before a newcomer (`promote_waitlist`).
-- The waitlist is first come, first served (`created_at` = `clock_timestamp()`).
+- D1 has no row locks: every path counts and inserts in one statement, so 50 people can press Register at once for one place. Free spots go to people already waiting before a newcomer (`promoteWaitlist`).
+- The waitlist is first come, first served (`created_at`; two in the same moment keep their order).
 - Raising a capacity or cancelling a confirmed spot moves people up: `promoted_at` is set, then a "you're in" email goes out via `notifyPromotions()` ([event emails](event-emails.md)).
 - An admin can move a confirmed member to the waitlist ([admin](admin.md), Event participants).
 - **Availability labels**:
-  - Public availability comes from the anon RPC `get_event_availability` (`getEventAvailability()`, `src/lib/event-availability.ts`).
-  - The member's own state comes from `get_my_registrations`.
+  - Event pages are cached, so the browser asks the Worker when a page opens: `GET /api/registrations` answers with the free places and, for a member, their own state. Never a cache.
   - Labels such as "8 of 20 spots left" or "You're #3 on the waitlist" come from `src/lib/registration-state.ts`.
 
 ## GPX routes (0010)
 
 - Admins upload a .gpx in the event form. `routeFields()` parses and simplifies it (`src/lib/gpx.ts`) into `events.route_line` (jsonb `[lng,lat][]`).
-- The file itself is stored in the public `event-routes` Storage bucket (`route_gpx_path`).
+- The file itself is stored in R2 (`route_gpx_path`) and comes through the Worker, `/routes/<name>.gpx` (`src/lib/event-route.ts`).
 - The event page renders the route with the vendored mapcn map (`src/components/ui/map.tsx`, MapLibre + free CARTO tiles).
 - Weekly copies carry the route.
 
@@ -88,9 +87,9 @@ This is the agreed structure; reuse it for every event.
 
 ## Lifecycle
 
-- `events.is_past` is flipped by the pg_cron job `yrc-event-lifecycle` (every 15 min, Europe/Berlin day boundary). Past events move to `/events/past` and reject check-ins.
+- `events.is_past` is flipped by the job `events` (`maintainEvents`, every 15 min, Europe/Berlin day boundary). Past events move to `/events/past` and reject check-ins.
 - **QR check-in** works only from 00:00 (Berlin) on the event day until 00:00 after the last day.
-  - This is enforced inside `check_in_with_token`/`get_event_for_checkin`. Never rely on the cron for correctness.
+  - This is enforced inside `checkInWithToken`/`eventForCheckin`. Never rely on the cron for correctness.
   - Manual check-in by an admin works from the Berlin event day on, also afterwards ([admin](admin.md)).
 
 ## Weekly runs (0012)

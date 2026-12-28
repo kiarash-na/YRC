@@ -2,7 +2,7 @@
 #
 #   check  lint, docs links, typecheck,     every push / PR, no secrets
 #          unit tests
-#   build  `next build` with no env at all  every push / PR, no secrets
+#   build  `pnpm build` with no env at all  every push / PR, no secrets
 # No job here may reach the live database: browser tests run by hand against
 # the local Worker with invented data.
 name: CI
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # package.json says node >=22; Vercel builds it on the newest LTS (24.x).
+  # package.json says node >=22; builds run on the newest LTS (24.x).
   NODE_VERSION: "24"
   NEXT_TELEMETRY_DISABLED: "1"
 
@@ -42,7 +42,7 @@ jobs:
       - run: pnpm lint
       - name: Docs links (every relative Markdown link resolves)
         run: pnpm docs:check
-      - name: Typecheck (next typegen + tsc --noEmit)
+      - name: Typecheck (Worker types, vinext typegen, tsc)
         run: pnpm typecheck
       - run: pnpm test
 
@@ -58,6 +58,6 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Without Supabase env the data loaders return nothing, so this checks
+      # Nothing is asked while building, so this checks
       # that the app compiles (server-only boundaries included), not content.
       - run: pnpm build

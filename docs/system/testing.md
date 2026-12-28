@@ -1,27 +1,24 @@
 # Testing and CI: what to run, what each suite covers, the rules for test mode
 
-How to run each suite, the env it needs and the CI setup: [e2e/README.md](../../e2e/README.md).
+How to run each suite and what each spec covers: [e2e/README.md](../../e2e/README.md). Which test proves which part of the move to Cloudflare: [parity](../parity.md).
 
 ## Commands
 
 | Command | What it checks |
 |---|---|
-| `pnpm test` | Vitest unit tests for pure libs and the Agent (`tests/`) |
+| `pnpm test` | Vitest: pure libs and the Agent (`tests/`), everything that touches data on a real local D1 (`tests/db/`), the copy program (`tests/move/`) |
 | `pnpm test:coverage` | the same, with a report in `test-results/coverage` |
-| `pnpm typecheck` | `next typegen` + `tsc --noEmit` |
+| `pnpm typecheck` | the Worker's types, `vinext typegen`, `tsc --noEmit` |
 | `pnpm lint` | ESLint |
-| `pnpm test:e2e` | Playwright: smoke over public/admin pages (360/390 px included), event registration, `/terms`, cookie note, third-party loads, admin Agent + uploads in token-free test mode (scripted model, in-memory event tools and mailbox, dry-run journal and design writes, intercepted ImageKit), the Studio preview route and the brand page |
-| `pnpm test:db` | SQL tests (`supabase/tests/*.sql`) against the live project, always rolled back |
+| `pnpm test:e2e` | Playwright on the local Worker with its own fresh database of invented people |
 | `pnpm docs:check` | every relative link in the Markdown docs resolves |
-| `pnpm test:all` | lint, typecheck, unit and e2e |
+| `pnpm test:all` | lint, docs links, typecheck, unit and e2e |
 
-CI (`.github/workflows/ci.yml`) runs on every push:
-- lint, docs links, typecheck, unit tests and a no-env build;
-- e2e only when the Supabase secrets are set;
-- DB tests only on manual runs.
+CI (`.github/workflows/ci.yml`) runs lint, docs links, typecheck, unit tests and a build without any env on every push. Browser tests run by hand.
 
 ## Rules
 
-- New pure logic gets a unit test. New public pages get a line in `e2e/smoke.spec.ts`.
-- E2E specs never write to the DB: test mode uses the real service-role client against the live project. They never submit admin forms or send email.
-- Test mode (`YRC_E2E` + `YRC_E2E_SECRET`, `src/lib/e2e.ts`) is always off on production and on any Vercel deployment. **Never set it on a deployment.**
+- New pure logic gets a unit test. New SQL in `src/db/` and every new migration get one in `tests/db/`. New public pages get a line in `e2e/smoke.spec.ts`.
+- No test has a key or reaches a real service: Strava, Resend, ImageKit and the AI are answered inside the tests.
+- Test mode (`YRC_E2E` + `YRC_E2E_SECRET`, `src/lib/e2e.ts`) gives the Agent a scripted model and invented mailboxes. A published build can't switch it on: only a build with `LOCAL_APP=1` contains it. **Never set it on a deployment.**
+- The test pages `/test` and `/test/outbox` (`worker/test-tools.ts`) exist in every build except `main`'s, and need Cloudflare's login when published.

@@ -185,7 +185,7 @@ function InstagramCard({ connection, configured }: { connection: InstagramConnec
                 <code className="break-all">{SITE_URL}/api/instagram/deauthorize</code> and the data deletion URL to{" "}
                 <code className="break-all">{SITE_URL}/api/instagram/data-deletion</code>.
               </li>
-              <li>Add <code>INSTAGRAM_APP_ID</code> and <code>INSTAGRAM_APP_SECRET</code> to the Vercel project, redeploy, then connect here.</li>
+              <li>Add <code>INSTAGRAM_APP_ID</code> and <code>INSTAGRAM_APP_SECRET</code> to the Worker as secrets, then connect here.</li>
             </ol>
           </>
         )}

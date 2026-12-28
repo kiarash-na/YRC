@@ -1,6 +1,8 @@
-# YRC database setup (Supabase)
+# YRC's old database (Supabase), kept for reading
 
-One-time setup, ~10 minutes, no CLI needed — everything runs in the Supabase SQL editor.
+> The site now runs on Cloudflare D1 ([database](../docs/system/database.md)). This folder describes the database it came from: the copy program ([tools/move](../tools/move/README.md)) and [parity](../docs/parity.md) refer to it. Nothing here is used by the site any more; don't add migrations.
+
+What follows is the setup as it was.
 
 ## 1. Create the project
 
