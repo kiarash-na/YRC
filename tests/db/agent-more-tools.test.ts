@@ -11,14 +11,14 @@ import { addEvent, addMember, query, withDatabase } from "../helpers/db";
 
 /**
  * The Agent's other tools: admin seats, the newsletter, the mailboxes, the
- * journal, designs and Instagram, on a real D1. Resend, ImageKit and
+ * journal, designs and Instagram, on a real D1. Resend and
  * Instagram are answered here; the mail tools use the invented mailbox.
  */
 
 const e2e = vi.hoisted(() => ({ on: false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/e2e", async (original) => ({ ...(await original<object>()), isE2ERequest: async () => e2e.on }));
-vi.mock("@/lib/studio/render", () => ({ renderDesignPng: async () => Buffer.from("png") }));
+vi.mock("@/lib/studio/render", () => ({ renderDesignPng: async () => (await import("../helpers/pictures")).photo(1080, 1080, "png") }));
 vi.mock("@/lib/agent/media-check", () => ({ missingMedia: async () => [] }));
 
 withDatabase();
@@ -38,7 +38,6 @@ function answer(method: string, url: URL): unknown {
   if (/GET \/broadcasts\/\w+$/.test(at)) return { id: "b1", name: "March", status: "draft", subject: "Hello", html: "<p>x</p>" };
   if (/metrics/.test(at)) return { start_date: "2026-12-01", end_date: "2026-12-08", totals: { sent: 3 } };
   if (at.endsWith("GET /emails")) return { data: [{ id: "e1", to: ["a@example.test"], subject: "Hi", last_event: "delivered" }], has_more: false };
-  if (url.hostname.includes("imagekit")) return { filePath: "/YRC/Studio/2026-12/design.png", fileId: "f" };
   if (at.endsWith("/media")) return { id: "container" };
   if (at.endsWith("/media_publish")) return { id: "media-1" };
   if (at.endsWith("/container")) return { status_code: "FINISHED" };
@@ -51,8 +50,7 @@ beforeEach(async () => {
   e2e.on = false;
   admin = { kind: "admin", id: await addMember("Admin") };
   process.env.RESEND_API_KEY = "re_test";
-  process.env.IMAGEKIT_PRIVATE_KEY = "private_test";
-  for (const key of ["mail", "resend_writes", "imagekit_writes"] as const) await setSwitch(SERVER, key, true);
+  for (const key of ["mail", "resend_writes", "media_writes"] as const) await setSwitch(SERVER, key, true);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
@@ -62,7 +60,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   delete process.env.RESEND_API_KEY;
-  delete process.env.IMAGEKIT_PRIVATE_KEY;
   vi.unstubAllGlobals();
 });
 
@@ -151,7 +148,7 @@ describe("journal, designs, Instagram", () => {
 
   it("saves a design and posts it to the connected account", async () => {
     const design = await run("save_design", { template: "announcement", format: "square", title: "Trail\nSeason", caption: "Come along" });
-    expect(design.image_path).toBe("/YRC/Studio/2026-12/design.png");
+    expect(design.image_path).toMatch(/^\/YRC\/Studio\/\d{4}-\d\d\/[\w-]+_\w{10}\.png$/);
     expect(await run("list_designs")).toMatchObject({ instagram: "not connected", designs: [{ on_instagram: false }] });
     const post = { design_id: design.id, placement: "feed" };
     await expect(AGENT_TOOLS.get("publish_instagram")!.prepare!(post, { seatId: "none", admin })).rejects.toThrow("isn't connected");

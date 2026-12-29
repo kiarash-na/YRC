@@ -2,6 +2,8 @@ import { EVENT_CATEGORIES, EVENT_CATEGORY_LABELS, mediaTypeOf, normalizeEventGal
 import { ToolInputError } from "@/lib/agent/errors";
 import type { EventDraft } from "@/lib/agent/event-preview";
 import { BODY_TEMPLATE_PLACEHOLDERS } from "@/lib/event-template";
+import { REAL_HOST } from "@/lib/real-site";
+import { SITE_URL } from "@/lib/site";
 
 /**
  * The Agent's event input, without any database access: turning what a
@@ -145,21 +147,14 @@ export function normalizeTime(value: string): string | null {
 }
 
 /**
- * An ImageKit path from what a model may send: "/YRC/x.jpg", a full
- * https://ik.imagekit.io/<id>/YRC/x.jpg URL, or either with a "?tr=…"
- * query. Spaces are stored encoded (like the admin form does). Null when
- * it isn't an ImageKit file at all.
+ * A media library path from what a model may send: "/YRC/x.jpg", or one of our
+ * own picture addresses ("https://yasrise.run/media/w828/YRC/x.jpg"). Spaces
+ * are stored encoded. Null when it isn't a file of the library.
  */
-export function toImageKitPath(raw: string, endpoint = process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT ?? ""): string | null {
+export function toMediaPath(raw: string): string | null {
   let value = raw.trim();
-  if (!value) return null;
-  const base = endpoint.replace(/\/+$/, "");
-  if (base && value.startsWith(`${base}/`)) value = value.slice(base.length);
-  else if (/^https?:\/\//i.test(value)) {
-    const m = value.match(/^https?:\/\/ik\.imagekit\.io\/[^/]+(\/.+)$/i);
-    if (!m) return null;
-    value = m[1];
-  }
+  const full = /^(?:https?:\/\/([^/]+))?\/media\/[a-z0-9-]+(\/.+)$/i.exec(value);
+  if (full) value = !full[1] || full[1] === new URL(SITE_URL).host || full[1] === REAL_HOST ? full[2] : "";
   value = value.split(/[?#]/)[0];
   if (!value.startsWith("/") || value.startsWith("//") || value.length > 500) return null;
   return /\s/.test(value) ? encodeURI(value) : value;
@@ -222,10 +217,10 @@ function galleryItems(value: unknown, key: string): EventMedia[] {
   if (!Array.isArray(list)) throw new ToolInputError(`"${key}" must be an array of {src, type, poster, alt} items.`);
   const prepared = list.map((item, i) => {
     const record = typeof item === "string" ? { src: item } : (item as Record<string, unknown> | null);
-    const src = record && typeof record.src === "string" ? toImageKitPath(record.src) : null;
-    if (!src) throw new ToolInputError(`${key}[${i}] needs "src": an ImageKit path like /YRC/Events/IMG_1.jpg.`);
-    const poster = record && typeof record.poster === "string" && record.poster.trim() ? toImageKitPath(record.poster) : undefined;
-    if (poster === null) throw new ToolInputError(`${key}[${i}].poster must be an ImageKit image path.`);
+    const src = record && typeof record.src === "string" ? toMediaPath(record.src) : null;
+    if (!src) throw new ToolInputError(`${key}[${i}] needs "src": a media library path like /YRC/Events/IMG_1.jpg.`);
+    const poster = record && typeof record.poster === "string" && record.poster.trim() ? toMediaPath(record.poster) : undefined;
+    if (poster === null) throw new ToolInputError(`${key}[${i}].poster must be a media library path of an image.`);
     return { ...record, src, ...(poster ? { poster } : {}) };
   });
   const unique = prepared.filter((item, i) => prepared.findIndex((other) => other.src === item.src) === i);
@@ -277,8 +272,8 @@ export function normalizeEventInput(input: Input, mode: "create" | "update"): Ev
   if (give("city")) fields.city = text(input, "city", 100, { required: true })!;
   if (give("cover")) {
     const raw = text(input, "cover", 600, { required: true })!;
-    const cover = toImageKitPath(raw);
-    if (!cover) throw new ToolInputError('"cover" must be an ImageKit image path like /YRC/Events/IMG_1.jpg (upload it in the chat first).');
+    const cover = toMediaPath(raw);
+    if (!cover) throw new ToolInputError('"cover" must be a media library path of an image like /YRC/Events/IMG_1.jpg (upload it in the chat first).');
     if (mediaTypeOf(cover) === "video") throw new ToolInputError('"cover" must be a photo, not a video. Put the video in the gallery.');
     fields.cover = cover;
   }
@@ -384,7 +379,7 @@ export function normalizeEventInput(input: Input, mode: "create" | "update"): Ev
       const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : null;
       if (!list) throw new ToolInputError('"remove_from_gallery" must be a list of gallery src paths.');
       out.galleryRemove = list.map((item, i) => {
-        const src = typeof item === "string" ? toImageKitPath(item) : typeof item === "object" && item && typeof (item as { src?: unknown }).src === "string" ? toImageKitPath((item as { src: string }).src) : null;
+        const src = typeof item === "string" ? toMediaPath(item) : typeof item === "object" && item && typeof (item as { src?: unknown }).src === "string" ? toMediaPath((item as { src: string }).src) : null;
         if (!src) throw new ToolInputError(`remove_from_gallery[${i}] must be the src path of a gallery item.`);
         return src;
       });

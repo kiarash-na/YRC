@@ -32,7 +32,7 @@ import {
   validDate,
   type EventInput,
 } from "@/lib/agent/event-input";
-import { missingMedia } from "@/lib/agent/media-check";
+import { assertMediaExists } from "@/lib/agent/require-media";
 import {
   EVENT_FIELD_LABELS,
   eventDateLabel,
@@ -248,9 +248,9 @@ const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type:
 const GALLERY_ITEM = {
   type: "object",
   properties: {
-    src: { type: "string", description: "ImageKit path of the photo or video, e.g. /YRC/Events/IMG_1.jpg" },
+    src: { type: "string", description: "Media library path of the photo or video, e.g. /YRC/Events/IMG_1.jpg" },
     type: { type: "string", enum: ["image", "video"] },
-    poster: { type: "string", description: "Videos: ImageKit path of a still (the poster from the attachment list)" },
+    poster: { type: "string", description: "Videos: media library path of a still (the poster from the attachment list)" },
     alt: { type: "string", description: "Short description for screen readers" },
   },
   required: ["src"],
@@ -267,7 +267,7 @@ const EVENT_FIELD_SCHEMA = {
   excerpt: { type: "string", description: "Tagline: one sentence (under 160 characters) for cards and under the title" },
   cover: {
     type: "string",
-    description: "ImageKit path of a photo (not a video), e.g. /YRC/Events/IMG_1.jpg. Prefer a landscape shot.",
+    description: "Media library path of a photo (not a video), e.g. /YRC/Events/IMG_1.jpg. Prefer a landscape shot.",
   },
   event_date: { type: "string", description: "YYYY-MM-DD (Europe/Berlin)" },
   end_date: nullable("string", { description: "YYYY-MM-DD, only for multi-day events" }),
@@ -361,20 +361,6 @@ async function assertNewSeries(slug: string) {
   if (week) {
     throw new ToolInputError(
       `There's already a weekly series “${base}” (e.g. /events/${week.slug}): change it with update_event, or give this run another slug before the date.`,
-    );
-  }
-}
-
-/** Refuses cover/gallery paths that don't exist on ImageKit (made-up or mistyped). */
-async function assertMediaExists(cover: unknown, gallery: readonly EventMedia[] = []) {
-  const paths = [
-    ...(typeof cover === "string" ? [cover] : []),
-    ...gallery.flatMap((m) => [m.src, ...(m.poster ? [m.poster] : [])]),
-  ];
-  const missing = await missingMedia(paths);
-  if (missing.length) {
-    throw new ToolInputError(
-      `Not found on ImageKit: ${missing.join(", ")}. Use only paths from the attached files or from get_event; never make one up.`,
     );
   }
 }
@@ -655,7 +641,7 @@ const tools: AgentTool[] = [
       const { route } = normalized;
       if (normalized.fields.recurrence === "weekly") assertWeeklyStart(normalized.fields.event_date as string);
       const { columns } = await routeColumns(route, normalized.fields.distance_km == null);
-      // Photos and videos from the chat move into the event's own folder.
+      // Photos and videos from the chat are copied into the event's own folder.
       const filed = await fileUploads(normalized.fields, eventFolder(normalized.fields.slug as string));
       const fields = filed.fields;
       // An event that is already over (added for its photos) is past right
@@ -735,7 +721,7 @@ const tools: AgentTool[] = [
     run: async (input, ctx) => {
       const plan = await planUpdate(input);
       const { row } = plan;
-      // New photos and videos from the chat move into the event's own folder.
+      // New photos and videos from the chat are copied into the event's own folder.
       const filed = await fileUploads(plan.write, eventFolder((plan.write.slug as string | undefined) ?? row.slug));
       const write = filed.fields;
       const changed = { ...write, ...(plan.isPast === undefined ? {} : { is_past: plan.isPast }) };

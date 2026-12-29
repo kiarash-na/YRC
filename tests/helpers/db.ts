@@ -45,6 +45,8 @@ export async function startWorker(script = "export default { fetch: () => new Re
           env: {
             DB: { type: "d1", id: "tests" },
             FILES: { type: "r2", name: "tests" },
+            MEDIA: { type: "r2", name: "media" },
+            IMAGES: { type: "images" },
             ARCHIVE: { type: "r2", name: "archive" }, // only tools/move/ has one
             ...Object.fromEntries(Object.entries(texts).map(([name, value]) => [name, { type: "text" as const, value }])),
           },
@@ -59,8 +61,44 @@ export async function startWorker(script = "export default { fetch: () => new Re
   }
   env.DB = database;
   env.FILES = await miniflare.getR2Bucket("FILES");
+  env.MEDIA = streaming((await miniflare.getR2Bucket("MEDIA")) as unknown as R2Bucket);
+  env.IMAGES = (await miniflare.getBindings<{ IMAGES: ImagesBinding }>()).IMAGES;
   env.ARCHIVE = await miniflare.getR2Bucket("ARCHIVE");
   return miniflare;
+}
+
+/** Outside a Worker a bucket takes no stream: read it first, and check the promised length. */
+function streaming(bucket: R2Bucket): R2Bucket {
+  return new Proxy(bucket, {
+    get(target, name) {
+      if (name === "put") {
+        return async (key: string, value: unknown, options?: R2PutOptions) =>
+          target.put(key, value instanceof ReadableStream ? await new Response(value as BodyInit).arrayBuffer() : (value as ArrayBuffer), options);
+      }
+      const own = Reflect.get(target, name) as unknown;
+      return typeof own === "function" ? own.bind(target) : own;
+    },
+  });
+}
+
+if (!("FixedLengthStream" in globalThis)) {
+  Object.assign(globalThis, {
+    FixedLengthStream: class extends TransformStream<Uint8Array, Uint8Array> {
+      constructor(size: number) {
+        let seen = 0;
+        super({
+          transform(chunk, controller) {
+            seen += chunk.length;
+            if (seen > size) throw new TypeError("more bytes than promised");
+            controller.enqueue(chunk);
+          },
+          flush() {
+            if (seen !== size) throw new TypeError("fewer bytes than promised");
+          },
+        });
+      }
+    },
+  });
 }
 
 /** The same for the tests of one file that need only the database. */

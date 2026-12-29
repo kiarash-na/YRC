@@ -8,7 +8,7 @@ import { CoverImage } from "@/components/cover-image";
 import { EventMediaSlideshow } from "@/components/event-media-slideshow";
 import { getEventSlides } from "@/lib/event-media";
 import { Reveal } from "@/components/reveal";
-import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
+import { shareUrl } from "@/lib/media";
 import { EventDetailsBody, EventOverviewText } from "@/components/event-body";
 import { EventDetails, EventOverview } from "@/components/event-brief";
 import { EventGallery } from "@/components/event-gallery";
@@ -63,9 +63,7 @@ export async function generateMetadata({
       description: event.excerpt,
       type: "article",
       url: `/events/${event.slug}`,
-      images: IMAGEKIT_URL_ENDPOINT
-        ? [`${IMAGEKIT_URL_ENDPOINT}${event.cover}?tr=w-1200,h-630,fo-auto`]
-        : undefined,
+      images: shareUrl(event.cover) || undefined,
     },
   };
 }

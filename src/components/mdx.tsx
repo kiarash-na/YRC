@@ -1,7 +1,7 @@
 import type { MDXComponents } from "mdx/types";
 import type { PluggableList } from "unified";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 
 /**
  * Render options (src/lib/markdown/render.ts) for every body stored in the database (events, journal):

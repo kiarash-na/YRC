@@ -26,7 +26,6 @@ const OPTIONAL_SECRETS = [
   "RESEND_API_KEY",
   "STRAVA_CLIENT_ID",
   "STRAVA_CLIENT_SECRET",
-  "IMAGEKIT_PRIVATE_KEY",
 ];
 
 export default defineConfig(({ command }) => ({
@@ -50,7 +49,7 @@ export default defineConfig(({ command }) => ({
         if (command === "serve" || process.env.LOCAL_APP === "1") {
           for (const name of OPTIONAL_SECRETS) env[name] = bindings.secret();
           // The browser tests (playwright.config.ts); a published build never gets here.
-          for (const name of ["YRC_E2E", "YRC_E2E_SECRET", "IMAGEKIT_PUBLIC_KEY", "IMAGEKIT_PRIVATE_KEY", "TEST_SITE_URL"]) {
+          for (const name of ["YRC_E2E", "YRC_E2E_SECRET", "TEST_SITE_URL"]) {
             if (process.env.YRC_E2E === "1") env[name] = bindings.text(process.env[name] ?? "");
           }
         }

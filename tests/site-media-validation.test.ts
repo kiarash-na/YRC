@@ -64,7 +64,7 @@ describe("normalizeSlotItems", () => {
     expect(normalizeSlotItems(gallery, [{ src: "/a.jpg" }, 5, { src: "/b.jpg" }, { src: "/c.jpg" }])).toBeNull();
   });
 
-  it("requires an ImageKit path: leading slash, no spaces left, no query or hash", () => {
+  it("requires a library path: leading slash, no spaces left, no query or hash", () => {
     for (const src of ["", "a.jpg", "https://evil.example/a.jpg", "javascript:alert(1)", "/a.jpg?tr=w-10", "/a.jpg#x", `/${"a".repeat(500)}`]) {
       expect(one(hero, { src, alt: "" }), src).toBeUndefined();
     }
@@ -91,23 +91,19 @@ describe("normalizeSlotItems", () => {
     const item = one(reel, {
       src: "/v.mp4",
       alt: 42,
-      updatedAt: "1789681291699",
       poster: "/p.jpg",
       start: "2",
       end: 600,
       position: "center 30%",
-      width: 1600,
     });
     expect(item).toEqual({
       src: "/v.mp4",
       alt: "",
       type: "video",
-      updatedAt: "1789681291699",
       poster: "/p.jpg",
       start: 2,
       end: 600,
       position: "center 30%",
-      width: 1600,
     });
   });
 
@@ -115,19 +111,14 @@ describe("normalizeSlotItems", () => {
     const item = one(reel, {
       src: "/v.mp4",
       alt: "x".repeat(300),
-      updatedAt: "yesterday",
       poster: "https://evil.example/p.jpg",
       start: -1,
       end: 601,
       position: "50%;background:url(https://evil.example)",
-      width: 199,
     });
     expect(item).toEqual({ src: "/v.mp4", alt: "x".repeat(200), type: "video" });
     expect(one(reel, { src: "/v.mp4", start: "", end: "abc" })).toEqual({ src: "/v.mp4", alt: "", type: "video" });
     expect(one(reel, { src: "/v.mp4", start: Infinity, end: NaN })).toEqual({ src: "/v.mp4", alt: "", type: "video" });
-    expect(one(reel, { src: "/v.mp4", width: 1600.5 })?.width).toBeUndefined();
-    expect(one(reel, { src: "/v.mp4", width: 4001 })?.width).toBeUndefined();
-    expect(one(reel, { src: "/v.mp4", updatedAt: "1".repeat(21) })?.updatedAt).toBeUndefined();
     expect(one(reel, { src: "/v.mp4", position: "x".repeat(31) })?.position).toBeUndefined();
     // An end equal to the start is no clip at all.
     expect(one(reel, { src: "/v.mp4", start: 3, end: 3 })).toEqual({ src: "/v.mp4", alt: "", type: "video", start: 3 });

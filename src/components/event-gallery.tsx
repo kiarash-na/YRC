@@ -3,18 +3,18 @@
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Expand, Film, Play, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 
-import { buildSrc, Image, Video } from "@/components/imagekit";
+import { Image, Video } from "@/components/media";
 import { Button } from "@/components/ui/button";
 import { Carousel, CarouselContent, CarouselItem, type CarouselApi } from "@/components/ui/carousel";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { EventMedia } from "@/lib/content-shared";
-import { IMAGEKIT_URL_ENDPOINT, ORIGINAL_VIDEO } from "@/lib/imagekit";
+import { pictureUrl } from "@/lib/media";
 import { cn } from "@/lib/utils";
 
 /*
  * Event gallery — adapted from shadcnblocks gallery4 (full-bleed carousel of
  * tall cards with gradient overlays, arrows and dot pagination). Changes for
- * YRC: ImageKit images and portrait clips instead of article cards; the
+ * YRC: photos and portrait clips instead of article cards; the
  * first card lines up with the page column and the row bleeds to the right
  * edge; every clip on screen autoplays muted; tapping a card
  * opens a full-screen viewer with sound, arrows/keys and a counter.
@@ -29,11 +29,6 @@ interface EventGalleryProps {
 
 /** Space between cards (each card's left padding, Tailwind pl-4). */
 const GAP = 16;
-
-const posterUrl = (path: string, width = 900) =>
-  IMAGEKIT_URL_ENDPOINT
-    ? buildSrc({ src: path, urlEndpoint: IMAGEKIT_URL_ENDPOINT, transformation: [{ width }] })
-    : undefined;
 
 function label(item: EventMedia, index: number, total: number, eventTitle: string) {
   const kind = item.type === "video" ? "Video" : "Photo";
@@ -104,7 +99,6 @@ function CardClip({ item }: { item: EventMedia }) {
       <Video
         ref={ref}
         src={item.src}
-        queryParameters={ORIGINAL_VIDEO}
         muted
         loop
         playsInline
@@ -330,8 +324,7 @@ export function EventGallery({ items, eventTitle, className }: EventGalleryProps
                   <Video
                     key={current.src}
                     src={current.src}
-                    queryParameters={ORIGINAL_VIDEO}
-                    poster={current.poster ? posterUrl(current.poster, 1280) : undefined}
+                    poster={current.poster ? pictureUrl(current.poster, 1200) : undefined}
                     controls
                     autoPlay
                     playsInline

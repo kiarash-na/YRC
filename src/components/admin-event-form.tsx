@@ -1,6 +1,6 @@
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { GalleryField } from "@/components/admin-gallery-field";
-import { MediaUploadField } from "@/components/admin-media-upload";
+import { MediaUploadField } from "@/components/admin-media-field";
 import { Input } from "@/components/ui/input";
 import type { ActionResult } from "@/lib/action-result";
 import { EVENT_CATEGORIES, EVENT_CATEGORY_LABELS, routeGpxUrl } from "@/lib/content-shared";

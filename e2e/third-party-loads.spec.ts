@@ -18,6 +18,7 @@ const NEVER_BEFORE_A_CLICK = [
   "unpkg.com",
   "dgalywyr863hv.cloudfront.net",
   "googleusercontent.com",
+  "imagekit.io",
   "strava.com",
   "fonts.googleapis.com",
   "fonts.gstatic.com",

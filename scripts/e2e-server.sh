@@ -12,6 +12,6 @@ rm -rf "$state"
 database=d0b51e63-0d65-4541-a756-2c276b98daaa
 pnpm exec cf d1 migrations apply "$database" --local --persist-to "$state"
 pnpm exec cf d1 migrations apply "$database" --local --persist-to "$state" --dir ./sample-data --table sample_data_migrations
-# Uploads go straight from the browser, which the tests intercept.
+# Uploads go into the local bucket.
 pnpm exec cf d1 migrations apply "$database" --local --persist-to "$state" --dir ./e2e/data --table e2e_data_migrations
 exec pnpm exec vite preview --port "$port" --strictPort

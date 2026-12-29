@@ -114,8 +114,8 @@ e2e and database tests instead.
   (`src/lib/mail-fixtures.ts`) and the real journal / design tools, whose
   writes are dry runs in test mode. A GPX attached in the chat gets a made-up
   path and is never stored; a voice note gets a fixed transcript.
-- **ImageKit:** the server signs with dummy keys and the browser's upload
-  request is intercepted, so nothing is uploaded.
+- **Media:** uploads go the real way into the server's own local bucket. It
+  starts empty: photos get a drawn stand-in, clips a 404 (`isMissingClip`).
 - A machine with a pre-installed Chromium of another revision points
   Playwright at it with `PW_CHROMIUM_PATH=/path/to/chromium`.
 
@@ -124,15 +124,14 @@ e2e and database tests instead.
 | `smoke.spec.ts` | every public page (`/`, `/events`, `/events/past`, `/events/all`, `/journal`, `/community`, `/about`, `/login`, one event and one journal post found on the listings, `/terms` once it exists) returns 200 with a main landmark, one h1 and no console errors of our own; the event's `.ics`; unknown page → 404; no sideways scroll at 390 px; `/sitemap.xml`; `/robots.txt` disallows everything off production; `/admin`, `/admin/events`, `/profile` redirect to `/login?next=…` without a session; `/admin`, `/admin/events`, `/admin/members`, `/admin/scoring`, `/admin/newsletter`, `/admin/mail`, `/admin/journal` (+ `/new`), `/admin/studio`, `/admin/brand` render their heading for the test admin and don't scroll sideways at 360 and 390 px; the Studio preview is a PNG from the render route that follows the fields, broken designs and strangers are refused; the brand page's sections and template samples |
 | `members.spec.ts` | sign-in by a mailed link (once, on one device or another); register and give the place back; the first of the waitlist moves up and gets a mail; check-in with the QR code; a guest comes back to it after signing in; a Strava-only member confirms an address; deleting an account; members get a 404 for `/admin`; the member and admin pages with real rows at 360, 390 and 1280 px |
 | `agent.spec.ts` | read tool without confirmation, confirm, cancel, approve one of two, model error recovery, New chat, a photo and a GPX attached as chips, Word and PDF files of 4 MB, a dump drafted as an event card and created on Confirm, a reply revising the draft (the first shown as not run), an invalid draft going back to the model, an edit's before/after card, a lost answer after Confirm (no second Confirm), an unsent message back in the composer, mail read and a reply sent on Confirm, a journal draft card, a poster card with its rendered image, all cards at 360 and 390 px, admin guard without the cookie |
-| `media-upload.spec.ts` | event cover upload (signed fields sent, private key never sent, path and preview filled), non-image rejected, ImageKit error, typing a path by hand; gallery editor: upload into the list, add by path / caption / poster / reorder / remove, non-ImageKit path rejected, new events start from the template body |
+| `media-upload.spec.ts` | event cover upload (path and preview filled), non-image rejected, a file that only pretends refused by the server, strangers refused, a clip whole and in parts without its place, typing a path by hand; gallery editor: upload into the list, add by path / caption / poster / reorder / remove, other paths rejected, new events start from the template body; choosing from the library at 360 and 1280 px, in the cover field too; copying a path; removing a file, and the refusal while it is used |
 | `terms.spec.ts` | `/terms`: the four sections and their headings, table-of-contents links and jumps (mouse and keyboard), footer legal links, the login page's terms / privacy / cookies links and the member pages' legal row |
 | `cookie-notice.spec.ts` | the cookie note: hidden until the first scroll, then bottom-left; under the open menu on phones; its links; "Got it" survives a reload and other pages; keyboard dismissal moves focus to main; expired / garbage / other-version entries bring it back; never on `/terms`; at 1280 px it sits right of an event page's sticky aside and leaves Register uncovered |
 | `third-party-loads.spec.ts` | anonymous pages set no cookies and contact no WhatsApp / Strava / Google / unpkg host before a click; Turnstile loads only once a form is touched; member photos come from `/avatar`; the footer's Join YRC links go to `/login` and its WhatsApp link opens the community in a new tab; an upcoming event page has Contact organiser and the WhatsApp card; the route map contacts CARTO only on approach and loads its worker from `/vendor/` |
 
 The smoke spec asserts only status, landmarks and headings — page details
 belong in feature specs. Its console check ignores messages logged from other
-origins (ImageKit can 302/500 for a minute while it first builds a video
-variant; map tiles) and the patterns in `KNOWN_NOISE`; add a
+origins (map tiles), missing clips and the patterns in `KNOWN_NOISE`; add a
 pattern there, with a reason, rather than loosening the check.
 
 ### Scripted model

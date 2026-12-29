@@ -29,6 +29,9 @@ import {
   type MailFolder,
 } from "@/lib/mail-format";
 
+import { mediaKey } from "@/lib/media";
+import { clip, FOR_MAIL, FOR_MAIL_PNG, isClip, picture } from "@/lib/media-store";
+
 /**
  * The Agent's mail tools: read the admin mailboxes (kambiz@, info@ on
  * Resend Inboxes, src/lib/mail.ts) and write, reply, forward and file
@@ -40,9 +43,6 @@ import {
  */
 
 type Input = Record<string, unknown>;
-
-// Read here rather than from @/lib/imagekit (that one pulls in the ImageKit React SDK).
-const IMAGEKIT_URL_ENDPOINT = (process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT ?? "").replace(/\/+$/, "");
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: "object",
@@ -100,9 +100,9 @@ function readable(message: MailMessage, max = 6000): string {
 const MAX_CHAT_FILES_BYTES = 10 * 1024 * 1024;
 
 /**
- * Files from the chat (ImageKit paths in its "Attached files:" list) as
- * email attachments: fetched from our own media endpoint only, the original
- * file (orig-true), at most 10 MB in all.
+ * Files from the chat (paths in its "Attached files:" list) as email
+ * attachments, at most 10 MB in all. Photos go as JPEG (a PNG as PNG) and
+ * clips as they are on the site: the originals may carry the place they were taken at.
  */
 async function chatFiles(input: Input): Promise<OutgoingFile[]> {
   const raw = input.attachments;
@@ -111,20 +111,29 @@ async function chatFiles(input: Input): Promise<OutgoingFile[]> {
     throw new ToolInputError('"attachments" must be a list of media paths from the chat, e.g. ["/YRC/Events/poster.jpg"].');
   }
   const paths = [...new Set((raw as string[]).map((p) => p.trim()).filter(Boolean))].slice(0, 10);
-  if (paths.length && !IMAGEKIT_URL_ENDPOINT) throw new ToolInputError("The media library isn't configured here, so files can't be attached.");
   const files: OutgoingFile[] = [];
   let total = 0;
   for (const path of paths) {
-    if (!/^\/[\w\-./ ()]+$/.test(path) || path.includes("..")) throw new ToolInputError(`"${path}" isn't a media path from the chat.`);
-    const res = await fetch(`${IMAGEKIT_URL_ENDPOINT}${encodeURI(path)}?tr=orig-true`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
-    if (!res?.ok) throw new ToolInputError(`Couldn't load ${path} from the media library.`);
-    const bytes = Buffer.from(await res.arrayBuffer());
+    const key = mediaKey(path);
+    if (!key) throw new ToolInputError(`"${path}" isn't a media path from the chat.`);
+    const tooMuch = "The attachments are over 10 MB together; attach fewer or link to them instead.";
+    let bytes: Uint8Array | undefined;
+    let type = "video/mp4";
+    if (isClip(key)) {
+      const file = await clip(path).catch(() => null);
+      if (file && total + file.size > MAX_CHAT_FILES_BYTES) throw new ToolInputError(tooMuch);
+      if (file) bytes = new Uint8Array(await file.arrayBuffer());
+    } else {
+      const photo = await picture(path, /\.png$/i.test(key) ? FOR_MAIL_PNG : FOR_MAIL).catch(() => null);
+      if (photo) ({ bytes, type } = photo);
+    }
+    if (!bytes) throw new ToolInputError(`Couldn't load ${path} from the media library.`);
     total += bytes.length;
-    if (total > MAX_CHAT_FILES_BYTES) throw new ToolInputError("The attachments are over 10 MB together; attach fewer or link to them instead.");
+    if (total > MAX_CHAT_FILES_BYTES) throw new ToolInputError(tooMuch);
     files.push({
-      filename: path.split("/").pop() || "file",
-      content: bytes.toString("base64"),
-      contentType: res.headers.get("content-type")?.split(";")[0] || "application/octet-stream",
+      filename: `${(key.split("/").pop() ?? "file").replace(/\.[^.]+$/, "")}.${type === "image/jpeg" ? "jpg" : type.split("/")[1]}`,
+      content: Buffer.from(bytes).toString("base64"),
+      contentType: type,
     });
   }
   return files;

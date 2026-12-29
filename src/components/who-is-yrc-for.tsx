@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import {
   Accordion,
   AccordionContent,
@@ -97,16 +97,6 @@ const WhoIsYrcFor = ({ className, media }: WhoIsYrcForProps) => {
                     alt={persona.image.alt}
                     fill
                     sizes="(min-width: 768px) 48rem, 100vw"
-                    queryParameters={
-                      persona.image.updatedAt
-                        ? { updatedAt: persona.image.updatedAt }
-                        : undefined
-                    }
-                    transformation={
-                      persona.image.width
-                        ? [{ width: persona.image.width }]
-                        : undefined
-                    }
                     className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
                   />
                 </div>
@@ -157,16 +147,6 @@ const WhoIsYrcFor = ({ className, media }: WhoIsYrcForProps) => {
                   alt={persona.image.alt}
                   fill
                   sizes="(min-width: 1024px) 66vw, 100vw"
-                  queryParameters={
-                    persona.image.updatedAt
-                      ? { updatedAt: persona.image.updatedAt }
-                      : undefined
-                  }
-                  transformation={
-                    persona.image.width
-                      ? [{ width: persona.image.width }]
-                      : undefined
-                  }
                   className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
                 />
               </div>

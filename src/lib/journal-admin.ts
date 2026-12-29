@@ -168,7 +168,7 @@ function revalidateJournal(slugs: string[]) {
   revalidatePath("/sitemap.xml");
 }
 
-/** Chat uploads used by the post move into /YRC/Journal/<slug>/. */
+/** Chat uploads used by the post are copied into /YRC/Journal/<slug>/. */
 async function fileMedia(fields: Record<string, unknown>, slug: string): Promise<Record<string, unknown>> {
   const media = { cover: fields.cover, gallery: Array.isArray(fields.highlights) ? (fields.highlights as string[]).map((src) => ({ src, type: "image" as const })) : undefined };
   const { fields: filed } = await fileUploads(media, `${MEDIA_FOLDERS.journal}/${slug}`);

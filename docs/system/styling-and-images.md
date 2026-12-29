@@ -1,4 +1,4 @@
-# Styling and images: the `cn` helper and ImageKit media
+# Styling and images: the `cn` helper, photos and videos
 
 ## Class merging (`cn`)
 
@@ -7,14 +7,13 @@
 - `shadcn add` writes `from "cn"`: rewrite the import after adding a component.
 - New `--text-*` tokens in `globals.css` must be added to `src/lib/utils.ts` too.
 
-## Images (ImageKit)
+## Photos and videos
 
-- Always use `Image`/`Video` from `@/components/imagekit` for ImageKit-hosted assets (drop-in replacements for `next/image` / `<video>`). Never raw `<img>`/`<video>`.
-- `urlEndpoint` comes from the provider in the root layout; never pass it per-component unless overriding.
-- Keep `responsive` at its default `true` so the srcset is generated for you. Always set explicit `width`/`height` (or `fill`) to prevent layout shift (CLS).
-- Lazy loading is the default; use `loading="eager"` or `priority` only for above-the-fold/LCP images.
-- For hero/LCP images use the official LQIP pattern: `buildSrc` with `transformation: [{ quality: 10, blur: 90 }]` as a background-image placeholder, cleared in `onLoad`.
-- Never hardcode output format (`f-*`) or quality. Automatic format conversion (AVIF/WebP via the Accept header) and the default quality of 80 are already optimal per the ImageKit docs. Use `transformation` only for sizing/cropping.
-- No query strings in `src`; use the `queryParameters` prop. `src` is a relative path against the urlEndpoint.
-- Videos: `preload="none"` plus a poster (see [motion and video](motion-and-video.md) for which poster to use).
+- Always use `Image`/`Video` from `@/components/media` with a library path as `src` (`/YRC/…`). Never raw `<img>`/`<video>`. How the files are served: [site media](media.md).
+- Always set explicit `width`/`height`, or `fill`, to prevent layout shift (CLS), and `sizes` that say how wide the picture really is: the browser picks from the srcset by it.
+- **Sizes are a closed list**: `WIDTHS` and `CROPS` in `src/lib/media.ts`. Everything else is a 404. A new width or crop makes a new file of every photo that uses it, and only 5,000 a month are free for all our projects together, so add one only when a page really needs it.
+- `crop="4x5"` cuts a photo around its most interesting part. Where the automatic choice cuts badly, `KEEP` in `src/lib/media-store.ts` holds a fixed point.
+- Lazy loading is the default; use `loading="eager"` or `priority` only for above-the-fold/LCP images. Large ones show `blurUrl` as a background until they have loaded.
+- Outside of components: `pictureUrl` (one address), `shareUrl` (link previews, JPEG), `videoUrl`.
+- Videos: `preload="none"` plus a poster (see [motion and video](motion-and-video.md)).
 - Image boxes on public pages are slots: see [site media](media.md).

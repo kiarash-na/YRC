@@ -1,10 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { markdownOnly, stripMdxComments } from "@/components/mdx";
 import { renderMarkdown } from "@/lib/markdown/render";
 
-vi.mock("@/components/imagekit", () => ({ Image: () => null, Video: () => null, buildSrc: () => "" }));
 
 const html = async (source: string) =>
   renderToStaticMarkup(await renderMarkdown(stripMdxComments(source), markdownOnly));

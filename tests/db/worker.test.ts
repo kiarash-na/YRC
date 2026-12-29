@@ -244,14 +244,3 @@ describe("/api/registrations", () => {
     expect(without.member).toMatchObject({ mine: { [event]: { status: "waitlisted" } }, strava: { linked: false, enabled: false } });
   });
 });
-
-describe("uploads to ImageKit", () => {
-  it("ask nothing while the switch is off, even with a key", async () => {
-    vi.stubEnv("IMAGEKIT_PRIVATE_KEY", "private_x");
-    const { moveFiles, uploadFile, UPLOADS_OFF } = await import("@/lib/media-library");
-    await expect(uploadFile(new Blob(["x"]) as never, "x.jpg", "/YRC" as never)).rejects.toThrow(UPLOADS_OFF);
-    expect((await moveFiles(["/YRC/a.jpg"], "/YRC/b")).size).toBe(0);
-    expect(calls).toEqual([]);
-    vi.unstubAllEnvs();
-  });
-});
