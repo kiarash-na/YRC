@@ -26,4 +26,4 @@ That runs lint, the docs link check, typecheck, unit tests and e2e ([testing](do
 
 - [AGENTS.md](AGENTS.md): the map of the project, for people and coding agents alike.
 - [docs/](docs/CONTEXT.md): how each part works (`docs/system/`) plus open and finished work.
-- [supabase/README.md](supabase/README.md): database setup, auth emails, cron.
+- [supabase/README.md](supabase/README.md): the old database, for reading only.
