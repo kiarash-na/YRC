@@ -7,8 +7,8 @@ import { SCHEDULES } from "./worker/schedules.ts";
 const cache = await createWorkersCacheConfig();
 
 /**
- * One Worker, two versions (docs/system/dev-environment.md): a build of `main`
- * gets the real data, every other build the invented people of `yrc-test`.
+ * Two Workers from one code (docs/system/dev-environment.md): a build of `main`
+ * is `yrc` with the real data, every other build is `yrc-test` with invented people.
  */
 const data = IS_MAIN_BUILD
   ? { database: { id: "12d6dd0c-c791-47fd-b3a4-f53bad22cbae", name: "yrc" }, files: "yrc-files", media: "yrc-media" }
@@ -17,7 +17,7 @@ const data = IS_MAIN_BUILD
 export default defineConfig({
   worker: defineWorker({
     ...cache,
-    name: "yrc",
+    name: IS_MAIN_BUILD ? "yrc" : "yrc-test",
     entrypoint: "./worker/index.ts",
     compatibilityDate: "2026-12-24",
     workersDev: true,
