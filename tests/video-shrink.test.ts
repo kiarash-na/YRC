@@ -1,8 +1,6 @@
-import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
 
-import { AUDIO_BITRATE, SHRINK_ABOVE_BYTES, VIDEO_UPLOAD_LIMIT, shrinkPlan, whyShrink } from "@/lib/video-shrink";
+import { AUDIO_BITRATE, VIDEO_UPLOAD_LIMIT, shrinkPlan } from "@/lib/video-shrink";
 
 const bytesFor = (plan: { videoBitrate: number }, seconds: number) => ((plan.videoBitrate + AUDIO_BITRATE) * seconds) / 8;
 
@@ -52,29 +50,5 @@ describe("shrinkPlan", () => {
   it("keeps output sides even (encoders need it)", () => {
     const plan = shrinkPlan({ duration: 30, width: 3000, height: 1999 });
     expect(plan.ok && plan.width % 2 === 0 && plan.height % 2 === 0).toBe(true);
-  });
-});
-
-describe("whyShrink", () => {
-  const h264 = readFileSync("tests/fixtures/clip-with-place.mov");
-  const h265 = readFileSync("tests/fixtures/clip-h265.mp4");
-  /** The same clip with a box of nothing at its end, so it is over the limit. */
-  const large = (clip: Buffer) => {
-    const free = new Uint8Array(SHRINK_ABOVE_BYTES + 1);
-    new DataView(free.buffer).setUint32(0, free.length);
-    free.set(Buffer.from("free"), 4);
-    return [new Uint8Array(clip), free];
-  };
-  const why = (parts: Uint8Array[], name = "clip.mp4") => whyShrink(new File(parts as BlobPart[], name, { type: "video/mp4" }));
-
-  it("leaves a small H.264 clip alone", async () => {
-    expect(await why([new Uint8Array(h264)])).toBeNull();
-  });
-  it("re-encodes H.265 of any size for its codec", async () => {
-    expect(await why([new Uint8Array(h265)])).toBe("codec");
-    expect(await why(large(h265))).toBe("codec");
-  });
-  it("re-encodes a large H.264 clip for its size", async () => {
-    expect(await why(large(h264))).toBe("size");
   });
 });

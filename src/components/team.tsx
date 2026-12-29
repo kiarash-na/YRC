@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Reveal } from "@/components/reveal";
 
 interface Coach {

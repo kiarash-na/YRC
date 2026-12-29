@@ -4,7 +4,7 @@ import { Camera, Download, Trash2 } from "lucide-react";
 
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
 import { StudioEditor, type StudioEvent } from "@/components/admin-studio";
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,7 @@ import { orElse } from "@/lib/action-result";
 import { requireAdmin } from "@/lib/admin";
 import { BRAND_FORMATS } from "@/lib/brand";
 import { isE2ERequest } from "@/lib/e2e";
-import { designUrl } from "@/lib/media";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { CALLBACK_PATH, CONNECT_PATH, getConnection, instagramConfigured, type InstagramConnection } from "@/lib/instagram";
 import { SITE_URL } from "@/lib/site";
 import { DesignError, getDesign, listDesigns, type SavedDesign } from "@/lib/studio/designs";
@@ -120,7 +120,7 @@ function DesignCard({ design, canPost }: { design: SavedDesign; canPost: boolean
         <SubmitButton variant="outline" className="w-fit">Save caption</SubmitButton>
       </ActionForm>
       <div className="flex flex-wrap gap-2">
-        <Button render={<a href={designUrl(design.imagePath, "png")} download />} nativeButton={false} variant="outline" className="gap-1.5">
+        <Button render={<a href={`${IMAGEKIT_URL_ENDPOINT}${encodeURI(design.imagePath)}?ik-attachment=true`} />} nativeButton={false} variant="outline" className="gap-1.5">
           <Download aria-hidden="true" /> Download
         </Button>
         {design.spec && (

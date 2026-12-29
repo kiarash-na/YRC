@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useState, type ReactNode } from "react";
 import { CalendarDays, Clock, Film, Flag, MapPin, Mountain, Paperclip, Repeat, Route, TriangleAlert, Users } from "lucide-react";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { EVENT_CATEGORY_LABELS, type EventCategory, type EventMedia } from "@/lib/content-shared";
 import {
   EVENT_FIELD_LABELS,

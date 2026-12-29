@@ -9,7 +9,7 @@ import { all, batch, first, sql } from "./client";
 export const SWITCHES = [
   "mail",
   "resend_writes",
-  "media_writes",
+  "imagekit_writes",
   "strava",
   "job_events",
   "job_strava_joins",

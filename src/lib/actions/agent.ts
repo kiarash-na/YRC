@@ -9,10 +9,10 @@ import { agentInstructions } from "@/lib/agent/instructions";
 import { runAgentTurn, type LoopTool, type PendingCall, type TurnResult } from "@/lib/agent/loop";
 import { agentLoopTools, ToolInputError } from "@/lib/agent/tools";
 import { cachedLoader, withImageParts } from "@/lib/agent/vision";
-import { agentImage } from "@/lib/agent/vision-images";
 import { DocumentError, extractDocument } from "@/lib/documents";
 import { isE2ERequest } from "@/lib/e2e";
 import { storeGpxRoute } from "@/lib/event-route";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { MailError } from "@/lib/mail";
 import { NewsletterError } from "@/lib/newsletter";
 
@@ -64,7 +64,7 @@ export async function agentTurn(
     history,
     approvals,
     reply: typeof reply === "string" ? capped(reply) : undefined,
-    prepareMessages: imagesFor(),
+    prepareMessages: imagesFor(IMAGEKIT_URL_ENDPOINT),
     isExpectedToolError: (error) =>
       error instanceof ToolInputError || error instanceof NewsletterError || error instanceof MailError,
   });
@@ -77,9 +77,9 @@ function capped(message: string): string {
 }
 
 /** Adds the attached photos to each model call, fetching each once per turn. */
-function imagesFor() {
-  const load = cachedLoader(agentImage);
-  return (messages: AgentMessage[]) => withImageParts(messages, { load });
+function imagesFor(endpoint: string) {
+  const load = cachedLoader();
+  return (messages: AgentMessage[]) => withImageParts(messages, { endpoint, load });
 }
 
 export type RouteUploadResult = { ok: true; path: string; km: number | null } | { ok: false; error: string };

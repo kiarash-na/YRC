@@ -17,14 +17,15 @@ import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState, useTransition, type SyntheticEvent } from "react";
 
 import { useRunAction } from "@/components/admin-action-form";
-import { MediaLibrary, useMediaPicker } from "@/components/admin-media-library";
-import { useMediaUpload } from "@/components/admin-media-upload";
-import { Image, Video } from "@/components/media";
+import { useImageKitUpload } from "@/components/admin-media-upload";
+import { Image, Video } from "@/components/imagekit";
+import { ImageKitLibraryInline, useImageKitPicker } from "@/components/imagekit-library";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { resetSlotMedia, saveSlotMedia } from "@/lib/actions/site-media";
+import { ORIGINAL_VIDEO } from "@/lib/imagekit";
 import { SITE_PAGES, type SiteMediaItem, type SiteMediaSlot, type SitePage } from "@/lib/site-media";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +34,7 @@ export interface MediaSlotState {
   items: SiteMediaItem[];
   /** True when an admin override is live (else the built-in default shows). */
   custom: boolean;
+  updatedAt?: string;
 }
 
 const PAGE_HREF: Record<SitePage, string> = {
@@ -48,7 +50,7 @@ const UPLOAD_FOLDER = "/YRC/Site";
 /** Media manager: every image/video box on the public pages, by page. */
 export function AdminMediaManager({ slots }: { slots: MediaSlotState[] }) {
   const [page, setPage] = useState<SitePage | "All">("All");
-  const { pick, dialog } = useMediaPicker();
+  const pick = useImageKitPicker();
   const visible = slots.filter((s) => page === "All" || s.slot.page === page);
   const customCount = slots.filter((s) => s.custom).length;
 
@@ -59,7 +61,7 @@ export function AdminMediaManager({ slots }: { slots: MediaSlotState[] }) {
           Page media
         </TabsTrigger>
         <TabsTrigger value="library" className="h-10 flex-none rounded-none px-0.5 font-semibold">
-          Library
+          ImageKit library
         </TabsTrigger>
       </TabsList>
 
@@ -92,24 +94,21 @@ export function AdminMediaManager({ slots }: { slots: MediaSlotState[] }) {
         {visible.map((state) => (
           <SlotEditor key={state.slot.key} state={state} pick={pick} />
         ))}
-        {dialog}
       </TabsContent>
 
       <TabsContent value="library" className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          The photos and videos the site uses, and everything uploaded since. Open a folder, search
-          it, or add files to it. To show one on a page, choose it there under{" "}
-          <strong>Page media</strong>.
+          The ImageKit media library: upload, organise, rename and delete files. Sign in with the
+          YRC ImageKit account the first time. Files deleted here disappear from every page that
+          uses them, so swap them out under <strong>Page media</strong> first.
         </p>
-        <div className="flex min-h-96 flex-col">
-          <MediaLibrary />
-        </div>
+        <ImageKitLibraryInline folder="/YRC" />
       </TabsContent>
     </Tabs>
   );
 }
 
-type Picker = ReturnType<typeof useMediaPicker>["pick"];
+type Picker = ReturnType<typeof useImageKitPicker>;
 
 function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
   const { slot } = state;
@@ -148,7 +147,7 @@ function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
     });
 
   const addFromLibrary = async () => {
-    const picked = await pick({ multiple: true, type: slot.kind });
+    const picked = await pick({ multiple: true, folder: "/YRC" });
     if (!picked.length) return;
     setItems((list) =>
       [
@@ -216,7 +215,7 @@ function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
         {variable && items.length < slot.max && (
           <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={addFromLibrary}>
             <Plus aria-hidden="true" />
-            Add from the library
+            Add from ImageKit
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -282,16 +281,16 @@ function ItemEditor({
 }) {
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
-  const { uploadMedia, progress, stage, uploading, error } = useMediaUpload(UPLOAD_FOLDER, { silentReel: slot.key === "home.hero.reel" });
+  const { uploadMedia, progress, stage, uploading, error } = useImageKitUpload(UPLOAD_FOLDER);
   const isVideo = item.type === "video" || slot.kind === "video";
   const label = slot.itemLabels?.[index] ?? `${isVideo ? "Clip" : "Photo"} ${index + 1}`;
 
-  // The crop hints belonged to the old file.
+  // A new file is a new cache key: drop the old one (and the old crop hints).
   const replace = (src: string, type?: "image" | "video") =>
-    onChange({ src, type: type === "video" ? "video" : undefined, position: undefined });
+    onChange({ src, type: type === "video" ? "video" : undefined, updatedAt: undefined, position: undefined, width: undefined });
 
   const choose = async () => {
-    const [picked] = await pick({ type: slot.kind });
+    const [picked] = await pick({ folder: "/YRC" });
     if (picked) replace(picked.path, picked.type);
   };
 
@@ -356,12 +355,12 @@ function ItemEditor({
       {error && <p className="text-xs text-destructive">{error}</p>}
 
       <label htmlFor={`${id}-src`} className="sr-only">
-        {label}: library path
+        {label}: ImageKit path
       </label>
       <Input
         id={`${id}-src`}
         value={readable(item.src)}
-        onChange={(e) => onChange({ src: encoded(e.target.value) })}
+        onChange={(e) => onChange({ src: encoded(e.target.value), updatedAt: undefined })}
         placeholder="/YRC/…/photo.jpg"
         className="h-8 font-mono text-[11px]"
       />
@@ -439,6 +438,7 @@ function Preview({ item, isVideo }: { item: SiteMediaItem; isVideo: boolean }) {
       <Video
         key={item.src}
         src={item.src}
+        queryParameters={ORIGINAL_VIDEO}
         muted
         playsInline
         preload="metadata"

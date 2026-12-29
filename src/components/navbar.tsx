@@ -7,7 +7,7 @@ import { YRC_STRAVA_CLUB_URL } from "@/lib/strava";
 import { cn } from "@/lib/utils";
 import { WHATSAPP_COMMUNITY_URL } from "@/lib/whatsapp";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Button } from "@/components/ui/button";
 

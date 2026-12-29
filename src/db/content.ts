@@ -99,25 +99,3 @@ export async function resetSiteMedia(as: Admin, key: string): Promise<void> {
   onlyAdmin(as);
   await batch(sql(`DELETE FROM site_media WHERE key = ?1`, [key]));
 }
-
-export interface MediaText {
-  kind: "event" | "post" | "design" | "box" | "text";
-  /** Its title, or the key of a box or text. */
-  name: string;
-  /** Its columns that can hold media paths. */
-  text: string;
-}
-
-/** Everything saved that names a file of the media library (/YRC/…), to see whether one is still used. */
-export async function mediaTexts(as: Admin | Server): Promise<MediaText[]> {
-  onlyAdmin(as);
-  return all<MediaText>(
-    `SELECT * FROM (
-       SELECT 'event' AS kind, title AS name, cover || ' ' || gallery || ' ' || body || ' ' || excerpt || ' ' || coalesce(overview, '') || ' ' || coalesce(route_notes, '') || ' ' || coalesce(what_to_bring, '') || ' ' || coalesce(coach_tips, '') AS text FROM events
-       UNION ALL SELECT 'post', title, cover || ' ' || highlights || ' ' || body || ' ' || excerpt FROM posts
-       UNION ALL SELECT 'design', CASE title WHEN '' THEN template ELSE title END, image_path || ' ' || spec FROM studio_designs
-       UNION ALL SELECT 'box', key, items FROM site_media
-       UNION ALL SELECT 'text', key, items FROM content_blocks
-     ) WHERE instr(text, 'YRC/') > 0`,
-  );
-}

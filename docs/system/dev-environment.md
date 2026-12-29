@@ -1,6 +1,6 @@
 # Dev environment and hosting: running YRC, deploying it, keeping secrets out
 
-YRC is the Yas Rise running-community website: Next.js (App Router) built with vinext for one Cloudflare Worker, shadcn/ui + Tailwind, data on D1, photos, videos and files on R2, email through Resend.
+YRC is the Yas Rise running-community website: Next.js (App Router) built with vinext for one Cloudflare Worker, shadcn/ui + Tailwind, data on D1, files on R2, media on ImageKit, email through Resend.
 
 ## Local
 
@@ -12,16 +12,15 @@ YRC is the Yas Rise running-community website: Next.js (App Router) built with v
 
 ## Hosting
 
-- One Worker for the real site, `yrc`, and one for the test version, `yrc-test`, from the same code. Cloudflare builds pushes to `main` and to the connected test branch (`pnpm build`, then `pnpm cf:deploy`). `WORKERS_CI_BRANCH` decides what a build is (`build-target.ts`):
+- One Worker, `yrc`. Cloudflare builds every push (`pnpm build`, then `pnpm cf:deploy`). `WORKERS_CI_BRANCH` decides what a build is (`build-target.ts`):
 
-  | Build from | Worker | Database, files | Clock | Test pages |
-  |---|---|---|---|---|
-  | `main` | `yrc` | `yrc`, `yrc-files`, `yrc-media` | yes | not in the build |
-  | anything else | `yrc-test` | `yrc-test`, `yrc-test-files`, `yrc-test-media` | no | behind Cloudflare's login |
+  | Build from | Database, files | Clock | Test pages |
+  |---|---|---|---|
+  | `main` | `yrc`, `yrc-files` | yes | not in the build |
+  | anything else | `yrc-test`, `yrc-test-files` | no | behind Cloudflare's login |
 
 - `scripts/deploy.sh` applies the migrations, the invented data (never on `main`), then deploys what was built. Never use `vinext-cloudflare deploy`.
-- Settings of both: `cloudflare.config.ts`. Each has its own secrets.
-- The test version's address is in its `TEST_SITE_URL` and in the Cloudflare dashboard (Worker `yrc-test`), not here: it contains the account's name.
+- Settings of the Worker: `cloudflare.config.ts`.
 - **https://yasrise.run** is the one canonical origin (`src/lib/site.ts`). The site counts as the real one only in the build of `main` and on that host; every other host is `noindex`.
 - **Page cache**: public pages are kept at the edge for their `revalidate` time. The cache doesn't know the host, so host rules are set after it (`worker/for-host.ts`). A new version starts with an empty cache. Clearing it is limited to 5 times a minute for the whole account: at most once per action. While a new version spreads (up to 90 seconds) `worker/between-versions.ts` makes a page itself when the cache still belongs to the old version.
 - Headers of files are in `public/_headers`, of pages in `next.config.ts`.

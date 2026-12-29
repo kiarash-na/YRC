@@ -1,7 +1,7 @@
 "use client";
 
-import { Image } from "@/components/media";
-import { blurUrl } from "@/lib/media";
+import { Image } from "@/components/imagekit";
+import { lqip } from "@/lib/imagekit";
 
 interface CoverImageProps {
   src: string;
@@ -11,7 +11,7 @@ interface CoverImageProps {
 }
 
 /**
- * Cover image with a placeholder: a blurred, low-quality
+ * Cover image with the official ImageKit LQIP pattern: a blurred, low-quality
  * derivative as background placeholder, cleared once the full image loads.
  */
 const CoverImage = ({ src, alt, sizes = "100vw", className }: CoverImageProps) => {
@@ -24,7 +24,7 @@ const CoverImage = ({ src, alt, sizes = "100vw", className }: CoverImageProps) =
       sizes={sizes}
       className={className}
       style={{
-        backgroundImage: blurUrl(src) ? `url(${blurUrl(src)})` : undefined,
+        backgroundImage: lqip(src) ? `url(${lqip(src)})` : undefined,
         backgroundSize: "cover",
         backgroundPosition: "center",
       }}

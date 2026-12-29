@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 
 import { ChangePreviewCard, MediaThumb } from "@/components/admin-agent-preview";
-import { useMediaUpload } from "@/components/admin-media-upload";
+import { useImageKitUpload } from "@/components/admin-media-upload";
 import { clock, transcribeAudio, useVoiceNote } from "@/components/admin-voice-note";
 import { Button } from "@/components/ui/button";
 import {
@@ -155,7 +155,7 @@ export function AgentChat() {
   const [busy, startTransition] = useTransition();
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const media = useMediaUpload(MEDIA_FOLDERS.agentUploads);
+  const media = useImageKitUpload(MEDIA_FOLDERS.agentUploads);
   const uploading = queue !== null;
   const voice = useVoiceNote({
     onText: (text) => setDraft((d) => appended(d, text)),
@@ -163,7 +163,7 @@ export function AgentChat() {
   });
 
   /**
-   * Files dropped, pasted or picked: photos and videos go to the media library (a
+   * Files dropped, pasted or picked: photos and videos go to ImageKit (a
    * video's poster too), a GPX to the route bucket, PDFs, Word and text
    * files are read on the server (their text goes with the message), and
    * audio is transcribed into the composer. One at a time, so the admin sees

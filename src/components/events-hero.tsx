@@ -2,10 +2,10 @@
 
 import { cn } from "@/lib/utils";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
-import { blurUrl } from "@/lib/media";
+import { lqip } from "@/lib/imagekit";
 
 
 interface EventsHeroProps {
@@ -53,9 +53,10 @@ const EventsHero = ({ className, media }: EventsHeroProps) => {
             fill
             priority
             sizes="(min-width: 1280px) 1280px, 100vw"
+            queryParameters={heroImage.updatedAt ? { updatedAt: heroImage.updatedAt } : undefined}
             className="yrc-drift object-cover object-center"
             style={{
-              backgroundImage: `url(${blurUrl(heroImage.src)})`,
+              backgroundImage: `url(${lqip(heroImage.src, heroImage.updatedAt)})`,
               backgroundSize: "cover",
               backgroundPosition: "center",
             }}

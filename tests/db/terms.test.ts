@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { LEGAL_LINKS, LEGAL_SECTIONS, legalHref } from "@/components/legal-sections";
 import TermsPage, { metadata } from "@/app/(marketing)/terms/page";
@@ -14,6 +14,9 @@ withDatabase();
  * owner still has to fill in.
  */
 
+// The page's share card reads the ImageKit endpoint (lib/imagekit), which
+// pulls in the ImageKit/next-image components — not loadable outside Next.
+vi.mock("@/components/imagekit", () => ({ Image: () => null, Video: () => null, buildSrc: () => "" }));
 
 const SECTIONS = [
   { id: "legal-notice", heading: "Legal notice" },
@@ -117,7 +120,5 @@ it("shows a fact as it was typed", async () => {
 it("names nobody who no longer gets data, except for the copy from before the move", async () => {
   const [before, item, after] = (await render()).split(/(Our former database:[\s\S]*?<\/li>)/);
   expect(item).toContain("delete it by 31 January 2027");
-  // No day for the copies at ImageKit until the owner has confirmed one.
-  expect(after).toContain("ImageKit (ImageKit Private Ltd., India) until we delete them there. Its data processing agreement contains");
   expect(before + after).not.toMatch(/Vercel|Supabase|Anthropic|DeepSeek|OpenAI/);
 });

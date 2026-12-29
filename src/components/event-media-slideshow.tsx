@@ -3,10 +3,10 @@
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Image, Video } from "@/components/media";
+import { Image, Video } from "@/components/imagekit";
 import type { EventMedia } from "@/lib/content-shared";
 import type { Orientation } from "@/lib/event-media";
-import { blurUrl } from "@/lib/media";
+import { lqip, ORIGINAL_VIDEO } from "@/lib/imagekit";
 import { cn } from "@/lib/utils";
 
 interface EventMediaSlideshowProps {
@@ -36,7 +36,7 @@ function Slide({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const still = item.type === "image" ? item.src : item.poster;
-  const backdrop = still ? blurUrl(still) : "";
+  const backdrop = still ? lqip(still) : "";
 
   useEffect(() => {
     const el = ref.current;
@@ -84,6 +84,7 @@ function Slide({
           <Video
             ref={ref}
             src={item.src}
+            queryParameters={ORIGINAL_VIDEO}
             muted
             playsInline
             preload="none"

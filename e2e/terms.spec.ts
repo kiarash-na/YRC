@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The public legal page (/terms) and the links to it — read-only, no admin
- * cookie. Third-party requests (map tiles) are answered
+ * cookie. Third-party requests (ImageKit media, map tiles) are answered
  * locally with empty bodies, so the run never leaves the machine and an
  * offline sandbox can't produce console noise. The cookie note is seeded as
  * closed (e2e/cookie-notice.spec.ts covers it).

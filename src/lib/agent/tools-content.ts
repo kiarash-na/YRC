@@ -3,7 +3,6 @@ import "server-only";
 import { listEvents } from "@/db/events";
 import { ToolInputError } from "@/lib/agent/errors";
 import type { DesignPreview, InstagramPreview, JournalPreview } from "@/lib/agent/event-preview";
-import { assertMediaExists } from "@/lib/agent/require-media";
 import type { AgentTool } from "@/lib/agent/tools";
 import { BRAND_FORMATS } from "@/lib/brand";
 import { DocumentError, readGoogleLink } from "@/lib/documents";
@@ -137,8 +136,8 @@ const POST_FIELDS = {
     description:
       "Markdown (plain Markdown, no HTML or components): short paragraphs, ## headings, lists, **bold**, [links](https://yasrise.run/events/<slug>). Don't repeat the title as a heading.",
   },
-  cover: { type: "string", description: "Media library path of the cover photo (from the chat or the event's gallery)" },
-  highlights: { type: "array", items: { type: "string" }, description: "Media library paths of photos/clips for the strip under the post" },
+  cover: { type: "string", description: "ImageKit path of the cover photo (from the chat or the event's gallery)" },
+  highlights: { type: "array", items: { type: "string" }, description: "ImageKit paths of photos/clips for the strip under the post" },
   tags: { type: "array", items: { type: "string" }, description: "2–4 lowercase tags, e.g. community, long run, trail" },
   date: { type: "string", description: "YYYY-MM-DD; default today" },
   author: { type: "string", description: 'Default "Yas Rise Community"; the admin\'s name only when they say so' },
@@ -185,8 +184,6 @@ function journalPreview(post: Omit<JournalPost, "id" | "updatedAt" | "eventId">,
   };
 }
 
-const imagesOf = (highlights: unknown) => (Array.isArray(highlights) ? (highlights as string[]).map((src) => ({ src, type: "image" as const })) : []);
-
 const savePost: AgentTool = {
   definition: {
     name: "save_journal_post",
@@ -203,7 +200,6 @@ const savePost: AgentTool = {
       const id = str(input, "id", 40);
       if (!id) {
         const clean = journalFields(fields, { creating: true });
-        await assertMediaExists(clean.cover, imagesOf(clean.highlights));
         const slug = clean.slug as string;
         const taken = await getJournalPost({ slug });
         if (taken) throw new ToolInputError(`A post with the slug "${slug}" already exists (id ${taken.id}). Change that one or pick another slug.`);
@@ -227,9 +223,6 @@ const savePost: AgentTool = {
       const before = await getJournalPost({ id });
       if (!before) throw new ToolInputError("There is no post with that id. Use list_journal_posts.");
       const clean = journalFields(fields, { creating: false });
-      // Only what is new: an old post may still name a file that is gone.
-      const isNew = (path: string) => path !== before.cover && !before.highlights.includes(path);
-      await assertMediaExists(isNew(String(clean.cover)) ? clean.cover : undefined, imagesOf(clean.highlights).filter((image) => isNew(image.src)));
       const changed = Object.keys(clean).filter((k) => JSON.stringify(clean[k]) !== JSON.stringify((before as unknown as Record<string, unknown>)[k]));
       if (linked && linked.id !== before.eventId) changed.push("event");
       if (status && status !== before.status) changed.push("status");

@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 
 const markers = [
   {
@@ -36,6 +36,9 @@ const WithoutBorders = ({ className, media }: WithoutBordersProps) => {
               alt={landscape.alt}
               fill
               sizes="(min-width: 1024px) 50vw, 100vw"
+              queryParameters={
+              landscape.updatedAt ? { updatedAt: landscape.updatedAt } : undefined
+            }
               className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
             />
           </div>

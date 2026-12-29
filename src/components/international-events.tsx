@@ -2,12 +2,14 @@ import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
 import { WhatsAppButton } from "@/components/whatsapp-community";
 
 interface CollageImage {
   className: string;
+  // Bounds oversized ImageKit originals (>25MP ELIMIT) — see 6a79ba2.
+  width?: number;
 }
 
 const items = [
@@ -94,6 +96,10 @@ const InternationalEvents = ({ className, media }: InternationalEventsProps) => 
                   alt={image.alt}
                   fill
                   sizes="(min-width: 1024px) 50vw, 100vw"
+                  queryParameters={image.updatedAt ? { updatedAt: image.updatedAt } : undefined}
+                  transformation={
+                    image.width ? [{ width: image.width }] : undefined
+                  }
                   className="object-cover object-center"
                 />
               </div>

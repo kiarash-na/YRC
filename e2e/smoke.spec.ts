@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { isMissingClip, test as adminTest } from "./fixtures";
+import { test as adminTest } from "./fixtures";
 
 /**
  * Smoke: every public page and the main admin pages render — 200, a main
@@ -12,7 +12,9 @@ import { isMissingClip, test as adminTest } from "./fixtures";
 
 /**
  * Console noise that isn't ours to fix. Anything logged from another origin
- * is ignored (map tiles), plus these messages.
+ * is ignored (ImageKit can 302/500 for ~1 min while it first builds a video
+ * variant — the hero then falls back to the original; map tiles), plus
+ * these messages.
  */
 const KNOWN_NOISE: RegExp[] = [
   /WebGL/i, // MapLibre in headless Chromium without a GPU
@@ -22,7 +24,7 @@ const KNOWN_NOISE: RegExp[] = [
 function watchErrors(page: Page, origin: string) {
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() !== "error" || isMissingClip(message)) return;
+    if (message.type() !== "error") return;
     const source = message.location().url;
     if (source && !source.startsWith(origin)) return;
     if (KNOWN_NOISE.some((re) => re.test(message.text()))) return;

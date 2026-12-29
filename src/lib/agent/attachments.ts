@@ -1,6 +1,6 @@
 /**
  * Files an admin drops into the Agent chat. The browser uploads them first
- * (photos and videos to the media library, a video's poster too; GPX routes to the
+ * (photos and videos to ImageKit, a video's poster too; GPX routes to the
  * `event-routes` bucket; PDFs and Word files are read on the server and only
  * their text comes back), then sends ONE plain-text message: what the admin
  * wrote, each document's text, then an "Attached files:" list with each
@@ -128,7 +128,7 @@ function parseFileList(content: string): { text: string; attachments: AgentAttac
   return { text: content.slice(0, marker).trim(), attachments };
 }
 
-/** A file name addresses keep as it is: "IMG 12 (1).HEIC" → "IMG-12-1.HEIC". */
+/** A file name ImageKit and URLs keep as-is: "IMG 12 (1).HEIC" → "IMG-12-1.HEIC". */
 export function safeFileName(name: string): string {
   const dot = name.lastIndexOf(".");
   const base = (dot > 0 ? name.slice(0, dot) : name)

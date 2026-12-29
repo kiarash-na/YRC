@@ -10,7 +10,7 @@ import { env } from "../helpers/cloudflare-workers";
 import { addMember, query, withDatabase } from "../helpers/db";
 
 /**
- * The Agent's tools on a real D1, with the admin actions, mails and the media library
+ * The Agent's tools on a real D1, with the admin actions, mails and ImageKit
  * replaced: input checks, what gets written, and that every change waits for
  * the admin's confirmation.
  */
@@ -886,11 +886,11 @@ describe("update_event proposals", () => {
     expect((await eventRow("trail-session-20270116")).start_time).toBe("08:00:00");
   });
 
-  it("refuses cover or gallery paths that aren't in the media library, checking only what's new", async () => {
+  it("refuses cover or gallery paths that aren't on ImageKit, checking only what's new", async () => {
     await eventsWorld([]);
     missingMedia.mockResolvedValue(["/YRC/Events/IMG_1.jpg"]);
     await expect(prepare("create_event", NEW_EVENT)).rejects.toThrow(
-      "Not found in the media library: /YRC/Events/IMG_1.jpg. Use only paths from the attached files, from get_event or from get_journal_post; never make one up.",
+      "Not found on ImageKit: /YRC/Events/IMG_1.jpg. Use only paths from the attached files or from get_event; never make one up.",
     );
     missingMedia.mockClear();
     missingMedia.mockResolvedValue([]);

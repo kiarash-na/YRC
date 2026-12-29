@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 
 interface Founder {
   name: string;

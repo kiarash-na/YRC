@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { cn } from "@/lib/utils";
 import { slotDefaults } from "@/lib/site-media";
 
@@ -25,8 +25,11 @@ import { slotDefaults } from "@/lib/site-media";
 export interface GalleryPhoto {
   src: string;
   alt: string;
+  updatedAt?: string;
   /** object-position inside the 4:5 card. */
   position?: string;
+  /** Cap source resolution for >25MP originals (ImageKit ELIMIT). */
+  width?: number;
 }
 
 type View = "flow" | "grid";
@@ -456,6 +459,10 @@ const CommunityGallery = ({
                   fill
                   draggable={false}
                   sizes="(min-width: 1024px) 300px, 50vw"
+                  queryParameters={
+                    photo.updatedAt ? { updatedAt: photo.updatedAt } : undefined
+                  }
+                  transformation={photo.width ? [{ width: photo.width }] : undefined}
                   style={{ objectPosition: photo.position ?? "50% 50%" }}
                   className={cn(
                     "pointer-events-none object-cover transition-[filter] duration-700",

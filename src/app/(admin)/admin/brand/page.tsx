@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { mansalva } from "@/components/brand-fonts";
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireAdmin } from "@/lib/admin";
 import {

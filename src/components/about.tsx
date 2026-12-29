@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Reveal } from "@/components/reveal";
 
 interface AboutImage {
@@ -66,8 +66,14 @@ const About = ({ className, media }: AboutProps) => {
                   alt={image.alt}
                   fill
                   sizes="(min-width: 768px) 58vw, 100vw"
+                  queryParameters={
+                  image.updatedAt ? { updatedAt: image.updatedAt } : undefined
+                }
                   // No server-side crop: the frame ratio changes per
                   // breakpoint, so object-cover crops the original instead.
+                  transformation={
+                    image.width ? [{ width: image.width }] : undefined
+                  }
                   className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
                 />
               </div>

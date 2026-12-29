@@ -7,8 +7,8 @@ import { notFound } from "next/navigation";
 import { AmbientVideo } from "@/components/ambient-video";
 import { CoverImage } from "@/components/cover-image";
 import { Reveal } from "@/components/reveal";
-import { shareUrl } from "@/lib/media";
-import { Image } from "@/components/media";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
+import { Image } from "@/components/imagekit";
 import { NewsletterSignup } from "@/components/newsletter-signup";
 import { markdownOnly, mdxComponents, stripMdxComments } from "@/components/mdx";
 import { PostCard } from "@/components/post-card";
@@ -47,7 +47,9 @@ export async function generateMetadata({
       type: "article",
       url: `/journal/${post.slug}`,
       publishedTime: post.date,
-      images: shareUrl(post.cover) || undefined,
+      images: IMAGEKIT_URL_ENDPOINT
+        ? [`${IMAGEKIT_URL_ENDPOINT}${post.cover}?tr=w-1200,h-630,fo-auto`]
+        : undefined,
     },
   };
 }
@@ -69,8 +71,8 @@ export default async function JournalPostPage({
     ...markdownOnly,
   });
 
-  // Clips get a still from the same post (we make none
-  // from the clip), else the cover.
+  // Clips get a still from the same post (ImageKit video thumbnails are
+  // unavailable on this account), else the cover.
   const highlightPoster =
     post.highlights?.find((media) => media.type === "image")?.src ?? post.cover;
 

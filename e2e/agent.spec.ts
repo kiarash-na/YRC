@@ -1,5 +1,5 @@
 import { docx, pdf } from "../tests/helpers/documents";
-import { expect, watchUploads, PNG, test } from "./fixtures";
+import { expect, mockImageKit, PNG, test } from "./fixtures";
 
 /**
  * The admin Agent end to end: browser → server action → tool loop → tools,
@@ -68,16 +68,19 @@ test("New chat clears the conversation", async ({ page }) => {
 });
 
 test("an attached photo is uploaded, shown as a chip and sent with the message", async ({ page }) => {
-  const uploads = watchUploads(page);
+  const uploads = await mockImageKit(page, "/YRC/Events/agent-cover_e2e.png");
   await page.getByTestId("agent-image-file").setInputFiles({ name: "cover photo (1).png", mimeType: "image/png", buffer: PNG });
   const chips = page.getByRole("list", { name: "Attached files" });
-  await expect(chips.getByRole("button", { name: /^Remove cover-photo-1_\w{10}\.png$/ })).toBeVisible();
-  expect(uploads).toEqual(["cover-photo-1.png"]); // safe file name, no spaces or brackets
+  await expect(chips.getByRole("button", { name: "Remove agent-cover_e2e.png" })).toBeVisible();
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].body).toContain("public_e2e_dummy");
+  expect(uploads[0].body).toContain('name="signature"');
+  expect(uploads[0].body).toContain("cover-photo-1.png"); // safe file name, no spaces or brackets
 
   // A photo alone can be sent; the bubble shows it, not its path.
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/^Mock agent\./)).toBeVisible();
-  await expect(page.getByText(/\/YRC\/Agent\/Uploads/)).toHaveCount(0);
+  await expect(page.getByText("/YRC/Events/agent-cover_e2e.png")).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Attached files" })).toHaveCount(1); // in the sent message
 });
 
@@ -98,8 +101,9 @@ test("a GPX route can be attached (test mode stores nothing)", async ({ page }) 
 });
 
 test("drafts a new event from a dump and creates it on Confirm", async ({ page }) => {
+  await mockImageKit(page, "/YRC/Events/agent-cover_e2e.png");
   await page.getByTestId("agent-image-file").setInputFiles({ name: "cover.png", mimeType: "image/png", buffer: PNG });
-  await expect(page.getByRole("button", { name: /^Remove cover_\w{10}\.png$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove agent-cover_e2e.png" })).toBeVisible();
   await ask(page, "Please draft the event from this: trail run, Kochel, 16 Jan, 14 km, 20 spots");
 
   const draft = page.getByTestId("event-draft");

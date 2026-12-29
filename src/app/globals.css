@@ -708,6 +708,17 @@
   }
 }
 
+/* ImageKit Media Library widget (admin /admin/media): its modal ships with
+   z-index 1 — lift it above the admin header/sidebar and dialogs. */
+.ik-media-library-widget-modal {
+  z-index: 100 !important;
+  padding-top: 1.5vh !important;
+}
+.ik-media-library-widget-modal-content {
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+
 /* Admin and member pages on touch screens (phones, tablets): every control
    is at least a 44 px target (WCAG 2.5.5, Apple HIG), whatever compact size
    the desktop layout uses. min-height/min-width only grow a control, so

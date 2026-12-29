@@ -13,17 +13,20 @@
  */
 
 export interface SiteMediaItem {
-  /** Library path, e.g. /YRC/Home/photo.jpg (URL-encoded like covers). */
+  /** ImageKit path, e.g. /YRC/Home/photo.jpg (URL-encoded like covers). */
   src: string;
   alt: string;
   type?: "image" | "video";
-  /** Video: still shown before it plays (a library path). */
+  updatedAt?: string;
+  /** Video: still shown before it plays (an ImageKit image path). */
   poster?: string;
   /** Video reel: seconds into the file where this clip's part starts/ends. */
   start?: number;
   end?: number;
   /** CSS object-position for the crop (galleries). */
   position?: string;
+  /** Cap the source width for very large originals (ImageKit ELIMIT). */
+  width?: number;
 }
 
 export interface SiteMediaSlot {
@@ -73,7 +76,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     label: "Hero — still image (before the video plays / reduced motion)",
     shape: "Landscape, full screen",
     kind: "image",
-    defaults: [{ src: "/YRC/Community/SRK09740%20(1).jpg", alt: "" }],
+    defaults: [{ src: "/YRC/Community/SRK09740%20(1).jpg", alt: "", updatedAt: "1790005645712" }],
   }),
   fixed({
     key: "home.about",
@@ -84,7 +87,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     itemLabels: ["Photo 1", "Photo 2"],
     defaults: [
       { src: "/YRC/Community/IMG_2469.JPG", alt: "YRC community members connecting after a run" },
-      { src: "/YRC/Home/SRK09793.jpg", alt: "YRC runner pushing through a training session" },
+      { src: "/YRC/Home/SRK09793.jpg", alt: "YRC runner pushing through a training session", updatedAt: "1789992741992", width: 1600 },
     ],
   }),
   fixed({
@@ -95,8 +98,8 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     kind: "image",
     itemLabels: ["International Events", "Sports Trips & Camps", "Yas Rise Community"],
     defaults: [
-      { src: `${IST}/M05.jpg`, alt: "YRC runners racing through Istanbul at the Istanbul Marathon" },
-      { src: "/YRC/Community/photo_2026-11-16_18-56-58.jpg", alt: "A YRC runner climbing a forest trail with poles on a trail trip" },
+      { src: `${IST}/M05.jpg`, alt: "YRC runners racing through Istanbul at the Istanbul Marathon", updatedAt: "1789992716323" },
+      { src: "/YRC/Community/photo_2026-11-16_18-56-58.jpg", alt: "A YRC runner climbing a forest trail with poles on a trail trip", updatedAt: "1789993034690", width: 1600 },
       { src: "/YRC/Community/IMG_2475.JPG", alt: "YRC runners sharing an easy run on a park path" },
     ],
   }),
@@ -109,7 +112,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     itemLabels: ["Portrait", "Landscape"],
     defaults: [
       { src: "/YRC/Events/TRAILS.%20SKILLS.%20COFFEE.%20Event/IMG_2795-poster.jpg", alt: "A YRC runner climbing a mountain trail with poles" },
-      { src: `${IST}/03.jpg`, alt: "YRC community sharing a moment together outdoors" },
+      { src: `${IST}/03.jpg`, alt: "YRC community sharing a moment together outdoors", updatedAt: "1789681140856" },
     ],
   }),
   {
@@ -121,14 +124,14 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     min: 3,
     max: 16,
     defaults: [
-      { src: `${IST}/M06.jpg`, alt: "YRC runners on the course at Istanbul Marathon 2025" },
+      { src: `${IST}/M06.jpg`, alt: "YRC runners on the course at Istanbul Marathon 2025", updatedAt: "1789681147875" },
       { src: "/YRC/Home/photo_2026-11-22_14-57-00.jpg", alt: "The YRC pack running through an autumn park" },
-      { src: `${IST}/09.jpg`, alt: "A YRC runner mid-race at Istanbul Marathon" },
-      { src: "/YRC/Home/SRK09793.jpg", alt: "The YRC pack together on a group run" },
-      { src: "/YRC/Community/IMG_2713.HEIC", alt: "A YRC runner smiling mid-run with the group behind her" },
+      { src: `${IST}/09.jpg`, alt: "A YRC runner mid-race at Istanbul Marathon", updatedAt: "1789681141241" },
+      { src: "/YRC/Home/SRK09793.jpg", alt: "The YRC pack together on a group run", updatedAt: "1789992741992", width: 1600 },
+      { src: "/YRC/Community/IMG_2713.HEIC", alt: "A YRC runner smiling mid-run with the group behind her", updatedAt: "1794843451896" },
       { src: "/YRC/Home/photo_2026-11-22_14-57-11.jpg", alt: "A mountain lake under clouds on a YRC trip" },
       { src: "/YRC/Home/photo_2026-11-22_14-57-07.jpg", alt: "Sunrise over the path on an early-morning YRC run" },
-      { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC community gathered after a run" },
+      { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC community gathered after a run", updatedAt: "1790017039009" },
     ],
   },
 
@@ -139,7 +142,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     label: "Hero",
     shape: "Landscape 21:9 (3:2 on phones)",
     kind: "image",
-    defaults: [{ src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC crew together on a mountain road after a run" }],
+    defaults: [{ src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC crew together on a mountain road after a run", updatedAt: "1789681295806" }],
   }),
   fixed({
     key: "events.international",
@@ -149,8 +152,8 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     kind: "image",
     itemLabels: ["Tall (left)", "Wide (top right)", "Square 1", "Square 2"],
     defaults: [
-      { src: "/YRC/Community/photo_2026-11-16_18-56-58.jpg", alt: "A YRC runner climbing a mountain trail with poles" },
-      { src: `${IST}/M06.jpg`, alt: "YRC runners crossing the Bosphorus at Istanbul Marathon 2025" },
+      { src: "/YRC/Community/photo_2026-11-16_18-56-58.jpg", alt: "A YRC runner climbing a mountain trail with poles", updatedAt: "1789681338492", width: 1600 },
+      { src: `${IST}/M06.jpg`, alt: "YRC runners crossing the Bosphorus at Istanbul Marathon 2025", updatedAt: "1789681140651" },
       { src: `${IST}/09.jpg`, alt: "Runners and young fans on the course at the Istanbul Marathon" },
       { src: "/YRC/Events/TRAILS.%20SKILLS.%20COFFEE.%20Event/IMG_2163-poster.jpg", alt: "A YRC runner on a forest trail in the Alps" },
     ],
@@ -163,10 +166,10 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     kind: "image",
     itemLabels: ["Endurance & Altitude Camps", "Race Preparation", "Trail & Outdoor Training", "Community Sports Trips"],
     defaults: [
-      { src: `${IST}/4.jpg`, alt: "YRC runners in motion on a group run" },
-      { src: `${IST}/M05.jpg`, alt: "YRC runner during a marathon race day" },
-      { src: `${IST}/03.jpg`, alt: "Runner outdoors during a YRC trip" },
-      { src: "/YRC/Community/SRK09740%20(1).jpg", alt: "The YRC crew on a ridge road at golden hour during a sports trip" },
+      { src: `${IST}/4.jpg`, alt: "YRC runners in motion on a group run", updatedAt: "1789681284418" },
+      { src: `${IST}/M05.jpg`, alt: "YRC runner during a marathon race day", updatedAt: "1789681320000" },
+      { src: `${IST}/03.jpg`, alt: "Runner outdoors during a YRC trip", updatedAt: "1789681310000" },
+      { src: "/YRC/Community/SRK09740%20(1).jpg", alt: "The YRC crew on a ridge road at golden hour during a sports trip", updatedAt: "1789681140651" },
     ],
   }),
   fixed({
@@ -176,7 +179,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     shape: "Portrait video 9:16 / 4:5",
     kind: "video",
     defaults: [
-      { type: "video", src: "/YRC/Community/IMG_2484.MP4", alt: "Balance-board drills at a YRC Munich session", poster: "/YRC/Community/IMG_2484-poster.jpg" },
+      { type: "video", src: "/YRC/Community/IMG_2484.MP4", alt: "Balance-board drills at a YRC Munich session", poster: "/YRC/Community/IMG_2484.MP4/ik-thumbnail.jpg" },
     ],
   }),
   fixed({
@@ -211,10 +214,10 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     kind: "image",
     itemLabels: ["The first-timer", "The returner", "The regular", "The chaser"],
     defaults: [
-      { src: "/YRC/Community/IMG_2469.JPG", alt: "The YRC crew welcoming new runners after a Tuesday morning run" },
-      { src: "/YRC/Community/SRK09740%20(1).jpg", alt: "Runners back on the road together, returning to training and racing" },
+      { src: "/YRC/Community/IMG_2469.JPG", alt: "The YRC crew welcoming new runners after a Tuesday morning run", width: 1600 },
+      { src: "/YRC/Community/SRK09740%20(1).jpg", alt: "Runners back on the road together, returning to training and racing", updatedAt: "1790005645712" },
       { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "Regular runner sharing the miles with the YRC pack" },
-      { src: `${IST}/03.jpg`, alt: "Runner chasing a race-day goal at a marathon" },
+      { src: `${IST}/03.jpg`, alt: "Runner chasing a race-day goal at a marathon", updatedAt: "1789681346908" },
     ],
   }),
   fixed({
@@ -228,7 +231,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
       { src: "/YRC/Community/SRK09740%20(1).jpg", alt: "Runners covering distance together on a long run" },
       { src: `${IST}/M06.jpg`, alt: "YRC runners keeping a training streak alive" },
       { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC community gathered before a group run" },
-      { src: `${IST}/M05.jpg`, alt: "YRC runners on course at the Istanbul Marathon" },
+      { src: `${IST}/M05.jpg`, alt: "YRC runners on course at the Istanbul Marathon", updatedAt: "1789992716323" },
     ],
   }),
   {
@@ -240,14 +243,14 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     min: 3,
     max: 16,
     defaults: [
-      { src: `${IST}/M06.jpg`, alt: "YRC runners on the course at Istanbul Marathon 2025" },
+      { src: `${IST}/M06.jpg`, alt: "YRC runners on the course at Istanbul Marathon 2025", updatedAt: "1789681147875" },
       { src: "/YRC/Community/IMG_2466.JPG", alt: "YRC runners celebrating together after a run", position: "50% 60%" },
-      { src: `${IST}/09.jpg`, alt: "A YRC runner mid-race at Istanbul Marathon" },
-      { src: "/YRC/Home/SRK09793.jpg", alt: "The YRC pack together on a group run" },
-      { src: `${IST}/M05.jpg`, alt: "YRC runners pushing through Istanbul Marathon 2025" },
+      { src: `${IST}/09.jpg`, alt: "A YRC runner mid-race at Istanbul Marathon", updatedAt: "1789681141241" },
+      { src: "/YRC/Home/SRK09793.jpg", alt: "The YRC pack together on a group run", updatedAt: "1789992741992", width: 1600 },
+      { src: `${IST}/M05.jpg`, alt: "YRC runners pushing through Istanbul Marathon 2025", updatedAt: "1789681152474" },
       { src: "/YRC/Home/photo_2026-11-22_14-57-09.jpg", alt: "A still lake at dawn before a YRC run" },
-      { src: "/YRC/Community/IMG_2477.JPG", alt: "The YRC crew sharing coffee at Café Tante Chylla after a run" },
-      { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC community gathered after a run" },
+      { src: "/YRC/Community/IMG_2477.JPG", alt: "The YRC crew sharing coffee at Café Tante Chylla after a run", updatedAt: "1790070385515" },
+      { src: "/YRC/Community/photo_5877443723178741687_w.jpg", alt: "The YRC community gathered after a run", updatedAt: "1790017039009" },
     ],
   },
 
@@ -276,8 +279,8 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     kind: "image",
     itemLabels: ["Photo 1", "Photo 2"],
     defaults: [
-      { src: `${IST}/03.jpg`, alt: "YRC runners gathering before a community run" },
-      { src: `${IST}/4.jpg`, alt: "Runners on the course during a YRC event" },
+      { src: `${IST}/03.jpg`, alt: "YRC runners gathering before a community run", updatedAt: "1789681291699" },
+      { src: `${IST}/4.jpg`, alt: "Runners on the course during a YRC event", updatedAt: "1789681290358" },
     ],
   }),
   fixed({
@@ -308,7 +311,7 @@ export const SITE_MEDIA_SLOTS: SiteMediaSlot[] = [
     label: "Hero",
     shape: "Landscape 21:9 (3:2 on phones)",
     kind: "image",
-    defaults: [{ src: "/YRC/Community/SRK09740%20(1).jpg", alt: "The YRC crew running together along a ridge road at golden hour" }],
+    defaults: [{ src: "/YRC/Community/SRK09740%20(1).jpg", alt: "The YRC crew running together along a ridge road at golden hour", updatedAt: "1790005645712" }],
   }),
 ];
 
@@ -318,7 +321,7 @@ export const SITE_MEDIA_BY_KEY = new Map(SITE_MEDIA_SLOTS.map((slot) => [slot.ke
 
 const MEDIA_PATH_RE = /^\/[^\s?#]{1,499}$/;
 
-/** URL-encode spaces like the rest of the stored paths. */
+/** URL-encode spaces like the rest of the stored ImageKit paths. */
 const encodePath = (path: string) => (/\s/.test(path.trim()) ? encodeURI(path.trim()) : path.trim());
 
 /**
@@ -340,6 +343,7 @@ export function normalizeSlotItems(slot: SiteMediaSlot, raw: unknown): SiteMedia
     };
     const type = r.type === "video" || r.type === "image" ? r.type : slot.kind;
     if (type === "video") item.type = "video";
+    if (typeof r.updatedAt === "string" && /^\d{1,20}$/.test(r.updatedAt)) item.updatedAt = r.updatedAt;
     if (typeof r.poster === "string" && MEDIA_PATH_RE.test(encodePath(r.poster))) item.poster = encodePath(r.poster);
     for (const key of ["start", "end"] as const) {
       const n = Number(r[key]);
@@ -347,6 +351,8 @@ export function normalizeSlotItems(slot: SiteMediaSlot, raw: unknown): SiteMedia
     }
     if (item.start !== undefined && item.end !== undefined && item.end <= item.start) delete item.end;
     if (typeof r.position === "string" && /^[\w\s%.-]{1,30}$/.test(r.position)) item.position = r.position;
+    const width = Number(r.width);
+    if (Number.isInteger(width) && width >= 200 && width <= 4000) item.width = width;
     items.push(item);
   }
   if (items.length < slot.min) return null;

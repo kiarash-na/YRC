@@ -76,11 +76,13 @@ export interface EventItem {
 
 /** One item of an event's media gallery (events.gallery, 0011). */
 export interface EventMedia {
-  /** Library path, e.g. /YRC/Events/…/IMG_2163.mov */
+  /** ImageKit path, e.g. /YRC/Events/…/IMG_2163.mov */
   src: string;
   type: "image" | "video";
   /**
-   * Still image for a video (library path), shown until it plays.
+   * Still image for a video (ImageKit path). ImageKit can't generate video
+   * thumbnails on this account (transformation quota), so posters are real
+   * images, captured at upload time.
    */
   poster?: string;
   alt?: string;
@@ -88,12 +90,12 @@ export interface EventMedia {
 
 const VIDEO_EXT = /\.(mov|mp4|m4v|webm)$/i;
 
-/** "image" | "video" from a library path's extension. */
+/** "image" | "video" from an ImageKit path's extension. */
 export function mediaTypeOf(path: string): EventMedia["type"] {
   return VIDEO_EXT.test(path.split("?")[0]) ? "video" : "image";
 }
 
-/** Library paths are stored URL-encoded (spaces → %20), like covers. */
+/** ImageKit paths are stored URL-encoded (spaces → %20), like covers. */
 function encodeMediaPath(path: string): string {
   const trimmed = path.trim();
   return /\s/.test(trimmed) ? encodeURI(trimmed) : trimmed;
@@ -138,7 +140,7 @@ export type EventSummary = Omit<EventItem, "content">;
 
 /** Media gallery item rendered after a journal article body. */
 export interface HighlightMedia {
-  /** Library path, e.g. /YRC/... */
+  /** ImageKit path, e.g. /YRC/... */
   src: string;
   type: "image" | "video";
 }
@@ -148,7 +150,7 @@ export interface PostSummary {
   slug: string;
   title: string;
   excerpt: string;
-  /** Library path, e.g. /YRC/... */
+  /** ImageKit path, e.g. /YRC/... */
   cover: string;
   /** ISO date string (YYYY-MM-DD) */
   date: string;

@@ -80,7 +80,7 @@ export interface DesignSpec {
   /** Big hand-marker title; "\n" breaks lines. */
   title: string;
   titleStyle: TitleStyle;
-  /** Media library path of the background photo. */
+  /** ImageKit path of the background photo. */
   photo?: string;
   /** "#12": the run number under the title (photo-title). */
   number?: string;
@@ -245,7 +245,7 @@ export const SPEC_SCHEMA = {
     format: { type: "string", enum: ["post", "story", "square"], description: "post 1080×1350 (default), story 1080×1920, square 1080×1080" },
     title: { type: "string", description: 'Hand-marker title, short (1–4 words a line, "\\n" between lines), e.g. "YRC\\nMunich" or "Sunday\\nLong Run"' },
     titleStyle: { type: "string", enum: ["hollow", "solid", "mix"], description: "hollow = outline only (the feed look), mix = lines alternate solid / hollow" },
-    photo: { type: "string", description: "Media library path of a photo (from the chat or an event's gallery). Required for photo-title." },
+    photo: { type: "string", description: "ImageKit path of a photo (from the chat or an event's gallery). Required for photo-title." },
     number: { type: "string", description: 'Run number, e.g. "#12" (photo-title)' },
     partner: { type: "string", description: 'Partner for the sign-off "YRC Munich × Partner", e.g. "Tante Chylla"' },
     meta: { type: "array", items: { type: "string" }, description: 'Up to 3 short caps items across the top, e.g. ["COMMUNITY RUN", "FREE", "@YRC_MUNICH"]' },

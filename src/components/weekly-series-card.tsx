@@ -2,7 +2,7 @@ import { ArrowRight, CalendarDays, Clock, MapPin } from "lucide-react";
 import Link from "next/link";
 import { ViewTransition } from "react";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { Button } from "@/components/ui/button";
 import { WeekTag, WeeklyBadge } from "@/components/weekly-badges";
 import {
@@ -50,7 +50,7 @@ export function WeeklySeriesCard({ event, dates, className }: WeeklySeriesCardPr
             alt=""
             fill
             sizes="(min-width: 768px) 42vw, 100vw"
-            crop="4x3"
+            transformation={[{ aspectRatio: "4-3", crop: "maintain_ratio", focus: "auto" }]}
             className="object-cover object-center transition-transform duration-700 group-hover:scale-105"
           />
         </Link>

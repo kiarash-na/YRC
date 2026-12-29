@@ -48,8 +48,9 @@ export default defineConfig({
       ACCESS_ISSUER: bindings.secret(),
       ACCESS_AUDIENCE: bindings.secret(),
       TEST_SITE_URL: bindings.secret(),
-      // RESEND_API_KEY, STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET come later
-      // and stay undeclared: the Worker has to start without them. The code reads them from process.env.
+      // RESEND_API_KEY, STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET and
+      // IMAGEKIT_PRIVATE_KEY come later and stay undeclared: the Worker has to
+      // start without them. The code reads them from process.env.
     },
   }),
 });

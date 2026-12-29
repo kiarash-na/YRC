@@ -5,8 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
  * Worker with a fresh database of invented people (scripts/e2e-server.sh).
  *
  * YRC_E2E=1 lets a secret cookie in as a test admin and runs the Agent on a
- * scripted mock model with in-memory tools. Uploads go into the server's own
- * local bucket.
+ * scripted mock model with in-memory tools. ImageKit uploads are intercepted
+ * in the browser and the upload keys are dummies, so nothing is uploaded.
  *
  *   pnpm test:e2e                     build + start + test
  *   E2E_SKIP_BUILD=1 pnpm test:e2e    reuse the last build made for these tests
@@ -49,6 +49,8 @@ export default defineConfig({
       TEST_SITE_URL: BASE_URL,
       YRC_E2E: "1",
       YRC_E2E_SECRET: E2E_SECRET,
+      IMAGEKIT_PUBLIC_KEY: "public_e2e_dummy",
+      IMAGEKIT_PRIVATE_KEY: "private_e2e_dummy",
     },
   },
 });

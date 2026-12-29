@@ -8,7 +8,6 @@ import poppins300 from "@/assets/fonts/Poppins-300.woff?inline";
 import poppins400 from "@/assets/fonts/Poppins-400.woff?inline";
 import poppins700 from "@/assets/fonts/Poppins-700.woff?inline";
 import { BRAND, BRAND_FORMATS, BRAND_HANDLE, BRAND_SITE } from "@/lib/brand";
-import { forDesign, picture } from "@/lib/media-store";
 import type { DesignSpec } from "@/lib/studio/spec";
 
 /**
@@ -16,7 +15,7 @@ import type { DesignSpec } from "@/lib/studio/spec";
  * subset of CSS, the brand's colours, Mansalva (hand-marker titles) and
  * Poppins (information). Every piece is code: the chevron, sun badges,
  * pills, bars, grain and glows, so designs need no template files.
- * Photos come from the media library, cropped to the format there.
+ * Photos come from ImageKit, cropped to the format there (smart focus).
  *
  * Satori notes: text with a fully transparent colour isn't drawn at all, so
  * "hollow" titles use an almost transparent fill plus a white stroke.
@@ -192,25 +191,21 @@ function Pill({ text, color }: { text: string; color: string }) {
   );
 }
 
-/** The photo cut to the format, inside the drawing's own source: Satori can't read our bucket. */
-async function photoFor(path: string, width: number, height: number): Promise<string | undefined> {
-  const photo = await picture(path, forDesign(width, height));
-  // Written into the build: only the real site insists on the photo.
-  if (!photo && process.env.YRC_BUILD !== "main") return undefined;
-  // Satori reads JPEG and PNG only.
-  if (photo?.type !== "image/jpeg") throw new Error(`the photo ${path} can't be read`);
-  return `data:image/jpeg;base64,${Buffer.from(photo.bytes).toString("base64")}`;
+function photoUrl(path: string, width: number, height: number): string {
+  // The env var itself: @/lib/imagekit pulls in the browser SDK.
+  const endpoint = process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT ?? "";
+  return `${endpoint.replace(/\/+$/, "")}${encodeURI(path)}?tr=w-${width},h-${height},fo-auto,f-jpg,q-85`;
 }
 
 /** Background: a photo with a veil and a bottom gradient, or dark grain with glows, or paper. */
-function Backdrop({ spec, photo, width, height }: { spec: DesignSpec; photo?: string; width: number; height: number }) {
+function Backdrop({ spec, width, height }: { spec: DesignSpec; width: number; height: number }) {
   // Satori has no `inset`: every layer gets its box explicitly.
   const full: CSSProperties = { position: "absolute", top: 0, left: 0, width, height, display: "flex" };
-  if (photo) {
+  if (spec.photo) {
     return (
       <div style={full}>
         {/* eslint-disable-next-line @next/next/no-img-element -- next/og draws plain <img> */}
-        <img src={photo} width={width} height={height} alt="" style={{ objectFit: "cover" }} />
+        <img src={photoUrl(spec.photo, width, height)} width={width} height={height} alt="" style={{ objectFit: "cover" }} />
         <div style={{ ...full, background: "rgba(0,0,0,0.2)" }} />
         <div
           style={{
@@ -469,11 +464,10 @@ const BODIES = {
 export async function renderDesign(spec: DesignSpec, init: { headers?: Record<string, string> } = {}): Promise<ImageResponse> {
   const { width, height } = BRAND_FORMATS[spec.format];
   const Body = BODIES[spec.template];
-  const photo = spec.photo ? await photoFor(spec.photo, width, height) : undefined;
   return new ImageResponse(
     (
       <div style={{ width, height, display: "flex", position: "relative", background: BRAND.ink }}>
-        <Backdrop spec={spec} photo={photo} width={width} height={height} />
+        <Backdrop spec={spec} width={width} height={height} />
         <Frame spec={spec} width={width} height={height}>
           <Body spec={spec} width={width} />
         </Frame>

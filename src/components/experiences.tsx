@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
@@ -68,7 +68,21 @@ const Experiences = ({ className, media }: ExperiencesProps) => {
                     alt={experience.image.alt}
                     fill
                     sizes="(min-width: 768px) 33vw, 100vw"
-                    crop="4x5"
+                    queryParameters={
+                      experience.image.updatedAt
+                        ? { updatedAt: experience.image.updatedAt }
+                        : undefined
+                    }
+                    transformation={[
+                      {
+                        aspectRatio: "4-5",
+                        crop: "maintain_ratio",
+                        focus: "auto",
+                        ...(experience.image.width
+                          ? { width: experience.image.width }
+                          : {}),
+                      },
+                    ]}
                     className="object-cover object-center transition-transform duration-700 group-hover:scale-105"
                   />
                 </div>

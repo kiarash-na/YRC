@@ -137,7 +137,7 @@ Voice notes and document reading: `agent-documents` (12 MB), `agent.spec` (4 MB 
 | Part | Proof |
 |---|---|
 | Switches: off means no request leaves the Worker | `db/resend`, `db/worker` |
-| Images: the widths of before, never `w-0` | `media` |
+| Images: the widths of before, never `w-0` | `imagekit-image` |
 | Studio pictures | all 12 template and size pairs compared with the old code on 2026-12-28: identical bytes |
 | Markdown without `eval` | `markdown`, `event-template` |
 | `/avatar`, GPX files from R2 | `db/worker` |

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 
 interface TrainingElement {
@@ -78,6 +78,7 @@ const StrengthMobility = ({ className, media }: StrengthMobilityProps) => {
                     alt={element.image.alt}
                     fill
                     sizes="64px"
+                    queryParameters={element.image.updatedAt ? { updatedAt: element.image.updatedAt } : undefined}
                     className="object-cover object-center"
                   />
                 </div>

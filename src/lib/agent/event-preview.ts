@@ -160,7 +160,7 @@ export interface InstagramPreview {
   placement: "feed" | "story";
   account: string;
   title: string;
-  /** Library path of the saved design. */
+  /** ImageKit path of the saved design. */
   imagePath: string;
   width: number;
   height: number;

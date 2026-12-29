@@ -1,16 +1,16 @@
 import type { EventMedia } from "@/lib/content-shared";
 
 /**
- * Where things live in our media library, and copying the Agent's
+ * Where things live in the ImageKit media library, and moving the Agent's
  * uploads there once their place is known.
  *
  * Files dropped in the Agent chat are uploaded at once, before anyone knows
  * which event (or post, or design) they're for, so they land in
- * AGENT_UPLOADS. When a confirmed change saves them, `fileUploads` copies
+ * AGENT_UPLOADS. When a confirmed change saves them, `fileUploads` moves
  * them into that thing's own folder (e.g. /YRC/Events/<slug>/) and returns
- * the new paths to save (src/lib/media-library.ts, server-only). The chat's copy
- * stays, so the next change can use it too. When copying fails the old path is
- * saved: the page works either way. Client-safe.
+ * the new paths to save (src/lib/media-move.ts, server-only). A move that
+ * fails leaves the file where it is and keeps its old path: the page works
+ * either way, the library is just less tidy. Client-safe.
  */
 
 export const MEDIA_FOLDERS = {

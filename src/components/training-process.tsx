@@ -22,7 +22,7 @@ const TrainingProcess = ({ className, media }: TrainingProcessProps) => {
   // Balance-board drills at a YRC Munich session (portrait clip); its still
   // is what reduced-motion visitors keep.
   const [clip] = media ?? slotDefaults("events.training");
-  const poster = { src: clip.poster ?? clip.src, alt: clip.alt };
+  const poster = { src: clip.poster ?? clip.src, alt: clip.alt, updatedAt: clip.updatedAt };
   return (
     <section className={cn("py-32", className)}>
       <div className="container">

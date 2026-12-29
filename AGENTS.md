@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # YRC — Yas Rise
 
-The Yas Rise running-community website, https://yasrise.run: public site, member area and admin panel. It runs on Next.js 16 (built with vinext) in one Cloudflare Worker, with D1 (data), R2 (photos, videos, route files), Better Auth, Strava login, and Resend email. This file only routes; the facts live in `docs/` ([how the docs work](docs/CONTEXT.md)).
+The Yas Rise running-community website, https://yasrise.run: public site, member area and admin panel. It runs on Next.js 16 (built with vinext) in one Cloudflare Worker, with D1 (data), R2 (route files), Better Auth, Strava login, ImageKit media and Resend email. This file only routes; the facts live in `docs/` ([how the docs work](docs/CONTEXT.md)).
 
 ## Where things live
 
@@ -52,7 +52,7 @@ The Yas Rise running-community website, https://yasrise.run: public site, member
 
 - The repo is public: never commit real env values or personal emails ([dev environment](docs/system/dev-environment.md)).
 - Every UI change works at 360 px and 390 px, admin and member pages included ([mobile](docs/system/mobile.md)).
-- `cn` comes from `@/lib/utils`; photos and videos go through `@/components/media` ([styling and images](docs/system/styling-and-images.md)).
+- `cn` comes from `@/lib/utils`; ImageKit media goes through `@/components/imagekit` ([styling and images](docs/system/styling-and-images.md)).
 - Nothing third-party loads before a user action, and there is no consent banner ([privacy and cookies](docs/system/privacy-and-cookies.md)).
 - Registrations and check-ins change only through their functions in `src/db/`, and no SQL stands anywhere else ([database](docs/system/database.md)).
 - Never set `YRC_E2E` on a deployment; tests only ever use invented people ([testing](docs/system/testing.md)).

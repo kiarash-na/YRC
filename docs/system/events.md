@@ -82,7 +82,7 @@ This is the agreed structure; reuse it for every event.
   - An Embla carousel aligned to the page column, bleeding off to the right.
   - One muted clip plays at a time (the hovered or snapped card).
   - Tap opens a full-screen viewer with sound.
-  - Videos need a poster image (`poster`, a library path). The admin gallery editor (`admin-gallery-field.tsx`) captures one in the browser on upload; cards fall back to the clip's first frame.
+  - Videos need a poster image (`poster`, an ImageKit path). The admin gallery editor (`admin-gallery-field.tsx`) captures one in the browser on upload; cards fall back to the clip's first frame.
 - Avoid spaces and parentheses in new media filenames.
 
 ## Lifecycle

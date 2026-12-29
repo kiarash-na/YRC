@@ -17,7 +17,7 @@
   |---|---|
   | `mail` | mails; while it is off they stay in `mail_outbox` and are never sent later |
   | `resend_writes` | changes at Resend: contacts, moving and marking mail, webhooks; with `mail` also broadcasts |
-  | `media_writes` | uploads into the media library, and copying its files (nothing leaves us; it is the stop button for new files; "Remove" works either way) |
+  | `imagekit_writes` | uploads and moves at ImageKit |
   | `strava` | everything at Strava, sign-in included |
   | `job_events`, `job_strava_joins`, `job_reminders`, `job_instagram` | one job each |
 

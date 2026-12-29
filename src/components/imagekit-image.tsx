@@ -2,11 +2,12 @@
 
 import { useRef, type ComponentProps, type CSSProperties, type SyntheticEvent } from "react";
 import { preload } from "react-dom";
+import type { Transformation } from "@imagekit/javascript";
 
-import { imageAttributes, videoUrl, type Crop } from "@/lib/media";
+import { imageAttributes } from "@/lib/imagekit-image";
 
 interface ImageProps extends Omit<ComponentProps<"img">, "src" | "srcSet" | "alt" | "width" | "height" | "ref"> {
-  /** Path in our media library, e.g. /YRC/Home/photo.jpg (or a full address). */
+  /** Path in our ImageKit library (or a full address). */
   src: string;
   alt: string;
   width?: number;
@@ -15,8 +16,8 @@ interface ImageProps extends Omit<ComponentProps<"img">, "src" | "srcSet" | "alt
   fill?: boolean;
   /** Above the fold: preloaded and never lazy. */
   priority?: boolean;
-  /** Cut to this shape around the most interesting part. */
-  crop?: Crop;
+  transformation?: Transformation[];
+  queryParameters?: Record<string, string | number>;
 }
 
 const FILL: CSSProperties = {
@@ -29,7 +30,11 @@ const FILL: CSSProperties = {
   bottom: 0,
 };
 
-/** A photo of ours in the widths the browser can choose from. */
+/**
+ * An ImageKit photo in the widths the browser can choose from. Takes the props
+ * of ImageKit's own component and writes the same <img>: that one relies on
+ * parts of next/image which our framework doesn't have.
+ */
 export function Image({
   src,
   alt,
@@ -38,14 +43,15 @@ export function Image({
   fill = false,
   priority = false,
   sizes,
-  crop,
+  transformation,
+  queryParameters,
   loading,
   style,
   onLoad,
   ...rest
 }: ImageProps) {
   const handled = useRef<string | null>(null);
-  const image = imageAttributes({ src, width: fill ? undefined : width, sizes, crop });
+  const image = imageAttributes({ src, width: fill ? undefined : width, sizes, transformation, queryParameters });
   if (!image) return null;
 
   if (priority) {
@@ -66,7 +72,7 @@ export function Image({
   };
 
   return (
-    // The Worker has made the sizes; there is nothing left to optimise.
+    // The addresses are ImageKit's; there is nothing left to optimise.
     // eslint-disable-next-line @next/next/no-img-element
     <img
       {...rest}
@@ -88,9 +94,4 @@ export function Image({
       src={image.src}
     />
   );
-}
-
-/** A clip of ours. `poster` is a finished address (`pictureUrl`). */
-export function Video({ src, ...rest }: Omit<ComponentProps<"video">, "src"> & { src: string }) {
-  return <video {...rest} src={videoUrl(src) || undefined} />;
 }

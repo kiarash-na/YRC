@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/media";
+import { Image } from "@/components/imagekit";
 
 const images = [
   {
@@ -71,6 +71,7 @@ const LivedJourney = ({ className, media }: LivedJourneyProps) => {
                 alt={tiles[0].alt}
                 fill
                 sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+                queryParameters={tiles[0].updatedAt ? { updatedAt: tiles[0].updatedAt } : undefined}
                 className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
               />
             </div>
@@ -85,6 +86,7 @@ const LivedJourney = ({ className, media }: LivedJourneyProps) => {
                 alt={tiles[1].alt}
                 fill
                 sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+                queryParameters={tiles[1].updatedAt ? { updatedAt: tiles[1].updatedAt } : undefined}
                 className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
               />
             </div>

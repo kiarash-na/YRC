@@ -7,10 +7,8 @@ import * as db from "@/db/studio";
 import type { DesignRow } from "@/db/studio";
 import { dbErrorMessage, orElse } from "@/lib/action-result";
 import { isE2ERequest } from "@/lib/e2e";
-import { designUrl } from "@/lib/media";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
 import { fileUploads, MediaLibraryError, uploadFile } from "@/lib/media-library";
-import { SITE_URL } from "@/lib/site";
 import { renderDesignPng } from "@/lib/studio/render";
 import { designFileName, normalizeSpec, SpecError, type DesignSpec } from "@/lib/studio/spec";
 
@@ -126,15 +124,18 @@ export async function saveDesign(
   const png = await renderDesignPng(spec);
   let path: string;
   try {
-    ({ path } = await uploadFile(png, designFileName(spec), `${MEDIA_FOLDERS.studio}/${new Date().toISOString().slice(0, 7)}`));
+    ({ path } = await uploadFile(png, designFileName(spec), `${MEDIA_FOLDERS.studio}/${new Date().toISOString().slice(0, 7)}`, {
+      tags: ["studio", spec.template, spec.format],
+    }));
   } catch (error) {
     if (error instanceof MediaLibraryError) throw new DesignError(error.message);
     throw error;
   }
-  // A photo dropped in the Agent chat gets its place among the design photos.
+  // A photo dropped in the Agent chat moves out of the uploads folder now
+  // that it's used (after the render, so the render never misses it).
   if (spec.photo) {
-    const filed = await fileUploads({ cover: spec.photo }, `${MEDIA_FOLDERS.studio}/photos`);
-    if (typeof filed.fields.cover === "string") spec = { ...spec, photo: filed.fields.cover };
+    const { fields } = await fileUploads({ cover: spec.photo }, `${MEDIA_FOLDERS.studio}/photos`);
+    if (typeof fields.cover === "string") spec = { ...spec, photo: fields.cover };
   }
   let saved: DesignRow;
   try {
@@ -186,4 +187,7 @@ export async function markPosted(id: string, mediaId: string): Promise<void> {
 }
 
 /** A design's image as Instagram wants it: a public JPEG URL. */
-export const designJpegUrl = (imagePath: string): string => new URL(designUrl(imagePath, "jpeg"), SITE_URL).href;
+export function designJpegUrl(imagePath: string): string {
+  const endpoint = (process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT ?? "").replace(/\/+$/, "");
+  return `${endpoint}${encodeURI(imagePath)}?tr=f-jpg,q-90`;
+}

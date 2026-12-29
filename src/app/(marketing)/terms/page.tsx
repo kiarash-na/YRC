@@ -10,6 +10,9 @@
  *   [Postcode and city]        postal address line 2
  *   [Email address]            contact + privacy requests (a mailto: link once real)
  *   [Phone]                    optional: "" drops the line
+ * And in RETENTION / IMAGEKIT_REGION below (privacy policy):
+ *   [period from ImageKit's data processing agreement]
+ *   [storage region]               where ImageKit stores our media
  *
  * When the text changes, update LAST_UPDATED. Keep the privacy section in
  * step with the code: new services, cookies or data → a line here.
@@ -35,7 +38,7 @@ import {
 import { LegalToc } from "@/components/legal-toc";
 import { Reveal } from "@/components/reveal";
 import { getContentBlock } from "@/lib/content-blocks";
-import { shareUrl } from "@/lib/media";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 
 /** The owner's facts show up at the latest this long after they are entered. */
 export const revalidate = 900;
@@ -61,22 +64,26 @@ async function readContact(): Promise<Contact> {
   return { street: fact("street"), city: fact("city"), email: fact("email"), phone: fact("phone") };
 }
 
-/** How long each provider keeps its logs. */
+/**
+ * How long each provider keeps its logs, to confirm with the provider (plan
+ * settings or data processing agreement). In brackets: still to confirm.
+ */
 const RETENTION = {
   /** The most Cloudflare offers for Workers Logs. */
   cloudflareLogs: "at most 7 days",
+  imagekitLogs: "[period from ImageKit's data processing agreement]",
   /** resend.com/pricing ("Data retention") and resend.com/security/gdpr (backups). */
   resendLogs: "30 days, and up to 7 more days in backups",
 };
 
 /**
- * The copies from before the move to Cloudflare. By this day they are deleted at
- * Supabase and in the R2 archive. MEDIA is the same for the photos and videos at
- * ImageKit: no day is promised (null) until the owner has confirmed one. Once
- * copies are deleted, their item below goes out of the text.
+ * The copy from before the move to Cloudflare. By this day it is deleted at
+ * Supabase and in the R2 archive; then the item below goes out of the text.
  */
-const FORMER_COPIES_GONE_BY = "31 January 2027";
-const FORMER_MEDIA_GONE_BY: string | null = null;
+const FORMER_DATABASE_GONE_BY = "31 January 2027";
+
+/** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
+const IMAGEKIT_REGION = "[storage region]";
 
 const LAST_UPDATED = { iso: "2026-12-29", label: "29 December 2026" };
 
@@ -96,14 +103,16 @@ export const metadata: Metadata = {
     url: "/terms",
     title: TITLE,
     description: DESCRIPTION,
-    images: [
-      {
-        url: shareUrl("/YRC/Community/photo_5877443723178741686_w.jpg"),
-        width: 1200,
-        height: 630,
-        alt: "YRC runners on a group run",
-      },
-    ],
+    images: IMAGEKIT_URL_ENDPOINT
+      ? [
+          {
+            url: `${IMAGEKIT_URL_ENDPOINT}/YRC/Community/photo_5877443723178741686_w.jpg?tr=w-1200,h-630,c-maintain_ratio,fo-auto`,
+            width: 1200,
+            height: 630,
+            alt: "YRC runners on a group run",
+          },
+        ]
+      : undefined,
   },
 };
 
@@ -551,11 +560,11 @@ function Privacy({ contact }: { contact: Contact }) {
       <LegalList>
         <LegalItem>
           <LegalStrong>Cloudflare</LegalStrong> (USA): hosts the website,
-          delivers every page, photo and video, keeps the server logs, runs
+          delivers every page and the member photos, keeps the server logs, runs
           the security checks and the AI models of the admin assistant. It also
           holds our database (member accounts, registrations, check-ins, points
-          and newsletter sign-ups), the photos and videos on this website and
-          the route files; all of these are stored in the EU.
+          and newsletter sign-ups) and the route files; both are stored in the
+          EU.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Strava</LegalStrong> (USA): sign-in with Strava, only if
@@ -563,6 +572,12 @@ function Privacy({ contact }: { contact: Contact }) {
           Strava&apos;s image servers and, for members who turned on Strava
           sync, checks which YRC events they joined on Strava. Your Strava account itself is covered by
           Strava&apos;s own privacy policy.
+        </LegalItem>
+        <LegalItem>
+          <LegalStrong>ImageKit</LegalStrong> (ImageKit Private Ltd., India):
+          stores the photos and videos on this website in {IMAGEKIT_REGION} and
+          delivers them through Amazon Web Services&apos; worldwide network;
+          access logs are processed in the USA.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Resend</LegalStrong> (USA): sends login emails, event
@@ -587,13 +602,16 @@ function Privacy({ contact }: { contact: Contact }) {
         <LegalItem>
           <LegalStrong>Cloudflare</LegalStrong> (USA): the EU-US Data Privacy
           Framework and the standard contractual clauses in its data processing
-          agreement. Our database, photos, videos and route files are stored in the
-          EU; pages, copies of photos and videos on their way to you, security
-          checks and AI requests can be processed elsewhere.
+          agreement. Our database and route files are stored in the EU; pages,
+          security checks and AI requests can be processed elsewhere.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Resend</LegalStrong> (USA): the standard contractual
           clauses in its data processing agreement.
+        </LegalItem>
+        <LegalItem>
+          <LegalStrong>ImageKit</LegalStrong> (India; logs in the USA): the
+          standard contractual clauses in its data processing agreement.
         </LegalItem>
         <LegalItem>
           <LegalStrong>CARTO</LegalStrong> (USA): the standard contractual
@@ -615,18 +633,7 @@ function Privacy({ contact }: { contact: Contact }) {
           website to Cloudflare in December 2026, we kept a copy from before the
           move, in the EU, at our former provider Supabase and at Cloudflare.
           We only use it if something got lost in the move, and delete it by{" "}
-          {FORMER_COPIES_GONE_BY}.
-        </LegalItem>
-        <LegalItem>
-          <LegalStrong>Our former media storage:</LegalStrong> copies of the
-          photos and videos that were on this website before we moved them to
-          Cloudflare stay at our former provider ImageKit (ImageKit
-          Private Ltd., India) until we delete them there
-          {FORMER_MEDIA_GONE_BY && `, by ${FORMER_MEDIA_GONE_BY}`}. Its data processing agreement
-          contains the European Commission&apos;s standard contractual clauses.
-          Nothing on this website loads from ImageKit any more, so it gets no
-          new data about your visits; its access logs from before the move are
-          processed in the USA.
+          {FORMER_DATABASE_GONE_BY}.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;
@@ -640,7 +647,8 @@ function Privacy({ contact }: { contact: Contact }) {
         </LegalItem>
         <LegalItem>
           <LegalStrong>Logs:</LegalStrong> server logs (Cloudflare):{" "}
-          {RETENTION.cloudflareLogs}. Map request logs (CARTO): 30 days, with
+          {RETENTION.cloudflareLogs}. Media delivery logs (ImageKit):{" "}
+          {RETENTION.imagekitLogs}. Map request logs (CARTO): 30 days, with
           shortened IP addresses. Email delivery logs (Resend):{" "}
           {RETENTION.resendLogs}.
         </LegalItem>
@@ -928,13 +936,16 @@ function Cookies() {
 
       <LegalH3>Content from other services</LegalH3>
       <LegalP>
-        Almost everything, photos and videos included, comes from our own
-        server. A few things load from
+        Almost everything comes from our own server. A few things load from
         service providers. Your browser then connects to them directly, so they
         receive your IP address and basic browser information. None of them
         sets cookies on this website.
       </LegalP>
       <LegalList>
+        <LegalItem>
+          <LegalStrong>Photos and videos</LegalStrong> come from ImageKit, on
+          every page. ImageKit delivers them on our behalf.
+        </LegalItem>
         <LegalItem>
           <LegalStrong>Robot check:</LegalStrong> Cloudflare Turnstile, once you
           touch the login form, the newsletter form or the form for your email
@@ -963,7 +974,7 @@ function Cookies() {
         connect you to those sites when you click them.
       </LegalP>
       <LegalBasis>
-        The robot check and route maps: Art. 6(1)(f) GDPR, our
+        Photos, videos, the robot check and route maps: Art. 6(1)(f) GDPR, our
         legitimate interest in a working, protected website with complete event
         information, through providers bound by data processing terms; § 25 (2)
         no. 2 TDDDG as part of the page you opened.

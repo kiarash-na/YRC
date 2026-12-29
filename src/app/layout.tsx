@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { shareUrl } from "@/lib/media";
+import ImageKitProviderWrapper from "@/components/imagekit-provider";
+import { IMAGEKIT_URL_ENDPOINT } from "@/lib/imagekit";
 import { WATCH_FILES } from "@/lib/missing-files";
 import { IS_PRODUCTION_SITE, SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -34,14 +35,16 @@ export const metadata: Metadata = {
     type: "website",
     title: "YRC — Yas Rise Community",
     description: DESCRIPTION,
-    images: [
-      {
-        url: shareUrl("/YRC/Community/photo_5877443723178741686_w.jpg"),
-        width: 1200,
-        height: 630,
-        alt: "YRC runners on a group run",
-      },
-    ],
+    images: IMAGEKIT_URL_ENDPOINT
+      ? [
+          {
+            url: `${IMAGEKIT_URL_ENDPOINT}/YRC/Community/photo_5877443723178741686_w.jpg?tr=w-1200,h-630,c-maintain_ratio,fo-auto`,
+            width: 1200,
+            height: 630,
+            alt: "YRC runners on a group run",
+          },
+        ]
+      : undefined,
   },
   twitter: { card: "summary_large_image" },
   robots: IS_PRODUCTION_SITE ? undefined : { index: false, follow: false },
@@ -52,7 +55,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${poppins.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         <script dangerouslySetInnerHTML={{ __html: WATCH_FILES }} />
-        {children}
+        <ImageKitProviderWrapper>{children}</ImageKitProviderWrapper>
       </body>
     </html>
   );

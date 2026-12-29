@@ -18,6 +18,8 @@
   "dependencies": {
     "@ai-sdk/provider": "4.0.40",
     "@base-ui/react": "^1.9.0",
+    "@imagekit/javascript": "5.5.1",
+    "@imagekit/next": "^2.1.6",
     "@vinext/cloudflare": "1.5.1",
     "agents": "^0.38.1",
     "ai": "7.0.188",
@@ -26,6 +28,7 @@
     "cn": "^0.5.2",
     "embla-carousel-react": "^8.6.0",
     "hast-util-to-jsx-runtime": "2.3.7",
+    "imagekit-media-library-widget": "2.5.0",
     "jose": "6.3.1",
     "lucide-react": "^1.87.0",
     "mammoth": "^1.13.1",

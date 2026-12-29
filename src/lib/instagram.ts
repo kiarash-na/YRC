@@ -20,7 +20,7 @@ import { SITE_URL } from "@/lib/site";
  *   no cookie is needed.
  * - Refresh: the daily job (worker/jobs.ts) renews the token once
  *   it is a week old (Instagram allows that after 24 hours).
- * - Publish: a JPEG URL (/media/design-jpeg/…) → media container → wait until FINISHED →
+ * - Publish: a JPEG URL (ImageKit) → media container → wait until FINISHED →
  *   media_publish. Feed images must be 4:5 to 1.91:1, so story-format
  *   designs go out as stories only.
  * - Meta's deauthorize and data-deletion callbacks (/api/instagram/…) drop

@@ -19,6 +19,6 @@ CI (`.github/workflows/ci.yml`) runs lint, docs links, typecheck, unit tests and
 ## Rules
 
 - New pure logic gets a unit test. New SQL in `src/db/` and every new migration get one in `tests/db/`. New public pages get a line in `e2e/smoke.spec.ts`.
-- No test has a key or reaches a real service: Strava, Resend and the AI are answered inside the tests. Uploads go into a local bucket; the local stand-in for Cloudflare Images ignores quality, blur and the automatic focus and reads no HEIC.
+- No test has a key or reaches a real service: Strava, Resend, ImageKit and the AI are answered inside the tests.
 - Test mode (`YRC_E2E` + `YRC_E2E_SECRET`, `src/lib/e2e.ts`) gives the Agent a scripted model and invented mailboxes. A published build can't switch it on: only a build with `LOCAL_APP=1` contains it. **Never set it on a deployment.**
 - The test pages `/test` and `/test/outbox` (`worker/test-tools.ts`) exist in every build except `main`'s, and need Cloudflare's login when published.

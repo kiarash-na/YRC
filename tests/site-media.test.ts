@@ -20,7 +20,7 @@ describe("site media slots", () => {
     expect(normalizeSlotItems(gallery, [{ src: "/a.jpg", alt: "" }])).toBeNull(); // below min 3
   });
 
-  it("rejects paths outside the library and cleans fields", () => {
+  it("rejects non-ImageKit paths and cleans fields", () => {
     const hero = slot("events.hero");
     expect(normalizeSlotItems(hero, [{ src: "https://evil.example/x.jpg", alt: "x" }])).toBeNull();
     expect(normalizeSlotItems(hero, [{ src: "/YRC/A B/x.jpg", alt: "  Hi  ", onerror: "x", width: 99999 }])).toEqual([

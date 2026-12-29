@@ -3,13 +3,13 @@
 import { useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 
-import { Image, Video } from "@/components/media";
-import { pictureUrl } from "@/lib/media";
+import { buildSrc, Image, Video } from "@/components/imagekit";
+import { IMAGEKIT_URL_ENDPOINT, ORIGINAL_VIDEO } from "@/lib/imagekit";
 import { useAmbientPlayback } from "@/lib/use-ambient-playback";
 import { cn } from "@/lib/utils";
 
 interface AmbientVideoProps {
-  /** Library path of the clip (muted, looping, decorative). */
+  /** ImageKit path of the clip (muted, looping, decorative). */
   src: string;
   /** Still shown until the clip plays, and instead of it when it can't. */
   poster: { src: string; alt: string; updatedAt?: string };
@@ -35,9 +35,13 @@ interface AmbientVideoProps {
 
 /**
  * A static image that comes alive: the poster renders first (normal lazy
- * image, no layout shift), the clip fades in over it once it is
+ * ImageKit image, no layout shift), the clip fades in over it once it is
  * actually playing. Fills its parent — the parent sets size/aspect and must
  * be `relative overflow-hidden`. Playback rules live in useAmbientPlayback.
+ *
+ * Clips are served as originals (ORIGINAL_VIDEO): the account's video
+ * transformation quota is exhausted, which also rules out ik-thumbnail
+ * posters — hence a real image as the poster.
  */
 const AmbientVideo = ({
   src,
@@ -61,6 +65,9 @@ const AmbientVideo = ({
         alt={poster.alt}
         fill
         sizes={sizes}
+        queryParameters={
+          poster.updatedAt ? { updatedAt: poster.updatedAt } : undefined
+        }
         className={cn("object-cover object-center", mediaClassName)}
       />
       {!failed && (
@@ -68,6 +75,7 @@ const AmbientVideo = ({
           <Video
             ref={videoRef}
             src={src}
+            queryParameters={ORIGINAL_VIDEO}
             muted
             loop
             playsInline
@@ -75,7 +83,11 @@ const AmbientVideo = ({
             controls={controls}
             {...(controls
               ? {
-                  poster: pictureUrl(poster.src, 828),
+                  poster: buildSrc({
+                    src: poster.src,
+                    urlEndpoint: IMAGEKIT_URL_ENDPOINT,
+                    transformation: [{ width: 800 }],
+                  }),
                   "aria-label": poster.alt,
                 }
               : { tabIndex: -1, "aria-hidden": true })}

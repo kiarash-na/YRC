@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 /**
  * Helpers for the cookie-notice and third-party specs: every request that
  * leaves the app's origin is answered locally (nothing reaches WhatsApp,
- * Strava or CARTO for real), and the invented events to visit
+ * Strava, CARTO or ImageKit for real), and the invented events to visit
  * (sample-data/0002_events.sql).
  */
 
