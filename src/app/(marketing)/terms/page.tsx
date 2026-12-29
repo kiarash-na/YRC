@@ -62,7 +62,7 @@ const RETENTION = {
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2026-12-19", label: "19 December 2026" };
+const LAST_UPDATED = { iso: "2026-12-29", label: "29 December 2026" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
@@ -539,6 +539,11 @@ function Privacy() {
           event pages your browser asks it how many places are left.
         </LegalItem>
         <LegalItem>
+          <LegalStrong>Cloudflare</LegalStrong> (USA): we are preparing a move
+          to a new host. For this, Cloudflare stores a copy of our
+          members&apos; data for us in the EU.
+        </LegalItem>
+        <LegalItem>
           <LegalStrong>Strava</LegalStrong> (USA): sign-in with Strava, only if
           you use it; our server fetches members&apos; profile photos from
           Strava&apos;s image servers and, for members who turned on Strava
@@ -587,6 +592,11 @@ function Privacy() {
           clauses in its data processing agreement.
         </LegalItem>
         <LegalItem>
+          <LegalStrong>Cloudflare</LegalStrong> (USA): the EU-US Data Privacy
+          Framework and the standard contractual clauses in its data processing
+          agreement.
+        </LegalItem>
+        <LegalItem>
           <LegalStrong>Resend</LegalStrong> (USA): the standard contractual
           clauses in its data processing agreement.
         </LegalItem>
@@ -612,7 +622,8 @@ function Privacy() {
         <LegalItem>
           <LegalStrong>Account, registrations, check-ins and points:</LegalStrong>{" "}
           as long as you have an account. Deleting your account deletes all of
-          it.
+          it; during our move to a new host it can remain in the copy at
+          Cloudflare until 31 January 2027.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;
