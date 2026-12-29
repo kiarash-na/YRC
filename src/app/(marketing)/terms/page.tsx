@@ -71,10 +71,12 @@ const RETENTION = {
 
 /**
  * The copies from before the move to Cloudflare. By this day they are deleted at
- * Supabase, in the R2 archive and at ImageKit; then the two items below go out
- * of the text.
+ * Supabase and in the R2 archive. MEDIA is the same for the photos and videos at
+ * ImageKit: no day is promised (null) until the owner has confirmed one. Once
+ * copies are deleted, their item below goes out of the text.
  */
 const FORMER_COPIES_GONE_BY = "31 January 2027";
+const FORMER_MEDIA_GONE_BY: string | null = null;
 
 const LAST_UPDATED = { iso: "2026-12-29", label: "29 December 2026" };
 
@@ -619,8 +621,8 @@ function Privacy({ contact }: { contact: Contact }) {
           <LegalStrong>Our former media storage:</LegalStrong> copies of the
           photos and videos that were on this website before we moved them to
           Cloudflare stay at our former provider ImageKit (India) until we
-          delete them there, by {FORMER_COPIES_GONE_BY}. Nothing on this
-          website loads from ImageKit any more.
+          delete them there{FORMER_MEDIA_GONE_BY && `, by ${FORMER_MEDIA_GONE_BY}`}. Nothing on
+          this website loads from ImageKit any more.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;

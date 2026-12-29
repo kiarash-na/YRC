@@ -117,5 +117,7 @@ it("shows a fact as it was typed", async () => {
 it("names nobody who no longer gets data, except for the copy from before the move", async () => {
   const [before, item, after] = (await render()).split(/(Our former database:[\s\S]*?<\/li>)/);
   expect(item).toContain("delete it by 31 January 2027");
+  // No day for the copies at ImageKit until the owner has confirmed one.
+  expect(after).toContain("until we delete them there. Nothing on this website loads from ImageKit");
   expect(before + after).not.toMatch(/Vercel|Supabase|Anthropic|DeepSeek|OpenAI/);
 });
