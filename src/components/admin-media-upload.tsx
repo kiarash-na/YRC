@@ -96,7 +96,8 @@ export function useMediaUpload(folder: string, { silentReel = false } = {}) {
       setError(`${file.name} is ${megabytes(file.size)}. Trim it or export it at 1080p, then try again.`);
       return null;
     }
-    const found = await whyShrink(file);
+    // Can't it be looked at (its script didn't load)? Then it goes up as it is, and the server looks.
+    const found = await whyShrink(file).catch(() => null);
     const why = silentReel ? "reel" : found;
     if (!why) return { file, fileName };
     // Can it go up as it is if re-encoding fails? The home page's reel has to play for everyone.

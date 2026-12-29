@@ -279,7 +279,7 @@ function FileButtons({ file, onRemoved }: { file: LibraryFile; onRemoved: () => 
           <AlertDialogHeader>
             <AlertDialogTitle className="break-all">Remove {file.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              It is deleted for good, with every size of it. This can&apos;t be undone. Browsers that have already shown it can keep it for up to a day.
+              It is deleted for good, with every size of it. This can&apos;t be undone. Browsers that have already shown it can keep it for up to a day. A photo or video from before 29 December 2026 also has to be deleted at ImageKit.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

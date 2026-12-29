@@ -7,7 +7,7 @@ import { setSwitch } from "@/db/switches";
 import { pictureSize } from "@/lib/picture-bytes";
 
 import { env, exports } from "../helpers/cloudflare-workers";
-import { addEvent, withDatabase } from "../helpers/db";
+import { addEvent, query, withDatabase } from "../helpers/db";
 import { photo } from "../helpers/pictures";
 
 /** The media library on a real bucket: what goes out, what comes in, what moves. */
@@ -333,6 +333,24 @@ describe("taking a file down", () => {
     expect(await keys("YRC/Events/")).toEqual([]);
   });
 
+  it("names the still of an uploaded clip, also the chat's, and no other clip's", async () => {
+    const store = async (name: string, bytes: Uint8Array, folder: string) => {
+      const { storeUpload } = await import("@/lib/media-library");
+      const body = new Response(bytes as BodyInit).body!;
+      return (await storeUpload(body, bytes.length, name, folder)).path;
+    };
+    const still = await photo(60, 40);
+    for (const name of ["run", "Läufer (1)", "x".repeat(90)]) {
+      const clip = await store(`${name}.mov`, CLIP, "/YRC/Events");
+      const its = [await store(`${name}-poster.jpg`, still, "/YRC/Events"), await store(`${name}-poster.jpg`, still, "/YRC/Agent/Uploads")];
+      const others = [await store(`${name}-2-poster.jpg`, still, "/YRC/Journal"), await store("trail-run-poster.jpg", still, "/YRC/Events")];
+      const said = await remove(clip);
+      for (const path of its) expect(said).toContain(path);
+      for (const path of others) expect(said).not.toContain(path);
+      for (const path of its) expect(await keys(path.slice(1))).toHaveLength(1);
+    }
+  });
+
   it("refuses while it is used: in a box, in a text, as a built-in picture, in the code", async () => {
     const { SITE_MEDIA_SLOTS } = await import("@/lib/site-media");
     const { saveSiteMedia } = await import("@/db/content");
@@ -383,4 +401,16 @@ describe("taking a file down", () => {
     await expect(removeFromLibrary("/YRC/a.jpg")).rejects.toThrow("404");
     expect(await keys("YRC/")).toEqual(["YRC/a.jpg"]);
   });
+});
+
+it("a post shows every photo and clip the library takes", async () => {
+  const highlights = ["/YRC/a.HEIC", "/YRC/b.gif", "/YRC/c.m4v", "/YRC/d.jpg", "/YRC/e.mov"];
+  await query(
+    "INSERT INTO posts (id, slug, title, excerpt, cover, date, author, tags, highlights, body, status) VALUES (?, 'all-kinds', 'All kinds', '', '/YRC/d.jpg', '2026-12-01', 'YRC', '[]', ?, 'x', 'published')",
+    crypto.randomUUID(),
+    JSON.stringify(highlights),
+  );
+  const { getPostSummaries } = await import("@/lib/posts-db");
+  const post = (await getPostSummaries()).find(({ slug }) => slug === "all-kinds");
+  expect(post?.highlights).toEqual(highlights.map((src, i) => ({ src, type: i === 2 || i === 4 ? "video" : "image" })));
 });

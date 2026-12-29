@@ -31,6 +31,8 @@ function folderKey(folder: string): string | null {
   return mediaKey(plain);
 }
 
+const LONGEST_NAME = 80;
+
 /** A name nobody has yet: "IMG 12 (1).HEIC" → "IMG-12-1_k3x9….heic", with the ending of what it really is. */
 function freshName(fileName: string, ext: string): string {
   const base = fileName
@@ -39,7 +41,7 @@ function freshName(fileName: string, ext: string): string {
     .replace(/\p{M}+/gu, "")
     .replace(/[^\w.-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "")
-    .slice(0, 80);
+    .slice(0, LONGEST_NAME);
   return `${base || "file"}_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}.${ext}`;
 }
 
@@ -248,6 +250,20 @@ async function usesOf(as: Admin, key: string): Promise<string[]> {
 }
 
 /**
+ * Whether a file can be a clip's still. The browser sends it as
+ * "<clip>-poster.jpg" and it gets ten characters of its own (freshName):
+ * run_1a….mov and run-poster_9f….jpg.
+ */
+function looksLikeStillOf(clipName: string): (name: string) => boolean {
+  const base = clipName.replace(/\.[^.]*$/, "").replace(/_[0-9a-f]{10}$/, "");
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // "run (1).mov" is stored as run-1, its still as run-1--poster. A long name loses its end.
+  const cut = `${base}-poster`.slice(0, LONGEST_NAME);
+  const pattern = new RegExp(`^(?:${literal(base)}[-.]*-poster|${literal(cut)})(?:_[0-9a-f]{10})?\\.jpe?g$`, "i");
+  return (name) => pattern.test(name);
+}
+
+/**
  * Takes a photo or clip down: the original, its copy for the web, every size
  * and the cached answers. Refused while it is used somewhere. Works with the
  * switch `media_writes` off too: somebody may have asked us to. Returns what to
@@ -265,10 +281,18 @@ export async function removeFile(as: Admin, path: string): Promise<string> {
   const name = key.split("/").pop()!;
   // A photo from the Agent chat lies there and where it was used: the same name and content.
   const copies: string[] = [];
+  // Only named to the admin: two clips can share a name.
+  const stills: string[] = [];
+  const isStill = isClip(key) ? looksLikeStillOf(name) : () => false;
+  const folder = key.slice(0, -name.length);
   let cursor: string | undefined;
   do {
     const page: R2Objects = await env.MEDIA.list({ prefix: "YRC/", cursor });
     copies.push(...page.objects.filter((other) => other.key !== key && other.key.endsWith(`/${name}`) && other.etag === file.etag).map((other) => other.key));
+    for (const { key: other } of page.objects) {
+      const at = other.lastIndexOf("/") + 1;
+      if ((other.slice(0, at) === folder || isAgentUpload(`/${other}`)) && isStill(other.slice(at))) stills.push(other);
+    }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   const gone = [key];
@@ -277,6 +301,7 @@ export async function removeFile(as: Admin, path: string): Promise<string> {
   const still = isClip(key) ? key.replace(/\.[^.]+$/, "-poster.jpg") : null;
   if (still && (await env.MEDIA.head(still))) ((await usesOf(as, still)).length ? left : gone).push(still);
   for (const copy of copies) (isAgentUpload(`/${copy}`) && !(await usesOf(as, copy)).length ? gone : left).push(copy);
+  left.push(...stills.filter((one) => !gone.includes(one) && !left.includes(one)));
 
   for (const one of gone) await removeWithSizes(one);
   const also = left.length ? ` Still there: ${left.map((copy) => `/${copy}`).join(" and ")}. Remove that too if it has to go.` : "";

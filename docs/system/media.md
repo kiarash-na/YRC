@@ -36,15 +36,18 @@
 `/terms` promises it. "Remove" (`removeFile` in `src/lib/media-library.ts`, admins only) asks first and works with `media_writes` off too.
 
 - **Refused while used**: in an event, post, design, box or text (`mediaTexts`, `src/db/content.ts`), as a built-in default of a slot, or in the code (`standsInCode`; `tests/media-in-code.test.ts` keeps that list whole).
-- **Deleted**: `YRC/…`, `web/YRC/…` and the file in every folder of `sizes/`; with a clip its `-poster.jpg`, and the same file in `/YRC/Agent/Uploads`, if unused. Other folders with the same file are named in the answer.
+- **Deleted**: `YRC/…`, `web/YRC/…` and the file in every folder of `sizes/`; the same file in `/YRC/Agent/Uploads` if unused; with an older clip its `<name>-poster.jpg`.
+- **Named in the answer, not deleted**: other folders with the same file, and the still of an uploaded clip. That has ten characters of its own (`run_<a>.mov`, `run-poster_<b>.jpg`), so it is found by the name before them, and two clips can share that.
 - **Cache**: every `/media` answer carries a `Cache-Tag` (the key, percent-encoded). `Media.forget` clears them in one purge; it has to run in that entrypoint, because each has its own cache. A browser that already has the photo can keep it for a day.
-- A saved design is a picture of its own: delete the design as well.
+- A saved design is a picture of its own: delete the design, then remove its PNG in `/YRC/Studio/<yyyy-mm>/` in the library too.
+- **ImageKit**: a file from before 29 December 2026 still answers at its old public address there. Delete it at ImageKit too and clear its cache there.
 
 By hand, if the button can't be used:
 
 1. Take the file off every page that shows it.
-2. In the bucket, delete `YRC/<path>`, `web/YRC/<path>` and `sizes/<size>/YRC/<path>` for every folder under `sizes/`; for a clip also `<name>-poster.jpg` in the same places. Look in `YRC/Agent/Uploads/` for the same name.
-3. Publish the site again: each version starts with an empty cache.
+2. In the bucket, delete `YRC/<path>`, `web/YRC/<path>` and `sizes/<size>/YRC/<path>` for every folder under `sizes/`; for a clip also its still, `<name>-poster.jpg` or `<name>-poster_<ten characters>.jpg`, in the same places. Look in `YRC/Agent/Uploads/` for the same name.
+3. Delete a file from before 29 December 2026 at ImageKit too, and clear its cache there.
+4. Publish the site again: each version starts with an empty cache.
 
 ## Uploads
 

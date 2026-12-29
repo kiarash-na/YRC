@@ -178,6 +178,8 @@ export function AgentChat() {
     setFileError(null);
     media.clearError();
     const problems: string[] = [];
+    // What the upload itself had to say, also about a file that did go up.
+    const notes: string[] = [];
     const added = { documents: 0 };
     for (const [i, file] of files.entries()) {
       setQueue({ done: i, total: files.length, name: file.name });
@@ -225,6 +227,8 @@ export function AgentChat() {
         else problems.push(`${file.name}: ${result.error}`);
       } else if (kind === "media") {
         const result = await media.uploadMedia(file, safeFileName(file.name));
+        const problem = media.lastError();
+        if (problem) notes.push(problem);
         if (!result) problems.push(file.name);
         else {
           const size = result.width && result.height ? { width: result.width, height: result.height } : {};
@@ -241,7 +245,9 @@ export function AgentChat() {
     }
     setQueue(null);
     if (fileRef.current) fileRef.current.value = "";
-    if (problems.length) setFileError(`Not attached: ${problems.join("; ")}`);
+    media.clearError();
+    const failed = problems.length ? [`Not attached: ${problems.join("; ")}`] : [];
+    if (failed.length || notes.length) setFileError([...failed, ...notes].join(" "));
   }
 
   // A file dropped beside the chat (or while it can't take files) would open

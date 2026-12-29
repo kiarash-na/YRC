@@ -36,5 +36,5 @@ All motion is slow, subtle and gated on `prefers-reduced-motion`, except video a
     - Four clips in `/YRC/Home/hf_2026*.mp4`: the 1168×768 golden-hour clip plus three 1920×1080 clips from 2026-12-02.
     - It plays 4 s of each via start/end marks and crossfades them in a loop.
     - The site sends their light copies (H.264, no sound, 0.5 to 1.5 MB each) from `web/` in the bucket. A clip chosen for this box in `/admin/media` is made silent and light in the browser before it goes up (`silentReel`, `reelPlan`).
-  - `/YRC/19538560-uhd_3840_2160_24fps.mp4`: the old hero clip, 4K landscape, about 47 MB, unused.
+  - `/YRC/19538560-uhd_3840_2160_24fps.mp4`: the old hero clip, 4K landscape, about 47 MB, unused; only at ImageKit, not in the bucket.
   - `/YRC/Community/IMG_2483.MP4` and `IMG_2484.MP4`: portrait balance-board drills, 576×1024. Use them in 3:4 / 4:5 slots.

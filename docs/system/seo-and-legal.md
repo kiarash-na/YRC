@@ -20,7 +20,7 @@
   ON CONFLICT (key) DO UPDATE SET items = excluded.items;
   ```
 - The other open facts (`RETENTION`) are constants in the page ([legal placeholders](../backlog/07-legal-placeholders.md)).
-- "Our former database" and "Our former media storage" (How long we keep data) name the copies from before the move and the day they are deleted, `FORMER_COPIES_GONE_BY` and `FORMER_MEDIA_GONE_BY` (ImageKit; `null` promises no day). Take the items out once the copies at Supabase, in the R2 archive and at ImageKit are deleted.
+- "Our former database" and "Our former media storage" (How long we keep data) name the copies from before the move and the day they are deleted, `FORMER_COPIES_GONE_BY` and `FORMER_MEDIA_GONE_BY` (ImageKit; `null` promises no day). Take the items out once the copies at Supabase, in the R2 archive and at ImageKit are deleted. With ImageKit closed, its sentence in the "Remove" dialog (`src/components/admin-media-library.tsx`) and its steps in [taking a file down](media.md#taking-a-file-down) go too.
 - `tests/db/terms.test.ts` guards the sections, the cookie list, the contact facts and that no former service is named elsewhere.
 - Bump `LAST_UPDATED` on every text change.
 - Update the privacy and cookie text whenever a new service, cookie, storage key or kind of personal data is added ([privacy and cookies](privacy-and-cookies.md)).

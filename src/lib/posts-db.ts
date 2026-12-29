@@ -1,10 +1,11 @@
 import { cache } from "react";
 
 import { publishedPost, publishedPosts, type PostRow } from "@/db/content";
-import type {
-  BlogPost,
-  HighlightMedia,
-  PostSummary,
+import {
+  mediaTypeOf,
+  type BlogPost,
+  type HighlightMedia,
+  type PostSummary,
 } from "@/lib/content-shared";
 
 /**
@@ -15,23 +16,8 @@ import type {
  * array, so a page pays for exactly one list query.
  */
 
-const HIGHLIGHT_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
-const HIGHLIGHT_VIDEO_EXTENSIONS = [".mp4", ".mov", ".webm"];
-
 function toHighlightMedia(paths: string[]): HighlightMedia[] | undefined {
-  if (paths.length === 0) return undefined;
-  const media: HighlightMedia[] = [];
-  for (const src of paths) {
-    const extension = src.slice(src.lastIndexOf(".")).toLowerCase();
-    if (HIGHLIGHT_IMAGE_EXTENSIONS.includes(extension)) {
-      media.push({ src, type: "image" });
-    } else if (HIGHLIGHT_VIDEO_EXTENSIONS.includes(extension)) {
-      media.push({ src, type: "video" });
-    } else {
-      console.warn(`Skipping post highlight with unknown extension: ${src}`);
-    }
-  }
-  return media.length > 0 ? media : undefined;
+  return paths.length ? paths.map((src) => ({ src, type: mediaTypeOf(src) })) : undefined;
 }
 
 function toPostItem(row: PostRow): BlogPost {
