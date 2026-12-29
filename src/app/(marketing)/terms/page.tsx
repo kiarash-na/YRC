@@ -85,7 +85,7 @@ const FORMER_DATABASE_GONE_BY = "31 January 2027";
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2027-01-03", label: "3 January 2027" };
+const LAST_UPDATED = { iso: "2026-12-29", label: "29 December 2026" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
@@ -630,7 +630,7 @@ function Privacy({ contact }: { contact: Contact }) {
         </LegalItem>
         <LegalItem>
           <LegalStrong>Our former database:</LegalStrong> when we moved this
-          website to Cloudflare in January 2027, we kept a copy from before the
+          website to Cloudflare in December 2026, we kept a copy from before the
           move, in the EU, at our former provider Supabase and at Cloudflare.
           We only use it if something got lost in the move, and delete it by{" "}
           {FORMER_DATABASE_GONE_BY}.

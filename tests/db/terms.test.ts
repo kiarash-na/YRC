@@ -53,7 +53,7 @@ describe("legal page", () => {
 
   it("names the responsible person, the update date and every placeholder", () => {
     expect(html).toContain("Kambiz Shojaei");
-    expect(html).toContain('Last updated: <time dateTime="2027-01-03">3 January 2027</time>');
+    expect(html).toContain('Last updated: <time dateTime="2026-12-29">29 December 2026</time>');
     for (const placeholder of PLACEHOLDERS) expect(html).toContain(placeholder);
     // No mailto: while the email is still a placeholder.
     expect(html).not.toContain("mailto:[");
