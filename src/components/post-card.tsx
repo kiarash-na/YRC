@@ -3,7 +3,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { Badge } from "@/components/ui/badge";
 import { formatDate, type PostSummary } from "@/lib/content-shared";
 

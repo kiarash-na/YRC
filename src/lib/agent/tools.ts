@@ -52,7 +52,7 @@ import { loopToolOf } from "@/lib/agent/bind";
 import { contentTools } from "@/lib/agent/tools-content";
 import { mailTools } from "@/lib/agent/tools-mail";
 import { eventFolder } from "@/lib/media-folders";
-import { fileUploads } from "@/lib/media-library";
+import { fileUploads, removeMoved } from "@/lib/media-library";
 
 export { ToolInputError };
 
@@ -248,9 +248,9 @@ const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type:
 const GALLERY_ITEM = {
   type: "object",
   properties: {
-    src: { type: "string", description: "ImageKit path of the photo or video, e.g. /YRC/Events/IMG_1.jpg" },
+    src: { type: "string", description: "Media library path of the photo or video, e.g. /YRC/Events/IMG_1.jpg" },
     type: { type: "string", enum: ["image", "video"] },
-    poster: { type: "string", description: "Videos: ImageKit path of a still (the poster from the attachment list)" },
+    poster: { type: "string", description: "Videos: media library path of a still (the poster from the attachment list)" },
     alt: { type: "string", description: "Short description for screen readers" },
   },
   required: ["src"],
@@ -267,7 +267,7 @@ const EVENT_FIELD_SCHEMA = {
   excerpt: { type: "string", description: "Tagline: one sentence (under 160 characters) for cards and under the title" },
   cover: {
     type: "string",
-    description: "ImageKit path of a photo (not a video), e.g. /YRC/Events/IMG_1.jpg. Prefer a landscape shot.",
+    description: "Media library path of a photo (not a video), e.g. /YRC/Events/IMG_1.jpg. Prefer a landscape shot.",
   },
   event_date: { type: "string", description: "YYYY-MM-DD (Europe/Berlin)" },
   end_date: nullable("string", { description: "YYYY-MM-DD, only for multi-day events" }),
@@ -365,7 +365,7 @@ async function assertNewSeries(slug: string) {
   }
 }
 
-/** Refuses cover/gallery paths that don't exist on ImageKit (made-up or mistyped). */
+/** Refuses cover/gallery paths that aren't in the media library (made-up or mistyped). */
 async function assertMediaExists(cover: unknown, gallery: readonly EventMedia[] = []) {
   const paths = [
     ...(typeof cover === "string" ? [cover] : []),
@@ -374,7 +374,7 @@ async function assertMediaExists(cover: unknown, gallery: readonly EventMedia[] 
   const missing = await missingMedia(paths);
   if (missing.length) {
     throw new ToolInputError(
-      `Not found on ImageKit: ${missing.join(", ")}. Use only paths from the attached files or from get_event; never make one up.`,
+      `Not found in the media library: ${missing.join(", ")}. Use only paths from the attached files or from get_event; never make one up.`,
     );
   }
 }
@@ -663,6 +663,7 @@ const tools: AgentTool[] = [
       const lastDay = (fields.end_date as string | null | undefined) ?? (fields.event_date as string);
       const row = { body: "", ...fields, ...columns, is_past: lastDay < berlinToday() };
       const created = await tried("create_event", createEvent(ctx.admin, row), EVENT_DB_ERRORS);
+      await removeMoved(filed.moved);
       if (fields.recurrence === "weekly") await openWeeklyDates(ctx.admin);
       revalidateEventPaths(created.slug);
       return {
@@ -740,6 +741,7 @@ const tools: AgentTool[] = [
       const write = filed.fields;
       const changed = { ...write, ...(plan.isPast === undefined ? {} : { is_past: plan.isPast }) };
       const { promoted } = await tried("update_event", updateEvent(ctx.admin, row.id, changed), EVENT_DB_ERRORS);
+      await removeMoved(filed.moved);
       const following = plan.following.length ? await applyToFollowingWeeks(ctx.admin, row.id, Object.keys(write)) : [];
       if (write.recurrence === "weekly") await openWeeklyDates(ctx.admin);
       // More spots → the waitlist moves up, on the later weeks too when

@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 export interface ReelClip {
-  /** ImageKit path of the clip. */
+  /** Library path of the clip. */
   src: string;
   /** Seconds into the file where this clip's part starts. */
   start: number;
   /** Seconds into the file where it hands over to the next clip (Infinity = at its end). */
   end: number;
-  updatedAt?: string;
 }
 
 /**

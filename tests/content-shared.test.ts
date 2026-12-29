@@ -67,7 +67,7 @@ describe("normalizeEventGallery (edge cases)", () => {
     expect(normalizeEventGallery([{ src: "/still.png", type: "<script>" }])[0].type).toBe("image");
   });
 
-  it("only keeps a poster that is an ImageKit path, and drops blank alts", () => {
+  it("only keeps a poster that is a library path, and drops blank alts", () => {
     expect(normalizeEventGallery([{ src: "/a.mov", poster: "https://evil.example/p.jpg", alt: "   " }])).toEqual([
       { src: "/a.mov", type: "video" },
     ]);

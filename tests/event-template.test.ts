@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { EventDetailsBody, EventOverviewText } from "@/components/event-body";
 import { stripMdxComments } from "@/components/mdx";
@@ -11,9 +11,6 @@ import { mediaTypeOf, normalizeEventGallery } from "@/lib/content-shared";
  * normalizer shared by the DB loader, admin form and Agent.
  */
 
-// The shared MDX map renders images through ImageKit (next/image) — not
-// needed for these bodies and not loadable outside Next.
-vi.mock("@/components/imagekit", () => ({ Image: () => null, Video: () => null, buildSrc: () => "" }));
 
 const render = async (source: string) => renderToStaticMarkup(await EventDetailsBody({ source }));
 

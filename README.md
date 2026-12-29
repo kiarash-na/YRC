@@ -2,7 +2,7 @@
 
 The website of Yas Rise, a running community: https://yasrise.run. It has a public site (events, weekly runs, journal, community), a member area (Strava or email login, registration, check-in, points) and an admin panel to run events from a phone.
 
-Built with Next.js 16 (App Router), Supabase, ImageKit and Resend, and deployed on Vercel from `main`.
+Built with Next.js 16 (App Router) and Resend, and running in one Cloudflare Worker (D1, R2, Images), published from `main`.
 
 ## Run it
 

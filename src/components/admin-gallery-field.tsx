@@ -3,8 +3,8 @@
 import { ArrowLeft, ArrowRight, Film, ImagePlus, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { useImageKitUpload } from "@/components/admin-media-upload";
-import { Image } from "@/components/imagekit";
+import { useMediaUpload } from "@/components/admin-media-upload";
+import { Image } from "@/components/media";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { normalizeEventGallery, type EventMedia } from "@/lib/content-shared";
@@ -13,7 +13,7 @@ interface GalleryFieldProps {
   /** Form field that receives the list as JSON (default "gallery"). */
   name?: string;
   defaultValue?: unknown;
-  /** ImageKit folder new uploads go into. */
+  /** Library folder new uploads go into. */
   folder: string;
 }
 
@@ -32,8 +32,8 @@ function Thumb({ item }: { item: EventMedia }) {
 }
 
 /**
- * Event gallery editor: upload photos/videos straight to ImageKit (videos
- * get a poster frame captured in the browser), or add existing ImageKit
+ * Event gallery editor: upload photos/videos to the media library (videos
+ * get a poster frame captured in the browser), or add existing library
  * paths; reorder, caption and remove. Posts the list as JSON in one hidden
  * field — the server normalizes it again (normalizeEventGallery).
  */
@@ -45,7 +45,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
   const [path, setPath] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const { uploadMedia, progress, stage, error } = useImageKitUpload(folder);
+  const { uploadMedia, progress, stage, error } = useMediaUpload(folder);
 
   const update = (index: number, patch: Partial<EventMedia>) =>
     setItems((list) => list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -80,7 +80,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
   function addPath() {
     const [item] = normalizeEventGallery([{ src: path }]);
     if (!item) {
-      setMessage("Paste an ImageKit path that starts with /, e.g. /YRC/Events/…/IMG_1.jpg");
+      setMessage("Paste a library path that starts with /, e.g. /YRC/Events/…/IMG_1.jpg");
       return;
     }
     setItems((list) => [...list, item]);
@@ -181,7 +181,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
         </Button>
         <div className="flex flex-1 gap-2">
           <label htmlFor={pathId} className="sr-only">
-            ImageKit path to add
+            Library path to add
           </label>
           <Input
             id={pathId}

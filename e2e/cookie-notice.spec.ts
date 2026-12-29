@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { isMissingClip } from "./fixtures";
 import { findEvents, stubThirdParties, type EventsToVisit } from "./third-parties";
 
 /**
@@ -22,7 +23,7 @@ test.beforeEach(async ({ page, baseURL }) => {
   await stubThirdParties(page, new URL(baseURL!).origin);
   consoleErrors = [];
   page.on("console", (msg) => {
-    if (msg.type() === "error" && !/WebGL/i.test(msg.text())) consoleErrors.push(msg.text());
+    if (msg.type() === "error" && !/WebGL/i.test(msg.text()) && !isMissingClip(msg)) consoleErrors.push(msg.text());
   });
   page.on("pageerror", (error) => consoleErrors.push(error.message));
 });

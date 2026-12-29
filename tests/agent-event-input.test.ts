@@ -11,13 +11,13 @@ import {
   normalizeEventInput,
   normalizeTime,
   slugify,
-  toImageKitPath,
+  toMediaPath,
   updateChangesOf,
   validDate,
 } from "@/lib/agent/event-input";
 import { eventDateLabel } from "@/lib/agent/event-preview";
 import { agentInstructions } from "@/lib/agent/instructions";
-import { cachedLoader, imageUrl, withImageParts } from "@/lib/agent/vision";
+import { cachedLoader, withImageParts } from "@/lib/agent/vision";
 import { BODY_TEMPLATE } from "@/lib/event-template";
 
 /**
@@ -61,18 +61,17 @@ describe("normalizeTime", () => {
   it.each(["24:00", "7", "13:00 pm", "07:60", "morning", ""])("refuses %j", (input) => expect(normalizeTime(input)).toBeNull());
 });
 
-describe("toImageKitPath", () => {
-  const endpoint = "https://ik.imagekit.io/yrc";
+describe("toMediaPath", () => {
   it.each([
     ["/YRC/Events/a.jpg", "/YRC/Events/a.jpg"],
-    ["https://ik.imagekit.io/yrc/YRC/Events/a.jpg", "/YRC/Events/a.jpg"],
-    ["https://ik.imagekit.io/yrc/YRC/Events/a.jpg?tr=w-400", "/YRC/Events/a.jpg"],
-    ["https://ik.imagekit.io/other/YRC/a.jpg", "/YRC/a.jpg"],
+    ["https://yasrise.run/media/w828/YRC/Events/a.jpg", "/YRC/Events/a.jpg"],
+    ["/media/w828-4x5/YRC/Events/a.jpg?x=1", "/YRC/Events/a.jpg"],
+    ["http://localhost:3000/media/video/YRC/a.jpg", "/YRC/a.jpg"],
     ["/YRC/Events/clip one.mov", "/YRC/Events/clip%20one.mov"],
-  ])("%s → %s", (input, expected) => expect(toImageKitPath(input, endpoint)).toBe(expected));
+  ])("%s → %s", (input, expected) => expect(toMediaPath(input)).toBe(expected));
 
   it.each(["https://example.com/a.jpg", "YRC/a.jpg", "//evil.example/a.jpg", "  "])("refuses %j", (input) =>
-    expect(toImageKitPath(input, endpoint)).toBeNull(),
+    expect(toMediaPath(input)).toBeNull(),
   );
 });
 
@@ -125,7 +124,7 @@ describe("normalizeEventInput (create)", () => {
     const { fields } = create({
       category: "Long run",
       slug: "Sunday Long Run 20270110",
-      cover: "https://ik.imagekit.io/yrc/YRC/Events/IMG_1.jpg?tr=w-800",
+      cover: "https://yasrise.run/media/w640/YRC/Events/IMG_1.jpg",
       start_time: "7:45:00",
       duration_minutes: "90",
       distance_km: "21,1",
@@ -166,7 +165,7 @@ describe("normalizeEventInput (create)", () => {
     [{ event_date: "2027-02-30" }, /event_date" must be a date as YYYY-MM-DD/],
     [{ event_date: "next Saturday" }, /event_date" must be a date/],
     [{ end_date: "2027-01-09" }, /end_date can't be before event_date/],
-    [{ cover: "https://example.com/x.jpg" }, /"cover" must be an ImageKit image path/],
+    [{ cover: "https://example.com/x.jpg" }, /"cover" must be a media library path of an image/],
     [{ cover: "/YRC/Events/clip.mov" }, /"cover" must be a photo, not a video/],
     [{ slug: "sunday--run" }, /may only contain a-z, 0-9 and single dashes/],
     [{ slug: "läuft!" }, /e\.g\. "lauft"/],
@@ -191,7 +190,7 @@ describe("normalizeEventInput (create)", () => {
     const { fields } = create({
       gallery: [
         "/YRC/Events/a.jpg",
-        { src: "https://ik.imagekit.io/yrc/YRC/Events/b.MOV", poster: "/YRC/Events/b-poster.jpg", alt: "  Hill reps " },
+        { src: "https://yasrise.run/media/video/YRC/Events/b.MOV", poster: "/YRC/Events/b-poster.jpg", alt: "  Hill reps " },
         { src: "/YRC/Events/c.jpg", type: "image", extra: "dropped" },
       ],
     });
@@ -227,7 +226,7 @@ describe("normalizeEventInput (update) and its helpers", () => {
 
   it("edits the gallery in place", () => {
     const input = normalizeEventInput(
-      { add_to_gallery: [{ src: "/YRC/n.jpg" }], remove_from_gallery: ["/YRC/a.jpg", { src: "https://ik.imagekit.io/yrc/YRC/b.jpg" }] },
+      { add_to_gallery: [{ src: "/YRC/n.jpg" }], remove_from_gallery: ["/YRC/a.jpg", { src: "https://yasrise.run/media/w128/YRC/b.jpg" }] },
       "update",
     );
     expect(input.galleryAdd).toEqual([{ src: "/YRC/n.jpg", type: "image" }]);
@@ -386,7 +385,7 @@ Attached files:
     expect(parseMessage("Attached files: none")).toEqual({ text: "Attached files: none", attachments: [] });
   });
 
-  it("makes file names safe for ImageKit and URLs", () => {
+  it("makes file names safe for the library and URLs", () => {
     expect(safeFileName("IMG 12 (1).HEIC")).toBe("IMG-12-1.HEIC");
     expect(safeFileName("Läufer Foto.jpg")).toBe("Laufer-Foto.jpg");
     expect(safeFileName("((()))")).toBe("file");
@@ -395,12 +394,10 @@ Attached files:
 });
 
 describe("withImageParts", () => {
-  const endpoint = "https://ik.imagekit.io/yrc/";
   const msg = (text: string) => ({ role: "user" as const, content: text });
   const bytes = new Uint8Array([1, 2, 3]);
-  const transform = "?tr=w-1568,h-1568,c-at_max,f-jpg,q-80";
 
-  it("adds each listed photo and video poster after a line naming it, fetched resized as JPEG", async () => {
+  it("adds each listed photo and video poster after a line naming it", async () => {
     const content = composeMessage("flyer and photos", [
       { kind: "image", path: "/YRC/Events/flyer.HEIC" },
       { kind: "video", path: "/YRC/Events/c.mp4", poster: "/YRC/Events/c-poster.jpg" },
@@ -408,10 +405,10 @@ describe("withImageParts", () => {
       { kind: "route", path: "routes/00000000-0000-4000-8000-000000000001.gpx" },
     ]);
     const load = vi.fn(async () => bytes);
-    const [out] = await withImageParts([msg(content)], { endpoint, load });
+    const [out] = await withImageParts([msg(content)], { load });
     expect(load.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
-      `https://ik.imagekit.io/yrc/YRC/Events/flyer.HEIC${transform}`,
-      `https://ik.imagekit.io/yrc/YRC/Events/c-poster.jpg${transform}`,
+      "/YRC/Events/flyer.HEIC",
+      "/YRC/Events/c-poster.jpg",
     ]);
     expect(out).toEqual({
       role: "user",
@@ -431,30 +428,25 @@ describe("withImageParts", () => {
       { kind: "image", path: "/YRC/ok.jpg" },
     ]);
     const load = async (url: string) => (url.includes("gone") ? null : bytes);
-    const [out] = await withImageParts([msg(content)], { endpoint, load });
+    const [out] = await withImageParts([msg(content)], { load });
     const parts = (out.content as { type: string; text?: string }[]).slice(1);
     expect(parts.map((p) => p.type)).toEqual(["text", "text", "file"]);
     expect(parts[0].text).toBe("Image /YRC/gone.jpg: (could not be loaded, so you can't see it)");
   });
 
-  it("sends only the newest pictures (and says how many it left out), leaves other messages and an unset endpoint alone", async () => {
+  it("sends only the newest pictures (and says how many it left out), leaves other messages alone", async () => {
     const photos = (n: number, prefix: string) =>
       composeMessage(prefix, Array.from({ length: n }, (_, i) => ({ kind: "image" as const, path: `/${prefix}${i}.jpg` })));
     const history = [msg(photos(3, "old")), { role: "assistant" as const, content: "ok" }, msg(photos(2, "new"))];
     const load = async () => bytes;
-    const out = await withImageParts(history, { endpoint, max: 4, load });
+    const out = await withImageParts(history, { max: 4, load });
     const files = (m: (typeof out)[number]) => (Array.isArray(m.content) ? m.content.filter((p) => p.type === "file").length : 0);
     expect(out.map(files)).toEqual([2, 0, 2]);
     expect(JSON.stringify(out[0])).toContain("1 more attached pictures are not shown to you");
     expect(out[1]).toBe(history[1]);
-    expect(await withImageParts(history, { endpoint: "", load })).toEqual(history);
-    expect(await withImageParts([msg("no files")], { endpoint, load })).toEqual([msg("no files")]);
+    expect(await withImageParts([msg("no files")], { load })).toEqual([msg("no files")]);
   });
 
-  it("escapes spaces, ? and # in a hand-typed path, keeps %20 as it is", () => {
-    expect(imageUrl(endpoint, "/YRC/My Run/a?b#c.jpg")).toBe(`https://ik.imagekit.io/yrc/YRC/My%20Run/a%3Fb%23c.jpg${transform}`);
-    expect(imageUrl(endpoint, "/YRC/My%20Run/a.jpg")).toBe(`https://ik.imagekit.io/yrc/YRC/My%20Run/a.jpg${transform}`);
-  });
 
   it("cachedLoader fetches each URL once per turn", async () => {
     const load = vi.fn(async () => bytes);

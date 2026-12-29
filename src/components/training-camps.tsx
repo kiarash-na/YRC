@@ -3,7 +3,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { slotDefaults, withMedia, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { JOIN_YRC_HREF } from "@/components/join-yrc-button";
 import { Reveal } from "@/components/reveal";
 
@@ -99,7 +99,6 @@ const TrainingCamps = ({ className, media }: TrainingCampsProps) => {
                         ? "(min-width: 1024px) 66vw, 100vw"
                         : "(min-width: 1024px) 33vw, 100vw"
                     }
-                    queryParameters={camp.image.updatedAt ? { updatedAt: camp.image.updatedAt } : undefined}
                     className="object-cover object-center transition-transform duration-700 group-hover:scale-105"
                   />
                 </div>

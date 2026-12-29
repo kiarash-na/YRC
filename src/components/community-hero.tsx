@@ -2,9 +2,9 @@
 
 import { cn } from "@/lib/utils";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
-import { lqip } from "@/lib/imagekit";
+import { blurUrl } from "@/lib/media";
 
 
 interface CommunityHeroProps {
@@ -42,11 +42,8 @@ const CommunityHero = ({ className, media }: CommunityHeroProps) => {
             priority
             sizes="(min-width: 1280px) 1280px, 100vw"
             className="yrc-drift object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
-            queryParameters={
-              heroImage.updatedAt ? { updatedAt: heroImage.updatedAt } : undefined
-            }
             style={{
-              backgroundImage: `url(${lqip(heroImage.src, heroImage.updatedAt)})`,
+              backgroundImage: `url(${blurUrl(heroImage.src)})`,
               backgroundSize: "cover",
               backgroundPosition: "center",
             }}

@@ -4,9 +4,9 @@ import { Pause, Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { Image, Video } from "@/components/imagekit";
+import { Image, Video } from "@/components/media";
 import type { EventMedia } from "@/lib/content-shared";
-import { lqip, ORIGINAL_VIDEO } from "@/lib/imagekit";
+import { blurUrl } from "@/lib/media";
 import { cn } from "@/lib/utils";
 
 interface EventSlideshowProps {
@@ -98,7 +98,7 @@ export function EventSlideshow({ items, alt, interval = 3000, sizes, href, class
     const visible = i === index;
     const fade = cn("transition-opacity duration-1000 ease-out", visible ? "opacity-100" : "opacity-0");
     if (item.type === "video") {
-      const backdrop = item.poster ? lqip(item.poster) : "";
+      const backdrop = item.poster ? blurUrl(item.poster) : "";
       return (
         <div key={item.src} className={cn("absolute inset-0 bg-neutral-950", fade)}>
           {backdrop && (
@@ -116,7 +116,6 @@ export function EventSlideshow({ items, alt, interval = 3000, sizes, href, class
               videos.current[i] = el;
             }}
             src={item.src}
-            queryParameters={ORIGINAL_VIDEO}
             muted
             playsInline
             loop={count === 1}
@@ -137,7 +136,7 @@ export function EventSlideshow({ items, alt, interval = 3000, sizes, href, class
         fill
         sizes={sizes}
         loading={i === 0 ? undefined : "eager"}
-        transformation={[{ aspectRatio: "4-3", crop: "maintain_ratio", focus: "auto" }]}
+        crop="4x3"
         className={cn("object-cover object-center group-hover:scale-105", fade, "transition-[opacity,scale]")}
       />
     );

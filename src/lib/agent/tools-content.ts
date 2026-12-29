@@ -136,8 +136,8 @@ const POST_FIELDS = {
     description:
       "Markdown (plain Markdown, no HTML or components): short paragraphs, ## headings, lists, **bold**, [links](https://yasrise.run/events/<slug>). Don't repeat the title as a heading.",
   },
-  cover: { type: "string", description: "ImageKit path of the cover photo (from the chat or the event's gallery)" },
-  highlights: { type: "array", items: { type: "string" }, description: "ImageKit paths of photos/clips for the strip under the post" },
+  cover: { type: "string", description: "Media library path of the cover photo (from the chat or the event's gallery)" },
+  highlights: { type: "array", items: { type: "string" }, description: "Media library paths of photos/clips for the strip under the post" },
   tags: { type: "array", items: { type: "string" }, description: "2–4 lowercase tags, e.g. community, long run, trail" },
   date: { type: "string", description: "YYYY-MM-DD; default today" },
   author: { type: "string", description: 'Default "Yas Rise Community"; the admin\'s name only when they say so' },

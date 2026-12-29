@@ -2,14 +2,13 @@
 
 import { cn } from "@/lib/utils";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { slotDefaults } from "@/lib/site-media";
-import { lqip } from "@/lib/imagekit";
+import { blurUrl } from "@/lib/media";
 
 interface Blog52Image {
   src: string;
   alt: string;
-  updatedAt?: string;
 }
 
 interface Blog52Props {
@@ -59,10 +58,9 @@ const Blog52 = (props: Props) => {
               fill
               priority
               sizes="(min-width: 1024px) 1024px, 100vw"
-              queryParameters={image.updatedAt ? { updatedAt: image.updatedAt } : undefined}
               className="yrc-drift object-cover object-center"
               style={{
-                backgroundImage: `url(${lqip(image.src, image.updatedAt)})`,
+                backgroundImage: `url(${blurUrl(image.src)})`,
                 backgroundSize: "cover",
                 backgroundPosition: "center",
               }}

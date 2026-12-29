@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { slotDefaults, type SiteMediaItem } from "@/lib/site-media";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { Reveal } from "@/components/reveal";
 
 interface StoryProps {
@@ -24,10 +24,7 @@ const Story = ({ className, media }: StoryProps) => {
                 alt={portrait.alt}
                 fill
                 sizes="(min-width: 1024px) 42vw, 100vw"
-                queryParameters={portrait.updatedAt ? { updatedAt: portrait.updatedAt } : undefined}
-                transformation={[
-                  { aspectRatio: "3-4", crop: "maintain_ratio", focus: "auto" },
-                ]}
+                crop="3x4"
                 className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
               />
             </div>
@@ -68,10 +65,7 @@ const Story = ({ className, media }: StoryProps) => {
                   alt={landscape.alt}
                   fill
                   sizes="(min-width: 1024px) 58vw, 100vw"
-                  queryParameters={landscape.updatedAt ? { updatedAt: landscape.updatedAt } : undefined}
-                  transformation={[
-                    { aspectRatio: "3-2", crop: "maintain_ratio", focus: "auto" },
-                  ]}
+                  crop="3x2"
                   className="object-cover object-center grayscale transition-[filter] duration-500 hover:filter-none active:filter-none"
                 />
               </div>

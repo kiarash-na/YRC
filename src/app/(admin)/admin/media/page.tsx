@@ -8,7 +8,7 @@ export const metadata = { title: "Media — YRC admin" };
 /**
  * Media manager: every image/video box on the public pages (slots defined in
  * src/lib/site-media.ts), with the admin overrides from `site_media`, plus
- * the ImageKit media library widget.
+ * our media library.
  */
 export default async function AdminMediaPage() {
   await requireAdmin();
@@ -30,7 +30,7 @@ export default async function AdminMediaPage() {
       <div className="flex flex-col gap-2">
         <h1 className="text-h2">Media</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Every photo and video box on the public pages. Pick a replacement from ImageKit (or
+          Every photo and video box on the public pages. Pick a replacement from the library (or
           upload one), give it a short description, and save — the page updates straight away.
           Match the box shape shown under each title so nothing gets awkwardly cropped. Event
           photos are managed on each event instead.

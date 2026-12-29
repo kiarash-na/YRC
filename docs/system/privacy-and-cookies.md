@@ -5,8 +5,7 @@ The public site needs no consent banner, and it must stay that way.
 - **The cookie note** (`src/components/cookie-notice.tsx`) is informational and links to `/terms#cookies`. It is shown only in the marketing layout, at the bottom left, and stores `yrc-cookie-notice` in localStorage.
 - **No third-party script, iframe or asset loads before a user action.**
   - The only exceptions are these processors:
-    - Cloudflare, our host. The "places left" call of event pages goes to our own Worker (`/api/registrations`);
-    - ImageKit;
+    - Cloudflare, our host, photos and videos included. The "places left" call of event pages goes to our own Worker (`/api/registrations`);
     - CARTO: the route-map basemap, mounted when the map comes near. Optional key `NEXT_PUBLIC_CARTO_BASEMAPS_KEY`; keep the attribution.
   - **Cloudflare Turnstile** (the bot check) guards every form that sends a mail to an address somebody types, and the newsletter form. Its script loads only when somebody touches such a form, and it shows itself only when it needs a click (`appearance: "interaction-only"`). The answer is checked on the server.
   - The MapLibre worker is self-hosted from `public/vendor/` (`scripts/vendor-maplibre-worker.mjs`, run by `dev`/`build`; the output is gitignored).

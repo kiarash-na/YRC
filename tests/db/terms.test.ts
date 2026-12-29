@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { LEGAL_LINKS, LEGAL_SECTIONS, legalHref } from "@/components/legal-sections";
 import TermsPage, { metadata } from "@/app/(marketing)/terms/page";
@@ -14,9 +14,6 @@ withDatabase();
  * owner still has to fill in.
  */
 
-// The page's share card reads the ImageKit endpoint (lib/imagekit), which
-// pulls in the ImageKit/next-image components — not loadable outside Next.
-vi.mock("@/components/imagekit", () => ({ Image: () => null, Video: () => null, buildSrc: () => "" }));
 
 const SECTIONS = [
   { id: "legal-notice", heading: "Legal notice" },

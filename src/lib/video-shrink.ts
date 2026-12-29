@@ -1,21 +1,22 @@
 /**
- * Large clips are shrunk in the admin's browser before they go to ImageKit.
+ * What gets smaller in the admin's browser before it goes to the media library.
  *
- * ImageKit's plan for this account takes videos up to 100 MB per upload, and
- * phone clips (4K, or a minute of 1080p) are often bigger: the upload was
- * refused. A clip over SHRINK_ABOVE_BYTES is re-encoded with the browser's
- * own WebCodecs (through mediabunny, loaded only then) to H.264 MP4, at most
- * 1080p, at a bitrate that fits the limit. Smaller files also load faster on
- * the public pages.
+ * A request to our Worker may carry 100 MB, and phone clips (4K, or a minute
+ * of 1080p) are often bigger. A clip over SHRINK_ABOVE_BYTES, one in H.265
+ * (which many browsers don't play) and a WebM (which we can't clean) is
+ * re-encoded with the browser's own WebCodecs (through mediabunny, loaded only
+ * then) to H.264 MP4, at most 1080p, at a bitrate that fits the limit. Smaller
+ * files also load faster on the public pages.
  *
- * `shrinkPlan` is the pure part (unit-tested); `shrinkVideo` runs in the
- * browser only.
+ * The plans are the pure part (unit-tested); the rest runs in the browser only.
  */
 
-/** The most ImageKit takes in one video upload on this account's plan. */
-export const VIDEO_UPLOAD_LIMIT = 100 * 1024 * 1024;
+/** Photos above this are made smaller first: Cloudflare Images reads 20 MB. */
+export const MAX_IMAGE_BYTES = 20_000_000;
+/** The most one upload can hold. */
+export const VIDEO_UPLOAD_LIMIT = 100_000_000;
 /** Clips above this are shrunk first. */
-export const SHRINK_ABOVE_BYTES = 40 * 1024 * 1024;
+export const SHRINK_ABOVE_BYTES = 40_000_000;
 /** The shrunk file aims for this much of the limit (container overhead, VBR). */
 const TARGET_SHARE = 0.85;
 const MAX_VIDEO_BITRATE = 6_000_000;
@@ -31,6 +32,8 @@ export type ShrinkPlan =
       /** What to ask the converter for: one side (the other follows the shape), or nothing to keep the size. */
       resize: { width: number } | { height: number } | null;
       videoBitrate: number;
+      /** Leaves the sound out. */
+      silent?: boolean;
     }
   | { ok: false; error: string };
 
@@ -61,14 +64,58 @@ export function shrinkPlan(input: { duration: number; width: number; height: num
   return { ok: true, ...out, resize: landscape ? { width: out.width } : { height: out.height }, videoBitrate };
 }
 
+/** The home page's background reel: every visitor loads it, so about 2 Mbps and no sound. */
+export function reelPlan(input: { duration: number; width: number; height: number }): ShrinkPlan {
+  const plan = shrinkPlan(input);
+  return plan.ok ? { ...plan, videoBitrate: Math.min(plan.videoBitrate, 2_000_000), silent: true } : plan;
+}
+
 export class ShrinkError extends Error {}
+
+/** Why a clip has to be re-encoded, or null when it can go up as it is. */
+export async function whyShrink(file: File): Promise<"size" | "codec" | "container" | null> {
+  const start = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (start[0] === 0x1a && start[1] === 0x45) return "container"; // WebM
+  if (file.size > SHRINK_ABOVE_BYTES) return "size";
+  const mb = await import("mediabunny");
+  const input = new mb.Input({ source: new mb.BlobSource(file), formats: mb.ALL_FORMATS });
+  try {
+    const codec = await (await input.getPrimaryVideoTrack())?.getCodec();
+    return codec && codec !== "avc" ? "codec" : null;
+  } catch {
+    return null;
+  } finally {
+    input.dispose();
+  }
+}
+
+/** A JPEG of at most 6000 px from a photo the browser can read, else null. */
+export async function shrinkPhoto(file: File): Promise<File | null> {
+  try {
+    const picture = await createImageBitmap(file);
+    const scale = Math.min(1, 6000 / Math.max(picture.width, picture.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(picture.width * scale);
+    canvas.height = Math.round(picture.height * scale);
+    canvas.getContext("2d")?.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    picture.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+    return blob && blob.size <= MAX_IMAGE_BYTES ? new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.jpg`, { type: "image/jpeg" }) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The clip re-encoded to fit the upload limit, as an .mp4 File. Throws
  * ShrinkError with a reason the admin can act on (unsupported browser or
  * codec, too long). `onProgress` gets 0–100.
  */
-export async function shrinkVideo(file: File, onProgress?: (percent: number) => void): Promise<File> {
+export async function shrinkVideo(
+  file: File,
+  onProgress?: (percent: number) => void,
+  planFor: typeof reelPlan = shrinkPlan,
+): Promise<File> {
   if (typeof window === "undefined" || typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
     throw new ShrinkError("this browser can't re-encode video (try a current Chrome, Edge or Safari)");
   }
@@ -78,7 +125,7 @@ export async function shrinkVideo(file: File, onProgress?: (percent: number) => 
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new ShrinkError("there's no video track in it");
     if (!(await track.canDecode())) throw new ShrinkError("this browser can't read its video format");
-    const plan = shrinkPlan({
+    const plan = planFor({
       duration: await input.computeDuration(),
       width: track.displayWidth,
       height: track.displayHeight,
@@ -102,7 +149,7 @@ export async function shrinkVideo(file: File, onProgress?: (percent: number) => 
         quality,
         forceTranscode: true,
       },
-      audio: { codec: audioCodec, quality: new mb.Quality({ bitrate: AUDIO_BITRATE }) },
+      audio: plan.silent ? { discard: true } : { codec: audioCodec, quality: new mb.Quality({ bitrate: AUDIO_BITRATE }) },
     });
     if (!conversion.isValid) {
       const reasons = conversion.discardedTracks.map((d) => d.reason).join(", ");

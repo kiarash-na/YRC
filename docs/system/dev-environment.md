@@ -1,6 +1,6 @@
 # Dev environment and hosting: running YRC, deploying it, keeping secrets out
 
-YRC is the Yas Rise running-community website: Next.js (App Router) built with vinext for one Cloudflare Worker, shadcn/ui + Tailwind, data on D1, files on R2, media on ImageKit, email through Resend.
+YRC is the Yas Rise running-community website: Next.js (App Router) built with vinext for one Cloudflare Worker, shadcn/ui + Tailwind, data on D1, photos, videos and files on R2, email through Resend.
 
 ## Local
 
@@ -16,8 +16,8 @@ YRC is the Yas Rise running-community website: Next.js (App Router) built with v
 
   | Build from | Database, files | Clock | Test pages |
   |---|---|---|---|
-  | `main` | `yrc`, `yrc-files` | yes | not in the build |
-  | anything else | `yrc-test`, `yrc-test-files` | no | behind Cloudflare's login |
+  | `main` | `yrc`, `yrc-files`, `yrc-media` | yes | not in the build |
+  | anything else | `yrc-test`, `yrc-test-files`, `yrc-test-media` | no | behind Cloudflare's login |
 
 - `scripts/deploy.sh` applies the migrations, the invented data (never on `main`), then deploys what was built. Never use `vinext-cloudflare deploy`.
 - Settings of the Worker: `cloudflare.config.ts`.

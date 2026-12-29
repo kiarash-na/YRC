@@ -26,8 +26,8 @@ export async function saveSlotMedia(key: string, items: unknown): Promise<Action
       ok: false,
       error:
         slot.min === slot.max
-          ? `This box needs exactly ${slot.min} item${slot.min === 1 ? "" : "s"}, each with an ImageKit path starting with /.`
-          : `This box needs ${slot.min}–${slot.max} items, each with an ImageKit path starting with /.`,
+          ? `This box needs exactly ${slot.min} item${slot.min === 1 ? "" : "s"}, each with a library path starting with /.`
+          : `This box needs ${slot.min}–${slot.max} items, each with a library path starting with /.`,
     };
   }
   if (await failureOf("saveSlotMedia", () => saveSiteMedia(admin, key, normalized))) {

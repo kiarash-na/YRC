@@ -1,39 +1,55 @@
 "use client";
 
-import { ImageKitAbortError, ImageKitInvalidRequestError, ImageKitServerError, ImageKitUploadNetworkError, upload } from "@imagekit/next";
 import { ImageUp, LoaderCircle } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { Image } from "@/components/imagekit";
+import { Image } from "@/components/media";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getImageKitUploadAuth } from "@/lib/actions/media";
-import { SHRINK_ABOVE_BYTES, ShrinkError, VIDEO_UPLOAD_LIMIT, shrinkVideo } from "@/lib/video-shrink";
+import { MAX_IMAGE_BYTES, reelPlan, ShrinkError, shrinkPhoto, shrinkVideo, VIDEO_UPLOAD_LIMIT, whyShrink } from "@/lib/video-shrink";
 
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 /** Bigger originals than this aren't worth reading into the browser to shrink. */
 const MAX_VIDEO_SOURCE_BYTES = 2 * 1024 * 1024 * 1024;
 
-const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
-/** What went wrong, in words the admin can act on (ImageKit's own reason when it gave one). */
-function uploadErrorMessage(error: unknown, fileName: string): string {
-  if (error instanceof ImageKitInvalidRequestError || error instanceof ImageKitServerError) {
-    return `ImageKit refused ${fileName}: ${error.message}`;
-  }
-  if (error instanceof ImageKitUploadNetworkError) {
-    return `The upload of ${fileName} lost its connection. Check your connection and try again.`;
-  }
-  if (error instanceof ImageKitAbortError) return `The upload of ${fileName} was stopped.`;
-  return `Uploading ${fileName} failed. Try again.`;
+const isPhoto = (file: File) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
+
+class UploadError extends Error {}
+interface Stored {
+  path: string;
+  name: string;
+  width?: number;
+  height?: number;
+}
+
+/** Sends the file to /api/media. A plain `fetch` can't tell how far it is. */
+function sendFile(file: File, fileName: string, folder: string, onProgress: (percent: number) => void): Promise<Stored> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", `/api/media?${new URLSearchParams({ folder, name: fileName })}`);
+    request.responseType = "json";
+    request.setRequestHeader("content-type", "application/octet-stream");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onload = () => {
+      const answer = request.response as (Partial<Stored> & { error?: string }) | null;
+      if (request.status === 200 && answer?.path) resolve(answer as Stored);
+      else reject(new UploadError(`${fileName} wasn't uploaded. ${answer?.error ?? "Try again."}`));
+    };
+    request.onerror = () => reject(new UploadError(`The upload of ${fileName} lost its connection. Check your connection and try again.`));
+    request.onabort = () => reject(new UploadError(`The upload of ${fileName} was stopped.`));
+    request.send(file);
+  });
 }
 
 interface MediaUploadFieldProps {
-  /** Form field name that receives the ImageKit path (e.g. "cover"). */
+  /** Form field name that receives the library path (e.g. "cover"). */
   name: string;
   label: string;
   defaultValue?: string;
-  /** ImageKit folder new uploads go into. */
+  /** Library folder new uploads go into. */
   folder: string;
   required?: boolean;
   /** Told about every new path (typed or uploaded), for live previews. */
@@ -41,55 +57,24 @@ interface MediaUploadFieldProps {
 }
 
 /**
- * An ImageKit path input with a direct-upload button. Picking an image asks
- * the server for a one-time signed token, uploads the file straight from the
- * browser to ImageKit (with progress), then fills in the new file's path.
- * The path stays editable, so existing media can still be referenced by hand.
+ * Uploads into our media library (src/app/api/media/route.ts). `uploadImage`
+ * takes images only; `uploadMedia` also takes videos. Both return the new
+ * file's path, or null (with `error` set). `silentReel` is for the home page's
+ * background reel: clips become small and lose their sound.
  */
-/**
- * Direct browser → ImageKit upload with a server-signed one-time token.
- * `uploadImage` takes images only; `uploadMedia` also takes videos. Both
- * return the new file's ImageKit path, or null (with `error` set).
- */
-export function useImageKitUpload(folder: string) {
+export function useMediaUpload(folder: string, { silentReel = false } = {}) {
   const [progress, setProgress] = useState<number | null>(null);
   const [stage, setStage] = useState<"shrinking" | "uploading" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function send(
-    file: File,
-    fileName = file.name,
-  ): Promise<{ path: string; name: string; width?: number; height?: number } | null> {
+  async function send(file: File, fileName = file.name): Promise<Stored | null> {
     setProgress(0);
     setStage("uploading");
     try {
-      const auth = await getImageKitUploadAuth();
-      if (!auth.ok) {
-        setError(auth.error);
-        return null;
-      }
-      const result = await upload({
-        file,
-        fileName,
-        folder,
-        useUniqueFileName: true,
-        token: auth.token,
-        expire: auth.expire,
-        signature: auth.signature,
-        publicKey: auth.publicKey,
-        onProgress: (event) => {
-          if (event.lengthComputable) setProgress(Math.round((event.loaded / event.total) * 100));
-        },
-      });
-      if (!result.filePath) throw new Error("ImageKit didn't return a file path.");
-      return {
-        path: result.filePath,
-        name: result.name ?? fileName,
-        ...(result.width && result.height ? { width: result.width, height: result.height } : {}),
-      };
+      return await sendFile(file, fileName, folder, setProgress);
     } catch (err) {
-      console.error("ImageKit upload failed:", err);
-      setError(uploadErrorMessage(err, fileName));
+      console.error("Upload failed:", err);
+      setError(err instanceof UploadError ? err.message : `Uploading ${fileName} failed. Try again.`);
       return null;
     } finally {
       setProgress(null);
@@ -97,30 +82,43 @@ export function useImageKitUpload(folder: string) {
     }
   }
 
+  /** A photo the library takes: larger ones are made smaller in the browser first. */
+  async function sendPhoto(file: File, fileName = file.name): Promise<Stored | null> {
+    if (file.size <= MAX_IMAGE_BYTES) return send(file, fileName);
+    setStage("shrinking");
+    setProgress(0);
+    const small = await shrinkPhoto(file);
+    setStage(null);
+    setProgress(null);
+    if (small) return send(small, `${fileName.replace(/\.[^.]+$/, "")}.jpg`);
+    setError(`${file.name} is over ${megabytes(MAX_IMAGE_BYTES)} and couldn't be made smaller here. Export a smaller version and try again.`);
+    return null;
+  }
+
   /**
-   * A clip ImageKit will take: as it is when small, else shrunk in the
+   * A clip the library takes and browsers play: as it is, or re-encoded in the
    * browser (src/lib/video-shrink.ts). Null with `error` set when neither works.
    */
   async function uploadableVideo(file: File, fileName: string): Promise<{ file: File; fileName: string } | null> {
-    if (file.size <= SHRINK_ABOVE_BYTES) return { file, fileName };
     if (file.size > MAX_VIDEO_SOURCE_BYTES) {
       setError(`${file.name} is ${megabytes(file.size)}. Trim it or export it at 1080p, then try again.`);
       return null;
     }
+    const why = silentReel ? "reel" : await whyShrink(file);
+    if (!why) return { file, fileName };
+    // Can it go up as it is if re-encoding fails?
+    const fits = file.size <= VIDEO_UPLOAD_LIMIT && why !== "container";
     setStage("shrinking");
     setProgress(0);
     try {
-      const small = await shrinkVideo(file, setProgress);
-      if (small.size >= file.size && file.size <= VIDEO_UPLOAD_LIMIT) return { file, fileName };
+      const small = await shrinkVideo(file, setProgress, silentReel ? reelPlan : undefined);
+      if (why === "size" && small.size >= file.size && fits) return { file, fileName };
       if (small.size > VIDEO_UPLOAD_LIMIT) throw new ShrinkError(`it's still ${megabytes(small.size)} after shrinking`);
       return { file: small, fileName: fileName.replace(/\.[^.]+$/, "") + ".mp4" };
     } catch (err) {
+      if (fits) return { file, fileName };
       const reason = err instanceof ShrinkError ? err.message : "re-encoding it failed";
-      // Fits as it is: send the original rather than nothing.
-      if (file.size <= VIDEO_UPLOAD_LIMIT) return { file, fileName };
-      setError(
-        `${file.name} is ${megabytes(file.size)}, over ImageKit's ${megabytes(VIDEO_UPLOAD_LIMIT)} limit, and couldn't be shrunk here: ${reason}. Export it at 1080p or trim it, then try again.`,
-      );
+      setError(`${file.name} (${megabytes(file.size)}) can't go up as it is and couldn't be converted here: ${reason}. Export it as MP4 at 1080p or trim it, then try again.`);
       return null;
     } finally {
       setStage(null);
@@ -130,20 +128,16 @@ export function useImageKitUpload(folder: string) {
 
   async function uploadImage(file: File) {
     setError(null);
-    if (!file.type.startsWith("image/")) {
+    if (!isPhoto(file)) {
       setError("Choose an image file (JPG, PNG, WebP…).");
       return null;
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError("That image is over 20 MB. Export a smaller version and try again.");
-      return null;
-    }
-    return send(file);
+    return sendPhoto(file);
   }
 
   /**
    * Images or videos. Videos also get a poster frame (see capturePoster).
-   * `fileName` overrides the name ImageKit stores (e.g. without spaces).
+   * `fileName` overrides the name the library stores (e.g. without spaces).
    */
   async function uploadMedia(
     file: File,
@@ -157,12 +151,8 @@ export function useImageKitUpload(folder: string) {
     height?: number;
   } | null> {
     setError(null);
-    if (file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name)) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        setError(`${file.name} is over 20 MB. Export a smaller version and try again.`);
-        return null;
-      }
-      const result = await send(file, fileName);
+    if (isPhoto(file)) {
+      const result = await sendPhoto(file, fileName);
       return result && { ...result, type: "image" };
     }
     if (file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm)$/i.test(file.name)) {
@@ -179,7 +169,7 @@ export function useImageKitUpload(folder: string) {
         ...result,
         type: "video",
         poster: poster?.path,
-        // ImageKit may not report a clip's size; its poster has the same shape.
+        // The library doesn't report a clip's size; its poster has the same shape.
         width: result.width ?? poster?.width,
         height: result.height ?? poster?.height,
       };
@@ -192,7 +182,7 @@ export function useImageKitUpload(folder: string) {
     uploadImage,
     uploadMedia,
     progress,
-    /** "shrinking" while a big clip is re-encoded, "uploading" while bytes go to ImageKit. */
+    /** "shrinking" while a big clip is re-encoded, "uploading" while bytes go to the library. */
     stage,
     uploading: progress !== null,
     error,
@@ -202,8 +192,8 @@ export function useImageKitUpload(folder: string) {
 
 /**
  * A JPEG still from a video file, taken in the browser (≈0.5 s in, long side
- * ≤ 1280 px). ImageKit can't make video thumbnails on this account, so the
- * gallery needs a real image. Null when the browser can't decode the clip
+ * ≤ 1280 px): the library makes no stills of clips, so the gallery needs a
+ * real image. Null when the browser can't decode the clip
  * (e.g. HEVC in Chrome) — the admin can then paste a poster path.
  */
 function capturePoster(file: File): Promise<File | null> {
@@ -251,13 +241,17 @@ function capturePoster(file: File): Promise<File | null> {
   });
 }
 
+/**
+ * A library path with an upload button beside it. The path stays editable, so
+ * existing media can still be referenced by hand.
+ */
 export function MediaUploadField({ name, label, defaultValue = "", folder, required, onChange }: MediaUploadFieldProps) {
   const inputId = useId();
   const statusId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState(defaultValue);
   const [message, setMessage] = useState<string | null>(null);
-  const { uploadImage, progress, uploading, error } = useImageKitUpload(folder);
+  const { uploadImage, progress, stage, uploading, error } = useMediaUpload(folder);
 
   async function onFile(file: File | undefined) {
     if (!file) return;
@@ -293,7 +287,7 @@ export function MediaUploadField({ name, label, defaultValue = "", folder, requi
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
           className="sr-only"
           tabIndex={-1}
           aria-hidden="true"
@@ -308,7 +302,7 @@ export function MediaUploadField({ name, label, defaultValue = "", folder, requi
           onClick={() => fileRef.current?.click()}
         >
           {uploading ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ImageUp aria-hidden="true" />}
-          {uploading ? `Uploading ${progress}%` : "Upload image"}
+          {uploading ? `${stage === "shrinking" ? "Shrinking" : "Uploading"} ${progress ?? 0}%` : "Upload image"}
         </Button>
       </div>
 
@@ -331,7 +325,7 @@ export function MediaUploadField({ name, label, defaultValue = "", folder, requi
         ) : message ? (
           <span className="text-green-700 dark:text-green-500">{message}</span>
         ) : (
-          <span className="text-muted-foreground">Upload a new image or paste an existing ImageKit path.</span>
+          <span className="text-muted-foreground">Upload a new image or paste an existing library path.</span>
         )}
       </p>
 
