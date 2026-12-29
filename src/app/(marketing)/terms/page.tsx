@@ -85,7 +85,7 @@ const FORMER_DATABASE_GONE_BY = "31 January 2027";
 /** Where ImageKit stores our media (shown in its dashboard). Placeholder. */
 const IMAGEKIT_REGION = "[storage region]";
 
-const LAST_UPDATED = { iso: "2026-12-28", label: "28 December 2026" };
+const LAST_UPDATED = { iso: "2027-01-03", label: "3 January 2027" };
 
 const TITLE = "Legal notice, privacy & terms — YRC";
 const DESCRIPTION =
