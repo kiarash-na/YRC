@@ -890,7 +890,7 @@ describe("update_event proposals", () => {
     await eventsWorld([]);
     missingMedia.mockResolvedValue(["/YRC/Events/IMG_1.jpg"]);
     await expect(prepare("create_event", NEW_EVENT)).rejects.toThrow(
-      "Not found in the media library: /YRC/Events/IMG_1.jpg. Use only paths from the attached files or from get_event; never make one up.",
+      "Not found in the media library: /YRC/Events/IMG_1.jpg. Use only paths from the attached files, from get_event or from get_journal_post; never make one up.",
     );
     missingMedia.mockClear();
     missingMedia.mockResolvedValue([]);

@@ -45,6 +45,21 @@ export function pickSlides(
   };
 }
 
+/** The page doesn't wait longer than this for a shape. */
+const PATIENCE_MS = 4000;
+
+async function ratioInTime(still: string): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), PATIENCE_MS);
+  });
+  try {
+    return await Promise.race([pictureRatio(still).catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getEventSlides(event: Pick<EventItem, "cover" | "title" | "gallery">): Promise<EventSlides> {
   const seen = new Set<string>();
   const media: EventMedia[] = [];
@@ -56,7 +71,7 @@ export async function getEventSlides(event: Pick<EventItem, "cover" | "title" | 
   const ratios = await Promise.all(
     media.map((item) => {
       const still = item.type === "image" ? item.src : item.poster;
-      return still ? pictureRatio(still).catch(() => null) : Promise.resolve(null);
+      return still ? ratioInTime(still) : Promise.resolve(null);
     }),
   );
   return pickSlides(media, ratios);

@@ -97,8 +97,9 @@ export function AdminMediaManager({ slots }: { slots: MediaSlotState[] }) {
 
       <TabsContent value="library" className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          Every photo and video we have uploaded. Open a folder, search it, or add files to it. To
-          show one on a page, choose it there under <strong>Page media</strong>.
+          The photos and videos the site uses, and everything uploaded since. Open a folder, search
+          it, or add files to it. To show one on a page, choose it there under{" "}
+          <strong>Page media</strong>.
         </p>
         <div className="flex min-h-96 flex-col">
           <MediaLibrary />
@@ -147,7 +148,7 @@ function SlotEditor({ state, pick }: { state: MediaSlotState; pick: Picker }) {
     });
 
   const addFromLibrary = async () => {
-    const picked = await pick({ multiple: true });
+    const picked = await pick({ multiple: true, type: slot.kind });
     if (!picked.length) return;
     setItems((list) =>
       [
@@ -290,7 +291,7 @@ function ItemEditor({
     onChange({ src, type: type === "video" ? "video" : undefined, position: undefined });
 
   const choose = async () => {
-    const [picked] = await pick(slot.kind === "image" ? { type: "image" } : {});
+    const [picked] = await pick({ type: slot.kind });
     if (picked) replace(picked.path, picked.type);
   };
 

@@ -30,7 +30,7 @@ import {
 } from "@/lib/mail-format";
 
 import { mediaKey } from "@/lib/media";
-import { clip, FOR_MAIL, isClip, picture } from "@/lib/media-store";
+import { clip, FOR_MAIL, FOR_MAIL_PNG, isClip, picture } from "@/lib/media-store";
 
 /**
  * The Agent's mail tools: read the admin mailboxes (kambiz@, info@ on
@@ -101,8 +101,8 @@ const MAX_CHAT_FILES_BYTES = 10 * 1024 * 1024;
 
 /**
  * Files from the chat (paths in its "Attached files:" list) as email
- * attachments, at most 10 MB in all. Photos go as JPEG and clips as they are
- * on the site: the originals may carry the place they were taken at.
+ * attachments, at most 10 MB in all. Photos go as JPEG (a PNG as PNG) and
+ * clips as they are on the site: the originals may carry the place they were taken at.
  */
 async function chatFiles(input: Input): Promise<OutgoingFile[]> {
   const raw = input.attachments;
@@ -124,7 +124,7 @@ async function chatFiles(input: Input): Promise<OutgoingFile[]> {
       if (file && total + file.size > MAX_CHAT_FILES_BYTES) throw new ToolInputError(tooMuch);
       if (file) bytes = new Uint8Array(await file.arrayBuffer());
     } else {
-      const photo = await picture(path, FOR_MAIL).catch(() => null);
+      const photo = await picture(path, /\.png$/i.test(key) ? FOR_MAIL_PNG : FOR_MAIL).catch(() => null);
       if (photo) ({ bytes, type } = photo);
     }
     if (!bytes) throw new ToolInputError(`Couldn't load ${path} from the media library.`);

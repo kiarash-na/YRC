@@ -4,7 +4,7 @@ import { Download, LoaderCircle, Save } from "lucide-react";
 import { startTransition, useEffect, useId, useMemo, useState } from "react";
 
 import { useRunAction } from "@/components/admin-action-form";
-import { MediaUploadField } from "@/components/admin-media-upload";
+import { MediaUploadField } from "@/components/admin-media-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { saveDesignAction } from "@/lib/actions/studio";

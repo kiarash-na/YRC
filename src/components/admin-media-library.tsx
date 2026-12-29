@@ -1,21 +1,32 @@
 "use client";
 
-import { Check, ChevronRight, Film, Folder, LoaderCircle, Search, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronRight, Copy, Film, Folder, LoaderCircle, Search, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 
+import { useRunAction } from "@/components/admin-action-form";
 import { useMediaUpload } from "@/components/admin-media-upload";
 import { Image, Video } from "@/components/media";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { browseLibrary } from "@/lib/actions/media";
+import { browseLibrary, removeFromLibrary } from "@/lib/actions/media";
 import type { LibraryFile, LibraryView } from "@/lib/media-library";
 import { cn } from "@/lib/utils";
 
 /*
  * Our media library (docs/system/media.md): folders, search, upload into the
- * open folder and, in the picker, choosing files. There is no deleting: a file
- * may stand on a page.
+ * open folder, choosing files (in the picker), and copying a path or removing a
+ * file (on /admin/media). The server refuses to remove what is still used.
  */
 
 export interface PickedMedia {
@@ -53,7 +64,8 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
   const [picked, setPicked] = useState<LibraryFile[]>([]);
   const [added, setAdded] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { uploadMedia, progress, stage, error: uploadError } = useMediaUpload(folder);
+  const { uploadMedia, progress, stage, lastError } = useMediaUpload(folder);
+  const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   // Asks once typing pauses.
@@ -86,6 +98,7 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
     setSearch("");
     setAsked("");
     setAdded(null);
+    setProblems([]);
   };
 
   const choose = (file: LibraryFile) => {
@@ -99,8 +112,15 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
     if (!chosen?.length) return;
     setBusy(true);
     setAdded(null);
+    setProblems([]);
     let count = 0;
-    for (const file of Array.from(chosen)) if (await uploadMedia(file)) count += 1;
+    const failed: string[] = [];
+    for (const file of Array.from(chosen)) {
+      if (await uploadMedia(file)) count += 1;
+      const problem = lastError();
+      if (problem) failed.push(problem);
+    }
+    setProblems(failed);
     setBusy(false);
     if (fileRef.current) fileRef.current.value = "";
     if (count) {
@@ -153,9 +173,14 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
         {loading && <LoaderCircle className="ml-1 size-4 animate-spin text-muted-foreground" aria-label="Loading" />}
       </nav>
 
-      <p aria-live="polite" className={cn("text-sm", !(uploadError || answer?.error || added) && "sr-only")}>
-        {uploadError || answer?.error ? <span className="text-destructive">{uploadError ?? answer?.error}</span> : (added ?? "")}
-      </p>
+      <div aria-live="polite" className={cn("flex flex-col gap-1 text-sm", !(problems.length || answer?.error || added) && "sr-only")}>
+        {added && <p>{added}</p>}
+        {[...problems, ...(answer?.error ? [answer.error] : [])].map((problem, i) => (
+          <p key={i} className="text-destructive">
+            {problem}
+          </p>
+        ))}
+      </div>
 
       <div className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-0.5", loading && "opacity-60")}>
         {view && view.folders.length > 0 && (
@@ -188,7 +213,10 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
                       {tile}
                     </button>
                   ) : (
-                    <div className={cn(box, "border-border")}>{tile}</div>
+                    <div className={cn(box, "border-border")}>
+                      {tile}
+                      <FileButtons file={file} onRemoved={() => setVersion((n) => n + 1)} />
+                    </div>
                   )}
                 </li>
               );
@@ -209,6 +237,59 @@ export function MediaLibrary({ onPick, multiple = false, type, folder: start = R
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Copy the path, or take the file down (asks first). */
+function FileButtons({ file, onRemoved }: { file: LibraryFile; onRemoved: () => void }) {
+  const run = useRunAction();
+  const [asking, setAsking] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [removing, startRemoving] = useTransition();
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(file.path);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt("Copy this path:", file.path);
+    }
+  };
+  const remove = () => {
+    setAsking(false);
+    startRemoving(async () => {
+      const result = await run(() => removeFromLibrary(file.path));
+      if (result.ok) onRemoved();
+    });
+  };
+
+  return (
+    <div className="mt-1 flex items-center justify-between">
+      <Button type="button" variant="ghost" size="sm" className="gap-1 px-1.5 text-xs" onClick={copy}>
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {copied ? "Copied" : "Copy path"}
+      </Button>
+      <Button type="button" variant="ghost" size="icon-sm" disabled={removing} aria-label={`Remove ${file.name}`} onClick={() => setAsking(true)}>
+        {removing ? <LoaderCircle className="animate-spin" /> : <Trash2 className="text-destructive" />}
+      </Button>
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="break-all">Remove {file.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              It is deleted for good, with every size of it. This can&apos;t be undone. Browsers that have already shown it can keep it for up to a day.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11 sm:h-8">Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" className="h-11 sm:h-8" onClick={remove}>
+              Remove for good
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,17 +1,21 @@
 import "server-only";
 
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 
+import type { Admin } from "@/db/access";
+import { mediaTexts } from "@/db/content";
 import { isOn } from "@/db/switches";
 import { mediaKey, mediaPath } from "@/lib/media";
-import { agentUploadsIn, withMovedPaths, type MediaFields } from "@/lib/media-folders";
-import { isClip, prepare, removeWithSizes } from "@/lib/media-store";
+import { agentUploadsIn, isAgentUpload, MEDIA_FOLDERS, withMovedPaths, type MediaFields } from "@/lib/media-folders";
+import { isClip, PhotoError, prepare, removeWithSizes } from "@/lib/media-store";
+import { ClipError } from "@/lib/mp4";
 import { fileKind } from "@/lib/picture-bytes";
+import { SITE_MEDIA_SLOTS } from "@/lib/site-media";
 import { MAX_IMAGE_BYTES, VIDEO_UPLOAD_LIMIT } from "@/lib/video-shrink";
 
 /**
- * The media library: our bucket as folders, uploads into it, and moving the
- * Agent's uploads into their folders (src/lib/media-folders.ts). How files go
+ * The media library: our bucket as folders, uploads into it, taking a file out
+ * of it, and copying the Agent's uploads into their folders (src/lib/media-folders.ts). How files go
  * out: src/lib/media-store.ts.
  */
 
@@ -44,6 +48,8 @@ export interface Uploaded {
   name: string;
   width?: number;
   height?: number;
+  /** Of a clip, e.g. "avc1" (H.264) or "hvc1" (H.265). */
+  codec?: string;
 }
 
 /**
@@ -102,11 +108,12 @@ export async function storeUpload(body: ReadableStream<Uint8Array>, size: number
     throw new MediaLibraryError("The upload stopped halfway. Try again.");
   }
   try {
-    const { width, height } = await prepare(key, kind.type);
-    return { path: mediaPath(key), name, ...(width && height ? { width, height } : {}) };
+    const { width, height, codec } = await prepare(key, kind.type);
+    return { path: mediaPath(key), name, ...(width && height ? { width, height } : {}), ...(codec ? { codec } : {}) };
   } catch (error) {
     await removeWithSizes(key).catch(() => {});
-    throw new MediaLibraryError(`That file can't be used: ${error instanceof Error ? error.message : "it can't be read"}.`);
+    if (error instanceof ClipError || error instanceof PhotoError) throw new MediaLibraryError(`That file can't be used: ${error.message}.`);
+    throw error;
   }
 }
 
@@ -170,9 +177,9 @@ async function copy(from: string, to: string): Promise<boolean> {
 /**
  * Copies files into `folder`. Returns old path → new path for each copied one;
  * a file that couldn't be copied is left out (keep its old path). The old ones
- * stay until `removeMoved`, so a change that isn't saved loses nothing.
+ * stay: the Agent may use the same photo for a post, then a design, then a story.
  */
-export async function moveFiles(paths: readonly string[], folder: string): Promise<Map<string, string>> {
+export async function copyFiles(paths: readonly string[], folder: string): Promise<Map<string, string>> {
   const moved = new Map<string, string>();
   const inFolder = folderKey(folder);
   const pending = [...new Set(paths)].filter((path) => path && !path.startsWith(`${folder}/`));
@@ -195,24 +202,9 @@ export async function moveFiles(paths: readonly string[], folder: string): Promi
   return moved;
 }
 
-/** Takes the old copies away once the new paths are saved. */
-export async function removeMoved(moved: ReadonlyMap<string, string> | Record<string, string>): Promise<void> {
-  const pairs = moved instanceof Map ? [...moved] : Object.entries(moved as Record<string, string>);
-  for (const [from, to] of pairs) {
-    const [old, now] = [mediaKey(from), mediaKey(to)];
-    if (!old || !now || old === now) continue;
-    try {
-      if (await env.MEDIA.head(now)) await removeWithSizes(old);
-    } catch (error) {
-      console.error("media: an old copy stayed:", error instanceof Error ? error.message : error);
-    }
-  }
-}
-
 /**
  * Copies a change's chat uploads into `folder` and returns the fields with
- * their new paths (unchanged when nothing needed filing), plus what moved.
- * Call `removeMoved` once the change is saved.
+ * their new paths (unchanged when nothing needed filing), plus old → new.
  */
 export async function fileUploads<T extends MediaFields>(
   fields: T,
@@ -220,6 +212,85 @@ export async function fileUploads<T extends MediaFields>(
 ): Promise<{ fields: T; moved: Record<string, string> }> {
   const pending = agentUploadsIn(fields);
   if (pending.length === 0) return { fields, moved: {} };
-  const moved = await moveFiles(pending, folder);
+  const moved = await copyFiles(pending, folder);
   return { fields: withMovedPaths(fields, moved), moved: Object.fromEntries(moved) };
+}
+
+/** Paths that stand in the code: the share picture, the Studio's example and the logos (tests/media-in-code.test.ts). */
+const IN_CODE = ["YRC/Community/photo_5877443723178741686_w.jpg", "YRC/Community/IMG_2469.JPG"];
+export const standsInCode = (key: string): boolean => key.startsWith(`${MEDIA_FOLDERS.brand.slice(1)}/`) || IN_CODE.includes(key);
+
+/** A text with every path in it as the bucket names it. */
+const plainPaths = (text: string) =>
+  text
+    .replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+      try {
+        return decodeURIComponent(encoded);
+      } catch {
+        return encoded;
+      }
+    })
+    // How a clip's still was once asked for (mediaKey).
+    .replace(/\.(?:mp4|mov|m4v)\/ik-thumbnail\.jpg/gi, "-poster.jpg");
+
+/** Where a file is used, in words for the admin. */
+async function usesOf(as: Admin, key: string): Promise<string[]> {
+  const uses = SITE_MEDIA_SLOTS.filter((slot) => slot.defaults.some((item) => [item.src, item.poster].some((path) => path && mediaKey(path) === key))).map(
+    (slot) => `the built-in picture of “${slot.label}”`,
+  );
+  if (standsInCode(key)) uses.push("the site's own code");
+  const labels = new Map(SITE_MEDIA_SLOTS.map((slot) => [slot.key, slot.label]));
+  for (const { kind, name, text } of await mediaTexts(as)) {
+    if (!plainPaths(text).includes(key)) continue;
+    uses.push(kind === "box" ? `the box “${labels.get(name) ?? name}”` : `the ${kind} “${name}”`);
+  }
+  return uses;
+}
+
+/**
+ * Takes a photo or clip down: the original, its copy for the web, every size
+ * and the cached answers. Refused while it is used somewhere. Works with the
+ * switch `media_writes` off too: somebody may have asked us to. Returns what to
+ * tell the admin; throws MediaLibraryError.
+ */
+export async function removeFile(as: Admin, path: string): Promise<string> {
+  const key = mediaKey(path);
+  const file = key && (await env.MEDIA.head(key));
+  if (!key || !file) throw new MediaLibraryError("That file isn't in the library any more.");
+  const uses = await usesOf(as, key);
+  if (uses.length) {
+    const more = uses.length > 3 ? ` and ${uses.length - 3} more` : "";
+    throw new MediaLibraryError(`It's still used: ${uses.slice(0, 3).join(", ")}${more}. Replace it there first.`);
+  }
+  const name = key.split("/").pop()!;
+  // A photo from the Agent chat lies there and where it was used: the same name and content.
+  const copies: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page: R2Objects = await env.MEDIA.list({ prefix: "YRC/", cursor });
+    copies.push(...page.objects.filter((other) => other.key !== key && other.key.endsWith(`/${name}`) && other.etag === file.etag).map((other) => other.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const gone = [key];
+  const left: string[] = [];
+  // A clip's still shows the same people.
+  const still = isClip(key) ? key.replace(/\.[^.]+$/, "-poster.jpg") : null;
+  if (still && (await env.MEDIA.head(still))) ((await usesOf(as, still)).length ? left : gone).push(still);
+  for (const copy of copies) (isAgentUpload(`/${copy}`) && !(await usesOf(as, copy)).length ? gone : left).push(copy);
+
+  for (const one of gone) await removeWithSizes(one);
+  const also = left.length ? ` Still there: ${left.map((copy) => `/${copy}`).join(" and ")}. Remove that too if it has to go.` : "";
+  if (await forgetCached(gone)) return `Removed ${name}.${also}`;
+  return `Removed ${name}, but copies in Cloudflare's cache couldn't be cleared: they can show for up to 30 days, or until the site is next published.${also}`;
+}
+
+/** Clears the cached answers for these files (worker/media.ts). False when that didn't work. */
+async function forgetCached(keys: string[]): Promise<boolean> {
+  try {
+    const { Media } = exports as unknown as { Media: { forget(keys: string[]): Promise<boolean> } };
+    return await Media.forget(keys);
+  } catch (error) {
+    console.error("media: the cache wasn't cleared:", error instanceof Error ? error.message : error);
+    return false;
+  }
 }

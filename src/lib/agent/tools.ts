@@ -32,7 +32,7 @@ import {
   validDate,
   type EventInput,
 } from "@/lib/agent/event-input";
-import { missingMedia } from "@/lib/agent/media-check";
+import { assertMediaExists } from "@/lib/agent/require-media";
 import {
   EVENT_FIELD_LABELS,
   eventDateLabel,
@@ -52,7 +52,7 @@ import { loopToolOf } from "@/lib/agent/bind";
 import { contentTools } from "@/lib/agent/tools-content";
 import { mailTools } from "@/lib/agent/tools-mail";
 import { eventFolder } from "@/lib/media-folders";
-import { fileUploads, removeMoved } from "@/lib/media-library";
+import { fileUploads } from "@/lib/media-library";
 
 export { ToolInputError };
 
@@ -365,20 +365,6 @@ async function assertNewSeries(slug: string) {
   }
 }
 
-/** Refuses cover/gallery paths that aren't in the media library (made-up or mistyped). */
-async function assertMediaExists(cover: unknown, gallery: readonly EventMedia[] = []) {
-  const paths = [
-    ...(typeof cover === "string" ? [cover] : []),
-    ...gallery.flatMap((m) => [m.src, ...(m.poster ? [m.poster] : [])]),
-  ];
-  const missing = await missingMedia(paths);
-  if (missing.length) {
-    throw new ToolInputError(
-      `Not found in the media library: ${missing.join(", ")}. Use only paths from the attached files or from get_event; never make one up.`,
-    );
-  }
-}
-
 /** true / false from what models send ("false", "no"); undefined when not given. */
 function flagOf(value: unknown): boolean | undefined {
   if (typeof value === "boolean") return value;
@@ -655,7 +641,7 @@ const tools: AgentTool[] = [
       const { route } = normalized;
       if (normalized.fields.recurrence === "weekly") assertWeeklyStart(normalized.fields.event_date as string);
       const { columns } = await routeColumns(route, normalized.fields.distance_km == null);
-      // Photos and videos from the chat move into the event's own folder.
+      // Photos and videos from the chat are copied into the event's own folder.
       const filed = await fileUploads(normalized.fields, eventFolder(normalized.fields.slug as string));
       const fields = filed.fields;
       // An event that is already over (added for its photos) is past right
@@ -663,7 +649,6 @@ const tools: AgentTool[] = [
       const lastDay = (fields.end_date as string | null | undefined) ?? (fields.event_date as string);
       const row = { body: "", ...fields, ...columns, is_past: lastDay < berlinToday() };
       const created = await tried("create_event", createEvent(ctx.admin, row), EVENT_DB_ERRORS);
-      await removeMoved(filed.moved);
       if (fields.recurrence === "weekly") await openWeeklyDates(ctx.admin);
       revalidateEventPaths(created.slug);
       return {
@@ -736,12 +721,11 @@ const tools: AgentTool[] = [
     run: async (input, ctx) => {
       const plan = await planUpdate(input);
       const { row } = plan;
-      // New photos and videos from the chat move into the event's own folder.
+      // New photos and videos from the chat are copied into the event's own folder.
       const filed = await fileUploads(plan.write, eventFolder((plan.write.slug as string | undefined) ?? row.slug));
       const write = filed.fields;
       const changed = { ...write, ...(plan.isPast === undefined ? {} : { is_past: plan.isPast }) };
       const { promoted } = await tried("update_event", updateEvent(ctx.admin, row.id, changed), EVENT_DB_ERRORS);
-      await removeMoved(filed.moved);
       const following = plan.following.length ? await applyToFollowingWeeks(ctx.admin, row.id, Object.keys(write)) : [];
       if (write.recurrence === "weekly") await openWeeklyDates(ctx.admin);
       // More spots → the waitlist moves up, on the later weeks too when

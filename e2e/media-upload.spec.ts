@@ -143,7 +143,7 @@ test.describe("the library", () => {
       }
       await page.setViewportSize({ width, height: 800 });
       await page.goto("/admin/media");
-      await page.getByRole("button", { name: "Choose" }).first().click();
+      await page.getByRole("region", { name: "Three ways to move with us" }).getByRole("button", { name: "Choose" }).first().click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Library test" }).click();
       await expect(dialog.getByRole("button", { name: "Library test" })).toHaveAttribute("aria-current", "page");
@@ -159,4 +159,54 @@ test.describe("the library", () => {
       await expect(page.locator(`input[value*="/YRC/Library test/${name}_"]`).first()).toBeVisible();
     });
   }
+
+  for (const width of [360, 390, 1280]) {
+    test(`the cover field chooses from it at ${width} px`, async ({ page, baseURL }) => {
+      const name = `cover-${width}`;
+      await page.request.put(`${baseURL}/api/media?${new URLSearchParams({ folder: "/YRC", name: `${name}.png` })}`, { data: PNG, headers: { origin: baseURL! } });
+      await page.setViewportSize({ width, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole("button", { name: "Choose" }).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("searchbox").fill(name);
+      await dialog.getByRole("list", { name: "Files" }).getByRole("button", { name }).first().click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByLabel("Cover image")).toHaveValue(new RegExp(`^/YRC/${name}_\\w{10}\\.png$`));
+    });
+
+    test(`copying a path and removing a file at ${width} px`, async ({ page, baseURL }) => {
+      const name = `gone-${width}`;
+      const stored = await page.request.put(`${baseURL}/api/media?${new URLSearchParams({ folder: "/YRC/Library test", name: `${name}.png` })}`, { data: PNG, headers: { origin: baseURL! } });
+      const { path } = (await stored.json()) as { path: string };
+      expect((await page.request.get(`/media/w128${path}`)).headers()["content-type"]).toBe("image/webp");
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/admin/media");
+      await page.getByRole("tab", { name: "Library" }).click();
+      await page.getByRole("searchbox").fill(name);
+      const file = page.getByRole("list", { name: "Files" }).getByRole("listitem").filter({ hasText: name });
+      await expect(file.getByRole("button", { name: "Copy path" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      // Asked first: Cancel keeps it.
+      await file.getByRole("button", { name: /^Remove / }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await expect(file).toHaveCount(1);
+      await file.getByRole("button", { name: /^Remove / }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove for good" }).click();
+      await expect(page.getByText(/^Removed gone-/)).toBeVisible();
+      await expect(file).toHaveCount(0);
+      expect((await page.request.get(`/media/w256${path}`)).headers()["content-type"]).not.toBe("image/webp");
+    });
+  }
+
+  test("a file the site's code uses can't be removed", async ({ page, baseURL }) => {
+    await page.request.put(`${baseURL}/api/media?${new URLSearchParams({ folder: "/YRC/Brand", name: "stays.png" })}`, { data: PNG, headers: { origin: baseURL! } });
+    await page.goto("/admin/media");
+    await page.getByRole("tab", { name: "Library" }).click();
+    await page.getByRole("searchbox").fill("stays");
+    const file = page.getByRole("list", { name: "Files" }).getByRole("listitem").filter({ hasText: "stays" }).first();
+    await file.getByRole("button", { name: /^Remove / }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove for good" }).click();
+    await expect(page.getByText(/It's still used: the site's own code/)).toBeVisible();
+    await expect(file).toHaveCount(1);
+  });
 });

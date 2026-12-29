@@ -72,18 +72,21 @@ export function reelPlan(input: { duration: number; width: number; height: numbe
 
 export class ShrinkError extends Error {}
 
-/** Why a clip has to be re-encoded, or null when it can go up as it is. */
+/**
+ * Why a clip has to be re-encoded, or null when it can go up as it is. "codec"
+ * (not H.264, so not every browser plays it) counts more than "size".
+ */
 export async function whyShrink(file: File): Promise<"size" | "codec" | "container" | null> {
   const start = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   if (start[0] === 0x1a && start[1] === 0x45) return "container"; // WebM
-  if (file.size > SHRINK_ABOVE_BYTES) return "size";
+  const size = file.size > SHRINK_ABOVE_BYTES ? "size" : null;
   const mb = await import("mediabunny");
   const input = new mb.Input({ source: new mb.BlobSource(file), formats: mb.ALL_FORMATS });
   try {
     const codec = await (await input.getPrimaryVideoTrack())?.getCodec();
-    return codec && codec !== "avc" ? "codec" : null;
+    return codec && codec !== "avc" ? "codec" : size;
   } catch {
-    return null;
+    return size;
   } finally {
     input.dispose();
   }

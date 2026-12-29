@@ -106,6 +106,23 @@ describe("clips", () => {
     if (frames > 0) expect(text(copy).slice(frames, frames + 200)).toBe(text(original).slice(frames, frames + 200));
   });
 
+  it("lose the time of the recording", async () => {
+    const dated = original.slice();
+    const found: number[] = [];
+    for (const name of ["mvhd", "tkhd", "mdhd"]) {
+      for (let at = text(dated).indexOf(name); at >= 0; at = text(dated).indexOf(name, at + 4)) {
+        found.push(at);
+        dated.fill(0x5a, at + 8, at + 16);
+      }
+    }
+    expect(found.length).toBeGreaterThanOrEqual(5);
+    const copy = await clean(dated);
+    // The GPS track is blanked whole, its boxes included; the others only lose their times.
+    for (const at of found) expect(copy.slice(at + 8, at + 16)).toEqual(new Uint8Array(8));
+    expect(text(copy)).toContain("mvhd");
+    expect(copy.slice(found[0] + 16, found[0] + 24)).toEqual(original.slice(found[0] + 16, found[0] + 24));
+  });
+
   it("refuses what it can't clean", async () => {
     await expect(check(original.slice(0, 900))).rejects.toThrow(ClipError);
     await expect(check(new Uint8Array(Buffer.from("\0\0\0\x10ftypisom\0\0\0\0", "latin1")))).rejects.toThrow("no video");

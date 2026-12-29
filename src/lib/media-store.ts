@@ -2,7 +2,6 @@ import "server-only";
 
 import { env } from "cloudflare:workers";
 
-import { BRAND_FORMATS } from "@/lib/brand";
 import { CROPS, mediaKey, WIDTHS, type Crop } from "@/lib/media";
 import { checkClip, ClipError, patched } from "@/lib/mp4";
 import { pictureSize, withoutMetadata } from "@/lib/picture-bytes";
@@ -55,6 +54,8 @@ export const publicSize = (id: string): Size | undefined => PUBLIC.get(id);
 /** Sizes that only our own code asks for. */
 export const FOR_AGENT: Size = { id: "agent", width: 1568, height: 1568, format: "jpeg", quality: 80 };
 export const FOR_MAIL: Size = { id: "mail", width: 2880, height: 2880, format: "jpeg", quality: 88 };
+/** A PNG stays one: as a JPEG its see-through parts would turn white. */
+export const FOR_MAIL_PNG: Size = { id: "mail-png", width: 2880, height: 2880, format: "png" };
 export const forDesign = (width: number, height: number) => cropped(`studio-${width}x${height}`, width, height, `${width}x${height}`);
 
 /**
@@ -75,7 +76,7 @@ const KEEP: Record<string, { x: number; y: number }> = {
 const web = (key: string) => `web/${key}`;
 /** Also changes when we change how a size is made. */
 const madeFrom = (original: string, size: Size, key: string) =>
-  [original, size.width, size.height, size.quality, size.blur, JSON.stringify(gravityOf(size, key))].join(" ");
+  [original, size.width, size.height, size.quality, size.blur, JSON.stringify(gravityOf(size, key)), size.crop && "own-shape"].join(" ");
 const cropPart = (keep?: { x: number; y: number }) => (keep ? { ...keep, mode: "remainder" as const } : ("auto" as const));
 const gravityOf = (size: Size, key: string) => (size.crop ? cropPart(KEEP[`${size.crop} ${key}`]) : undefined);
 const made = (size: Size, key: string) => `sizes/${size.id}/${key}`;
@@ -96,7 +97,17 @@ export interface Picture {
   exact: boolean;
 }
 
+/** Draws a size. A crop always has the shape asked for, also of a photo smaller than the size. */
 async function make(from: string, key: string, size: Size): Promise<Uint8Array> {
+  const { bytes, got } = await draw(from, key, size);
+  if (!size.crop || !size.height || Math.abs((got.width * size.height) / size.width - got.height) <= 1) return bytes;
+  // Nothing is enlarged: a smaller photo came back in its own shape. Ask for the largest crop it has room for.
+  const room = Math.min(1, got.width / size.width, got.height / size.height);
+  const smaller = { ...size, width: Math.max(1, Math.round(size.width * room)), height: Math.max(1, Math.round(size.height * room)) };
+  return (await draw(from, key, smaller)).bytes;
+}
+
+async function draw(from: string, key: string, size: Size): Promise<{ bytes: Uint8Array; got: { width: number; height: number } }> {
   const file = await env.MEDIA.get(from);
   if (!file) throw new Error("the file is gone");
   const gravity = gravityOf(size, key);
@@ -111,7 +122,10 @@ async function make(from: string, key: string, size: Size): Promise<Uint8Array> 
     .output({ format: mime(size) as "image/webp", ...(size.quality ? { quality: size.quality } : {}), anim: false });
   const answer = picture.response();
   if (!answer.ok) throw new Error((await answer.text()).slice(0, 200));
-  return withoutMetadata(new Uint8Array(await answer.arrayBuffer()));
+  const bytes = withoutMetadata(new Uint8Array(await answer.arrayBuffer()));
+  const got = pictureSize(bytes);
+  if (!got) throw new Error("what came back isn't a picture");
+  return { bytes, got };
 }
 
 async function store(bytes: Uint8Array, key: string, size: Size, original: string): Promise<void> {
@@ -166,6 +180,8 @@ export async function pictureRatio(path: string): Promise<number | null> {
   return size ? size.width / size.height : null;
 }
 
+/** Changes when we change what is taken out of a clip. */
+const cleanedFrom = (etag: string) => `${etag} 2`;
 export const isClip = (key: string) => /\.(mov|mp4|m4v)$/i.test(key);
 
 /** Makes the copy of a clip that may go out. Throws ClipError when it can't be cleaned. */
@@ -174,15 +190,15 @@ async function cleanCopy(key: string): Promise<{ codec: string } | null> {
   if (!original) return null;
   const { patches, codec } = await checkClip(async (offset, length) => {
     const part = await env.MEDIA.get(key, { range: { offset, length: Math.min(length, original.size - offset) } });
-    if (!part) throw new ClipError("the file is gone");
+    if (!part) throw new Error("the file is gone");
     return new Uint8Array(await part.arrayBuffer());
   }, original.size);
   const file = await env.MEDIA.get(key, { onlyIf: { etagMatches: original.etag } });
-  if (!file || !("body" in file)) throw new ClipError("the file changed meanwhile");
+  if (!file || !("body" in file)) throw new Error("the file changed meanwhile");
   const { readable, writable } = new FixedLengthStream(original.size);
   await Promise.all([
     file.body.pipeThrough(patched(patches)).pipeTo(writable),
-    env.MEDIA.put(web(key), readable, { httpMetadata: { contentType: "video/mp4" }, customMetadata: { from: original.etag } }),
+    env.MEDIA.put(web(key), readable, { httpMetadata: { contentType: "video/mp4" }, customMetadata: { from: cleanedFrom(original.etag) } }),
   ]);
   return { codec };
 }
@@ -190,21 +206,40 @@ async function cleanCopy(key: string): Promise<{ codec: string } | null> {
 /**
  * A clip as it may go out, whole or in part. The copy is made at the upload;
  * for older files with the first visit. One without `from` was put there by hand.
+ * Null when there is none, or it can't be cleaned; any other trouble throws.
  */
 export async function clip(path: string, range?: Headers): Promise<R2ObjectBody | null> {
   const key = mediaKey(path);
   if (!key || !isClip(key)) return null;
   const [original, copy] = await Promise.all([env.MEDIA.head(key), env.MEDIA.head(web(key))]);
   if (!original && !copy) return null;
-  if (!copy || (original && copy.customMetadata?.from && copy.customMetadata.from !== original.etag)) {
+  if (!copy || (original && copy.customMetadata?.from && copy.customMetadata.from !== cleanedFrom(original.etag))) {
     try {
       await cleanCopy(key);
     } catch (error) {
-      console.error("media: a clip couldn't be cleaned:", key, error instanceof Error ? error.message : error);
+      if (!(error instanceof ClipError)) throw error;
+      console.error("media: a clip couldn't be cleaned:", key, error.message);
       return null;
     }
   }
   return env.MEDIA.get(web(key), range ? { range } : {});
+}
+
+/** How the clip that goes out is encoded ("avc1" is H.264), or null when that can't be told. */
+export async function clipCodec(path: string): Promise<string | null> {
+  const key = mediaKey(path);
+  if (!key || !isClip(key)) return null;
+  const file = (await env.MEDIA.head(web(key))) ?? (await env.MEDIA.head(key));
+  if (!file) return null;
+  try {
+    const { codec } = await checkClip(async (offset, length) => {
+      const part = await env.MEDIA.get(file.key, { range: { offset, length: Math.min(length, file.size - offset) } });
+      return part ? new Uint8Array(await part.arrayBuffer()) : new Uint8Array();
+    }, file.size);
+    return codec;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether a photo or clip is there. */
@@ -213,14 +248,17 @@ export async function mediaExists(path: string): Promise<boolean> {
   return key !== null && (await source(key)) !== null;
 }
 
+/** The file itself is the trouble. The message completes "… can't be used: ". */
+export class PhotoError extends Error {}
+
 /**
- * Looks at a file that was just stored and gets it ready to go out. Throws an
- * Error whose message completes "… can't be used: ".
+ * Looks at a file that was just stored and gets it ready to go out. Throws a
+ * ClipError or PhotoError when it can't be used.
  */
 export async function prepare(key: string, type: "image" | "video"): Promise<{ width?: number; height?: number; codec?: string }> {
   if (type === "video") {
     const done = await cleanCopy(key);
-    if (!done) throw new ClipError("it wasn't stored");
+    if (!done) throw new Error("it wasn't stored");
     return done;
   }
   const file = await env.MEDIA.get(key);
@@ -229,7 +267,7 @@ export async function prepare(key: string, type: "image" | "video"): Promise<{ w
   try {
     info = await env.IMAGES.info(file.body);
   } catch {
-    throw new Error("it isn't a photo we can read");
+    throw new PhotoError("it isn't a photo we can read");
   }
   // Two sizes at once: they show whether the photo can really be read, and stand in if a later one fails.
   let shown: { width: number; height: number } | null = null;
@@ -242,13 +280,14 @@ export async function prepare(key: string, type: "image" | "video"): Promise<{ w
     }
   } catch (error) {
     // The month's limit isn't the photo's fault.
-    if (!isLimit(error)) throw new Error("it isn't a photo we can read");
+    if (!isLimit(error)) throw new PhotoError("it isn't a photo we can read");
   }
   return shown ?? ("width" in info ? { width: info.width, height: info.height } : {});
 }
 
-/** Everything made from a file, for when it moves away. */
+/** Takes a file away for good, with everything ever made from it. */
 export async function removeWithSizes(key: string): Promise<void> {
-  const sizes = [...PUBLIC.values(), FOR_AGENT, FOR_MAIL, ...Object.values(BRAND_FORMATS).map(({ width, height }) => forDesign(width, height))].map((size) => made(size, key));
-  await env.MEDIA.delete([key, web(key), ...sizes]);
+  // What is there, not what we make today: a size may have been dropped from the list.
+  const { delimitedPrefixes } = await env.MEDIA.list({ prefix: "sizes/", delimiter: "/" });
+  await env.MEDIA.delete([key, web(key), ...delimitedPrefixes.map((folder) => folder + key)]);
 }

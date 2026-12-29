@@ -1,10 +1,12 @@
 "use client";
 
-import { Send, Save, Trash2 } from "lucide-react";
-import { useId } from "react";
+import { FolderOpen, Send, Save, Trash2 } from "lucide-react";
+import { useId, useRef } from "react";
 
 import { ActionForm, SubmitButton } from "@/components/admin-action-form";
-import { MediaUploadField } from "@/components/admin-media-upload";
+import { MediaUploadField } from "@/components/admin-media-field";
+import { useMediaPicker } from "@/components/admin-media-library";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { deleteJournalPostAction, saveJournalPostAction } from "@/lib/actions/journal";
 import type { JournalPost } from "@/lib/journal-admin";
@@ -24,6 +26,16 @@ const labelClass = "text-caption font-medium";
 export function JournalPostForm({ post, events }: { post: JournalPost | null; events: { id: string; title: string; date: string }[] }) {
   const id = useId();
   const folder = post ? `${MEDIA_FOLDERS.journal}/${post.slug}` : MEDIA_FOLDERS.journal;
+  const highlights = useRef<HTMLTextAreaElement>(null);
+  const { pick, dialog } = useMediaPicker();
+
+  async function addHighlights() {
+    const picked = await pick({ multiple: true });
+    const field = highlights.current;
+    if (!field || !picked.length) return;
+    field.value = [field.value.trimEnd(), ...picked.map(({ path }) => path)].filter(Boolean).join("\n");
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <ActionForm action={saveJournalPostAction.bind(null, post?.id ?? null)} className="flex flex-col gap-4">
@@ -73,7 +85,11 @@ export function JournalPostForm({ post, events }: { post: JournalPost | null; ev
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${id}-highlights`} className={labelClass}>Highlights (media paths, one per line: the photo and clip strip under the post)</label>
-          <textarea id={`${id}-highlights`} name="highlights" rows={3} defaultValue={post?.highlights.join("\n")} className={cn(fieldClass, "font-mono")} />
+          <textarea ref={highlights} id={`${id}-highlights`} name="highlights" rows={3} defaultValue={post?.highlights.join("\n")} className={cn(fieldClass, "font-mono")} />
+          <Button type="button" variant="outline" className="w-fit gap-1.5" onClick={addHighlights}>
+            <FolderOpen aria-hidden="true" />
+            Add from the library
+          </Button>
         </div>
         <div className="flex flex-wrap gap-2">
           <SubmitButton name="status" value="draft" variant="outline" icon={<Save />}>
@@ -84,6 +100,7 @@ export function JournalPostForm({ post, events }: { post: JournalPost | null; ev
           </SubmitButton>
         </div>
       </ActionForm>
+      {dialog}
       {post && (
         <ActionForm action={deleteJournalPostAction.bind(null, post.id)} confirm={`Delete "${post.title}"? This can't be undone.`}>
           <SubmitButton variant="ghost" icon={<Trash2 />} className="text-destructive">

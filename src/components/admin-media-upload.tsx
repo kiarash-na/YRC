@@ -1,11 +1,7 @@
 "use client";
 
-import { ImageUp, LoaderCircle } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
-import { Image } from "@/components/media";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { MAX_IMAGE_BYTES, reelPlan, ShrinkError, shrinkPhoto, shrinkVideo, VIDEO_UPLOAD_LIMIT, whyShrink } from "@/lib/video-shrink";
 
 /** Bigger originals than this aren't worth reading into the browser to shrink. */
@@ -21,6 +17,8 @@ interface Stored {
   name: string;
   width?: number;
   height?: number;
+  /** Of a clip, e.g. "avc1" (H.264). */
+  codec?: string;
 }
 
 /** Sends the file to /api/media. A plain `fetch` can't tell how far it is. */
@@ -44,18 +42,6 @@ function sendFile(file: File, fileName: string, folder: string, onProgress: (per
   });
 }
 
-interface MediaUploadFieldProps {
-  /** Form field name that receives the library path (e.g. "cover"). */
-  name: string;
-  label: string;
-  defaultValue?: string;
-  /** Library folder new uploads go into. */
-  folder: string;
-  required?: boolean;
-  /** Told about every new path (typed or uploaded), for live previews. */
-  onChange?: (path: string) => void;
-}
-
 /**
  * Uploads into our media library (src/app/api/media/route.ts). `uploadImage`
  * takes images only; `uploadMedia` also takes videos. Both return the new
@@ -65,7 +51,13 @@ interface MediaUploadFieldProps {
 export function useMediaUpload(folder: string, { silentReel = false } = {}) {
   const [progress, setProgress] = useState<number | null>(null);
   const [stage, setStage] = useState<"shrinking" | "uploading" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, showError] = useState<string | null>(null);
+  // For callers that send several files: a later file starts with a clean slate.
+  const latest = useRef<string | null>(null);
+  const setError = (message: string | null) => {
+    latest.current = message;
+    showError(message);
+  };
 
   async function send(file: File, fileName = file.name): Promise<Stored | null> {
     setProgress(0);
@@ -104,10 +96,11 @@ export function useMediaUpload(folder: string, { silentReel = false } = {}) {
       setError(`${file.name} is ${megabytes(file.size)}. Trim it or export it at 1080p, then try again.`);
       return null;
     }
-    const why = silentReel ? "reel" : await whyShrink(file);
+    const found = await whyShrink(file);
+    const why = silentReel ? "reel" : found;
     if (!why) return { file, fileName };
-    // Can it go up as it is if re-encoding fails?
-    const fits = file.size <= VIDEO_UPLOAD_LIMIT && why !== "container";
+    // Can it go up as it is if re-encoding fails? The home page's reel has to play for everyone.
+    const fits = file.size <= VIDEO_UPLOAD_LIMIT && found !== "container" && !(silentReel && found === "codec");
     setStage("shrinking");
     setProgress(0);
     try {
@@ -160,11 +153,16 @@ export function useMediaUpload(folder: string, { silentReel = false } = {}) {
       if (!ready) return null;
       const result = await send(ready.file, ready.fileName);
       if (!result) return null;
+      const problems: string[] = [];
+      if (result.codec && !/^avc[13]$/.test(result.codec)) {
+        problems.push(`${file.name} is uploaded, but it isn't H.264 and couldn't be converted here: some browsers will only show its still image. Better export it as H.264 (iPhone: Settings, Camera, Formats, Most Compatible) and upload that.`);
+      }
       // The still comes from the clip as sent: a shrunk MP4 decodes everywhere.
       const still = (await capturePoster(ready.file)) ?? (ready.file === file ? null : await capturePoster(file));
       const poster = still ? await send(still, fileName.replace(/\.[^.]+$/, "") + "-poster.jpg") : null;
       // The video is in; only its still is missing (the admin can add one).
-      if (still && !poster) setError(`${file.name} is uploaded, but its poster image isn't. Add one by hand.`);
+      if (still && !poster) problems.push(`${file.name} is uploaded, but its poster image isn't. Add one by hand.`);
+      if (problems.length) setError(problems.join(" "));
       return {
         ...result,
         type: "video",
@@ -186,6 +184,8 @@ export function useMediaUpload(folder: string, { silentReel = false } = {}) {
     stage,
     uploading: progress !== null,
     error,
+    /** What went wrong with the file just sent, readable right after `await uploadMedia(…)`. */
+    lastError: () => latest.current,
     clearError: () => setError(null),
   };
 }
@@ -239,101 +239,4 @@ function capturePoster(file: File): Promise<File | null> {
     };
     video.src = url;
   });
-}
-
-/**
- * A library path with an upload button beside it. The path stays editable, so
- * existing media can still be referenced by hand.
- */
-export function MediaUploadField({ name, label, defaultValue = "", folder, required, onChange }: MediaUploadFieldProps) {
-  const inputId = useId();
-  const statusId = useId();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [path, setPath] = useState(defaultValue);
-  const [message, setMessage] = useState<string | null>(null);
-  const { uploadImage, progress, stage, uploading, error } = useMediaUpload(folder);
-
-  async function onFile(file: File | undefined) {
-    if (!file) return;
-    setMessage(null);
-    const result = await uploadImage(file);
-    if (fileRef.current) fileRef.current.value = "";
-    if (result) {
-      setPath(result.path);
-      onChange?.(result.path);
-      setMessage(`Uploaded ${result.name}.`);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2">
-      <label htmlFor={inputId} className="text-caption font-medium">
-        {label}
-      </label>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Input
-          id={inputId}
-          name={name}
-          value={path}
-          onChange={(e) => {
-            setPath(e.target.value);
-            onChange?.(e.target.value);
-          }}
-          required={required}
-          placeholder={`${folder}/…`}
-          aria-describedby={statusId}
-          className="sm:flex-1"
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*,.heic,.heif"
-          className="sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          data-testid={`${name}-file`}
-          onChange={(e) => onFile(e.target.files?.[0])}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          className="gap-1.5"
-          disabled={uploading}
-          onClick={() => fileRef.current?.click()}
-        >
-          {uploading ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ImageUp aria-hidden="true" />}
-          {uploading ? `${stage === "shrinking" ? "Shrinking" : "Uploading"} ${progress ?? 0}%` : "Upload image"}
-        </Button>
-      </div>
-
-      {uploading && (
-        <div
-          role="progressbar"
-          aria-label="Upload progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progress ?? 0}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <div className="h-full bg-yrc-accent transition-[width]" style={{ width: `${progress}%` }} />
-        </div>
-      )}
-
-      <p id={statusId} aria-live="polite" className="text-caption">
-        {error ? (
-          <span className="text-destructive">{error}</span>
-        ) : message ? (
-          <span className="text-green-700 dark:text-green-500">{message}</span>
-        ) : (
-          <span className="text-muted-foreground">Upload a new image or paste an existing library path.</span>
-        )}
-      </p>
-
-      {path.startsWith("/") && (
-        <div className="relative aspect-4/3 w-full max-w-60 overflow-hidden rounded-lg border border-border bg-muted">
-          <Image key={path} src={path} alt="Cover preview" fill sizes="240px" className="object-cover" />
-        </div>
-      )}
-    </div>
-  );
 }

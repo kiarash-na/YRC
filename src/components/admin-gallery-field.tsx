@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Film, ImagePlus, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Film, FolderOpen, ImagePlus, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { useMediaPicker } from "@/components/admin-media-library";
 import { useMediaUpload } from "@/components/admin-media-upload";
 import { Image } from "@/components/media";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,9 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
   const [path, setPath] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const { uploadMedia, progress, stage, error } = useMediaUpload(folder);
+  const [problems, setProblems] = useState<string[]>([]);
+  const { uploadMedia, progress, stage, lastError } = useMediaUpload(folder);
+  const { pick, dialog } = useMediaPicker();
 
   const update = (index: number, patch: Partial<EventMedia>) =>
     setItems((list) => list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -62,9 +65,13 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
     setMessage(null);
     const picked = Array.from(files);
     let added = 0;
+    const failed: string[] = [];
+    setProblems([]);
     for (const [i, file] of picked.entries()) {
       setBusy(`${i + 1}/${picked.length} · ${file.name}`);
       const result = await uploadMedia(file);
+      const problem = lastError();
+      if (problem) failed.push(problem);
       if (!result) continue;
       added += 1;
       setItems((list) => [
@@ -73,8 +80,17 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
       ]);
     }
     setBusy(null);
+    setProblems(failed);
     if (fileRef.current) fileRef.current.value = "";
     if (added) setMessage(`Added ${added} item${added === 1 ? "" : "s"}. Save the event to publish.`);
+  }
+
+  async function choose() {
+    const picked = await pick({ multiple: true });
+    if (!picked.length) return;
+    setItems((list) => [...list, ...picked.map(({ path: src, type }): EventMedia => ({ src, type }))]);
+    setProblems([]);
+    setMessage(`Added ${picked.length} item${picked.length === 1 ? "" : "s"}. Save the event to publish.`);
   }
 
   function addPath() {
@@ -179,6 +195,10 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
           {busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ImagePlus aria-hidden="true" />}
           {busy ? `${stage === "shrinking" ? "Shrinking video" : "Uploading"} ${progress ?? 0}%` : "Upload photos or videos"}
         </Button>
+        <Button type="button" variant="outline" className="gap-1.5" disabled={busy !== null} onClick={choose}>
+          <FolderOpen aria-hidden="true" />
+          Choose
+        </Button>
         <div className="flex flex-1 gap-2">
           <label htmlFor={pathId} className="sr-only">
             Library path to add
@@ -206,8 +226,15 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
       <p id={statusId} aria-live="polite" className="text-caption">
         {busy ? (
           <span className="text-muted-foreground">Uploading {busy}…</span>
-        ) : error ? (
-          <span className="text-destructive">{error}</span>
+        ) : problems.length > 0 ? (
+          <span className="flex flex-col gap-1">
+            {message && <span className="text-muted-foreground">{message}</span>}
+            {problems.map((problem, i) => (
+              <span key={i} className="text-destructive">
+                {problem}
+              </span>
+            ))}
+          </span>
         ) : message ? (
           <span className="text-muted-foreground">{message}</span>
         ) : (
@@ -217,6 +244,7 @@ export function GalleryField({ name = "gallery", defaultValue, folder }: Gallery
           </span>
         )}
       </p>
+      {dialog}
     </fieldset>
   );
 }

@@ -3,6 +3,7 @@ import "server-only";
 import { listEvents } from "@/db/events";
 import { ToolInputError } from "@/lib/agent/errors";
 import type { DesignPreview, InstagramPreview, JournalPreview } from "@/lib/agent/event-preview";
+import { assertMediaExists } from "@/lib/agent/require-media";
 import type { AgentTool } from "@/lib/agent/tools";
 import { BRAND_FORMATS } from "@/lib/brand";
 import { DocumentError, readGoogleLink } from "@/lib/documents";
@@ -184,6 +185,8 @@ function journalPreview(post: Omit<JournalPost, "id" | "updatedAt" | "eventId">,
   };
 }
 
+const imagesOf = (highlights: unknown) => (Array.isArray(highlights) ? (highlights as string[]).map((src) => ({ src, type: "image" as const })) : []);
+
 const savePost: AgentTool = {
   definition: {
     name: "save_journal_post",
@@ -200,6 +203,7 @@ const savePost: AgentTool = {
       const id = str(input, "id", 40);
       if (!id) {
         const clean = journalFields(fields, { creating: true });
+        await assertMediaExists(clean.cover, imagesOf(clean.highlights));
         const slug = clean.slug as string;
         const taken = await getJournalPost({ slug });
         if (taken) throw new ToolInputError(`A post with the slug "${slug}" already exists (id ${taken.id}). Change that one or pick another slug.`);
@@ -223,6 +227,9 @@ const savePost: AgentTool = {
       const before = await getJournalPost({ id });
       if (!before) throw new ToolInputError("There is no post with that id. Use list_journal_posts.");
       const clean = journalFields(fields, { creating: false });
+      // Only what is new: an old post may still name a file that is gone.
+      const isNew = (path: string) => path !== before.cover && !before.highlights.includes(path);
+      await assertMediaExists(isNew(String(clean.cover)) ? clean.cover : undefined, imagesOf(clean.highlights).filter((image) => isNew(image.src)));
       const changed = Object.keys(clean).filter((k) => JSON.stringify(clean[k]) !== JSON.stringify((before as unknown as Record<string, unknown>)[k]));
       if (linked && linked.id !== before.eventId) changed.push("event");
       if (status && status !== before.status) changed.push("status");

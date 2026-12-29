@@ -620,9 +620,13 @@ function Privacy({ contact }: { contact: Contact }) {
         <LegalItem>
           <LegalStrong>Our former media storage:</LegalStrong> copies of the
           photos and videos that were on this website before we moved them to
-          Cloudflare stay at our former provider ImageKit (India) until we
-          delete them there{FORMER_MEDIA_GONE_BY && `, by ${FORMER_MEDIA_GONE_BY}`}. Nothing on
-          this website loads from ImageKit any more.
+          Cloudflare stay at our former provider ImageKit (ImageKit
+          Private Ltd., India) until we delete them there
+          {FORMER_MEDIA_GONE_BY && `, by ${FORMER_MEDIA_GONE_BY}`}. Its data processing agreement
+          contains the European Commission&apos;s standard contractual clauses.
+          Nothing on this website loads from ImageKit any more, so it gets no
+          new data about your visits; its access logs from before the move are
+          processed in the USA.
         </LegalItem>
         <LegalItem>
           <LegalStrong>Newsletter:</LegalStrong> while you&apos;re subscribed;

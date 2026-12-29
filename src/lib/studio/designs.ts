@@ -9,7 +9,7 @@ import { dbErrorMessage, orElse } from "@/lib/action-result";
 import { isE2ERequest } from "@/lib/e2e";
 import { designUrl } from "@/lib/media";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
-import { fileUploads, MediaLibraryError, removeMoved, uploadFile } from "@/lib/media-library";
+import { fileUploads, MediaLibraryError, uploadFile } from "@/lib/media-library";
 import { SITE_URL } from "@/lib/site";
 import { renderDesignPng } from "@/lib/studio/render";
 import { designFileName, normalizeSpec, SpecError, type DesignSpec } from "@/lib/studio/spec";
@@ -131,12 +131,9 @@ export async function saveDesign(
     if (error instanceof MediaLibraryError) throw new DesignError(error.message);
     throw error;
   }
-  // A photo dropped in the Agent chat moves out of the uploads folder now
-  // that it's used (after the render, so the render never misses it).
-  let moved = {};
+  // A photo dropped in the Agent chat gets its place among the design photos.
   if (spec.photo) {
     const filed = await fileUploads({ cover: spec.photo }, `${MEDIA_FOLDERS.studio}/photos`);
-    moved = filed.moved;
     if (typeof filed.fields.cover === "string") spec = { ...spec, photo: filed.fields.cover };
   }
   let saved: DesignRow;
@@ -157,7 +154,6 @@ export async function saveDesign(
   } catch (error) {
     throw dbFailure(`The design was uploaded (${path}) but not recorded`, error);
   }
-  await removeMoved(moved);
   revalidatePath("/admin/studio");
   return toDesign(saved);
 }

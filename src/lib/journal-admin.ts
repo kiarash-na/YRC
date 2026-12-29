@@ -9,7 +9,7 @@ import { dbErrorMessage } from "@/lib/action-result";
 import { validDate } from "@/lib/agent/event-input";
 import { isE2ERequest } from "@/lib/e2e";
 import { MEDIA_FOLDERS } from "@/lib/media-folders";
-import { fileUploads, removeMoved } from "@/lib/media-library";
+import { fileUploads } from "@/lib/media-library";
 
 /**
  * Journal posts for the admin: drafts and published posts in `posts`.
@@ -168,16 +168,15 @@ function revalidateJournal(slugs: string[]) {
   revalidatePath("/sitemap.xml");
 }
 
-/** Chat uploads used by the post move into /YRC/Journal/<slug>/. */
-async function fileMedia(fields: Record<string, unknown>, slug: string): Promise<{ fields: Record<string, unknown>; moved: Record<string, string> }> {
+/** Chat uploads used by the post are copied into /YRC/Journal/<slug>/. */
+async function fileMedia(fields: Record<string, unknown>, slug: string): Promise<Record<string, unknown>> {
   const media = { cover: fields.cover, gallery: Array.isArray(fields.highlights) ? (fields.highlights as string[]).map((src) => ({ src, type: "image" as const })) : undefined };
-  const { fields: filed, moved } = await fileUploads(media, `${MEDIA_FOLDERS.journal}/${slug}`);
-  const withPaths = {
+  const { fields: filed } = await fileUploads(media, `${MEDIA_FOLDERS.journal}/${slug}`);
+  return {
     ...fields,
     ...(fields.cover !== undefined ? { cover: filed.cover } : {}),
     ...(Array.isArray(fields.highlights) ? { highlights: (filed.gallery as { src: string }[]).map((m) => m.src) } : {}),
   };
-  return { fields: withPaths, moved };
 }
 
 /** What a write would have stored, for e2e mode (nothing is written). */
@@ -206,14 +205,13 @@ export async function createJournalPost(input: JournalInput, status: PostStatus 
   if (await isE2ERequest()) return dryRun(fields, status);
   const slug = fields.slug as string;
   if (await db.getPost(SERVER, { slug })) throw new JournalError(`A post with the slug "${slug}" already exists. Pick another slug or edit that post.`);
-  const { fields: filed, moved } = await fileMedia(fields, slug);
+  const filed = await fileMedia(fields, slug);
   let saved: PostRow;
   try {
     saved = await db.createPost(SERVER, { date: new Date().toISOString().slice(0, 10), author: "Yas Rise Community", ...filed, status });
   } catch (error) {
     throw dbFailure("The post wasn't saved", error);
   }
-  await removeMoved(moved);
   revalidateJournal([slug]);
   return toPost(saved);
 }
@@ -227,7 +225,7 @@ export async function updateJournalPost(id: string, input: JournalInput, status?
   if (slug !== before.slug && (await db.getPost(SERVER, { slug }))) {
     throw new JournalError(`A post with the slug "${slug}" already exists.`);
   }
-  const { fields: filed, moved } = await fileMedia(fields, slug);
+  const filed = await fileMedia(fields, slug);
   let saved: PostRow | null;
   try {
     saved = await db.updatePost(SERVER, id, { ...filed, ...(status ? { status } : {}) });
@@ -235,7 +233,6 @@ export async function updateJournalPost(id: string, input: JournalInput, status?
     throw dbFailure("The post wasn't saved", error);
   }
   if (!saved) throw dbFailure("The post wasn't saved", "no such post");
-  await removeMoved(moved);
   revalidateJournal([...new Set([before.slug, slug])]);
   return toPost(saved);
 }

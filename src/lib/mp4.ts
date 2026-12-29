@@ -1,6 +1,7 @@
 /**
  * Takes out of an MP4 or MOV what it says besides picture and sound: phones
- * write the place of the recording into it, action cameras a whole GPS track.
+ * write the place and time of the recording into it, action cameras a whole
+ * GPS track.
  *
  * Nothing moves: these parts are overwritten with zeros where they are, so the
  * file keeps its length and every address inside it. Only the table of
@@ -131,13 +132,22 @@ export async function checkClip(read: ReadBytes, size: number): Promise<ClipChec
     return out;
   };
 
+  /** When it was recorded: two times at the start of these boxes, longer ones in version 1. */
+  const times = (box: Box | undefined): Patch[] => {
+    if (!box || box.body + 4 >= box.end) return [];
+    const long = bytes[box.body - moov.start] === 1;
+    return [{ start: box.body + 4, end: Math.min(box.end, box.body + 4 + (long ? 16 : 8)) }];
+  };
+
   let codec = "";
+  patches.push(...times(inside(moov, "mvhd")));
   for (const child of children(moov)) {
     if (["udta", "meta", "uuid"].includes(child.type)) patches.push(...blank(child));
     if (child.type !== "trak") continue;
     const handler = inside(child, "mdia", "hdlr");
     const kind = handler ? text(handler.body + 8) : "";
     if (kind === "vide" || kind === "soun") {
+      patches.push(...times(inside(child, "tkhd")), ...times(inside(child, "mdia", "mdhd")));
       for (const part of children(child)) if (["udta", "meta", "uuid"].includes(part.type)) patches.push(...blank(part));
       const entries = inside(child, "mdia", "minf", "stbl", "stsd");
       if (kind === "vide" && !codec && entries) codec = text(entries.body + 12);

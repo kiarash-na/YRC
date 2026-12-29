@@ -13,8 +13,13 @@ const PATH = /^\/media\/([a-z0-9-]+)\/(.+)$/;
 export const isMedia = (request: Request) => new URL(request.url).pathname.startsWith("/media/");
 
 const SAFE = { "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" };
-/** The app never gives a name twice, so a file stays what it is. */
-const LONG = "public, max-age=2592000";
+/**
+ * 30 days in Cloudflare's cache, which `forget` can clear, and one day in a
+ * browser, which nothing can: a photo somebody wants gone has to go.
+ */
+const LONG = "public, max-age=86400, s-maxage=2592000";
+/** The name under which `forget` finds every answer about a file. */
+const tagOf = (key: string) => encodeURIComponent(key);
 /** For what may soon be different: a missing file, another size in place of the right one. */
 const SHORT = "public, max-age=60";
 
@@ -32,19 +37,37 @@ export async function answerMedia(request: Request, ctx: ExecutionContext): Prom
   }
   const url = new URL(request.url);
   const cached = (ctx.exports as unknown as { Media: Fetcher }).Media;
-  return cached.fetch(new Request(url.origin + url.pathname, { method: request.method, headers }));
+  const plain = () => new Request(url.origin + url.pathname, { method: request.method, headers });
+  try {
+    const response = await cached.fetch(plain());
+    if (response.status !== 503) return response;
+  } catch (error) {
+    // For up to one and a half minutes after a publish the cached part can still be the old version.
+    console.log("media: made without the cache:", error instanceof Error ? error.message : error);
+  }
+  return answerAlone(plain());
+}
+
+async function answerAlone(request: Request): Promise<Response> {
+  try {
+    const response = await media(request);
+    return request.method === "HEAD" ? new Response(null, response) : response;
+  } catch (error) {
+    console.error("media:", error);
+    return new Response("Try again", { status: 503, headers: { ...SAFE, "cache-control": "no-store" } });
+  }
 }
 
 /** Runs only when the cache has no answer. */
 export class Media extends WorkerEntrypoint {
   async fetch(request: Request): Promise<Response> {
-    try {
-      const response = await media(request);
-      return request.method === "HEAD" ? new Response(null, response) : response;
-    } catch (error) {
-      console.error("media:", error);
-      return new Response("Try again", { status: 503, headers: { ...SAFE, "cache-control": "no-store" } });
-    }
+    return answerAlone(request);
+  }
+
+  /** Clears what the cache holds of these files. Only this entrypoint can: each has a cache of its own. */
+  async forget(keys: string[]): Promise<boolean> {
+    const { success } = await this.ctx.cache!.purge({ tags: keys.map(tagOf) });
+    return success;
   }
 }
 
@@ -60,7 +83,7 @@ export async function media(request: Request): Promise<Response> {
   const made = await picture(key, size);
   if (made) {
     return new Response(made.bytes as Uint8Array<ArrayBuffer>, {
-      headers: { ...SAFE, "content-type": made.type, "content-length": String(made.bytes.length), "cache-control": made.exact ? LONG : SHORT },
+      headers: { ...SAFE, "content-type": made.type, "content-length": String(made.bytes.length), "cache-control": made.exact ? LONG : SHORT, "cache-tag": tagOf(key) },
     });
   }
   // Written into the build: the real site never shows these.
@@ -91,7 +114,7 @@ async function video(key: string, request: Request): Promise<Response> {
   // A start after the end: the bucket may also answer with the whole file.
   if (file && range && Number(asked?.[1]) >= file.size) return beyond(file.size);
   if (!file) return nothing();
-  const headers = new Headers({ ...SAFE, "content-type": "video/mp4", "accept-ranges": "bytes", etag: file.httpEtag, "cache-control": LONG });
+  const headers = new Headers({ ...SAFE, "content-type": "video/mp4", "accept-ranges": "bytes", etag: file.httpEtag, "cache-control": LONG, "cache-tag": tagOf(key) });
   if (!range || !file.range) return new Response(file.body, { headers });
   const part = file.range as { offset?: number; length?: number; suffix?: number };
   const start = part.suffix === undefined ? (part.offset ?? 0) : Math.max(0, file.size - part.suffix);
